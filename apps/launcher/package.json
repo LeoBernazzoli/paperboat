@@ -6,6 +6,7 @@
   "license": "GPL-3.0-only",
   "type": "module",
   "main": "dist/main.cjs",
+  "desktopName": "paperboat-launcher.desktop",
   "engines": {
     "node": ">=22.18"
   },
@@ -17,7 +18,7 @@
   },
   "devDependencies": {
     "@paperboat/client": "*",
-    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#60c9af07808ef276a565cae95cbd545e9718d255",
+    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#df13fcdb0b756d1afec234e463b921d2161d9b6a",
     "@playwright/test": "^1.65.1",
     "@types/node": "^22.19.0",
     "@types/react": "^19.3.0",
