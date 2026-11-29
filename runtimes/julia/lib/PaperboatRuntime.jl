@@ -256,11 +256,37 @@ function readonly_hint(e, message)
     " (the project $project is read-only: it is an example; copy it to change it, or write under the working directory, $(pwd()))"
 end
 
+# a frame of this package's own code (its loop, run_eval, capturing, the debugger)
+function ours(f::Base.StackTraces.StackFrame)
+    m = parentmodule(f)
+    while m isa Module
+        m === (@__MODULE__) && return true
+        m === parentmodule(m) && return false
+        m = parentmodule(m)
+    end
+    false
+end
+
+# Glue between the user's frames and where the process started: this package, Base and Core (invokelatest,
+# include_string, eval), serve.jl's top level, C; an inlined frame with no module (Core's eval) goes with its ip's others.
+glue(f::Base.StackTraces.StackFrame) = f.from_c || ours(f) || f.func === Symbol("top-level scope") && basename(string(f.file)) == "serve.jl" ||
+    (m = parentmodule(f); m === nothing ? f.inlined : Base.moduleroot(m) in (Base, Core))
+
+# The trace without the runtime's outer frames (Python drops the same): every frame from the error out to the
+# outermost user frame, the cell's top level or a station's method, stays, runtime calls between them too.
+function user_backtrace(bt)
+    k = length(bt)
+    while k > 0 && all(glue, Base.StackTraces.lookup(bt[k]))
+        k -= 1
+    end
+    bt[1:k]
+end
+
 function errdict(e, bt = catch_backtrace())
     e isa LoadError && return errdict(e.error, bt)
     message = sprint(showerror, e)
     Dict("type" => string(nameof(typeof(e))), "message" => message * readonly_hint(e, message),
-         "traceback" => sprint(Base.show_backtrace, bt))
+         "traceback" => sprint(Base.show_backtrace, user_backtrace(bt)))
 end
 
 include(joinpath(@__DIR__, "Debugger.jl"))
@@ -316,8 +342,18 @@ mutable struct Session
     running::Threads.Atomic{Bool}
 end
 
-newmodule() = Module(:Session)  # Module() defines eval and include in it
-Session() = Session(newmodule(), Channel{Any}(Inf), Threads.Atomic{Bool}(false))
+# Module() defines neither eval nor include (only `module` does): a cell's include resolves as a file's
+# would, against the file including it (SOURCE_PATH), else the working folder (pb#92).
+function newmodule()
+    m = Module(:Session)
+    Core.eval(m, quote
+        eval(x) = Core.eval($m, x)
+        include(path::AbstractString) = Base.include($m, path)
+        include(mapexpr::Function, path::AbstractString) = Base.include(mapexpr, $m, path)
+    end)
+    m
+end
+Session(mod::Module) = Session(mod, Channel{Any}(Inf), Threads.Atomic{Bool}(false))
 
 # The cell's output streams to the client while `f` runs; its displays go there too.
 function capturing(f, conn::Connection, id)
@@ -734,8 +770,7 @@ function serve(path::String, mode::String; mod::Union{Module,Nothing} = nothing)
     server = listen(tmp)
     mv(tmp, path; force = true)  # appears only when it can be connected to
     stop = Threads.Event()
-    session = mode == "session" ? Session() : nothing
-    session === nothing || mod === nothing || (session.mod = mod)
+    session = mode == "session" ? Session(mod === nothing ? newmodule() : mod) : nothing
     if session !== nothing
         pushdisplay(PBDisplay())
         # the project's environment, as `julia --project`: what `paperboat add julia …` put there loads with `using`
@@ -754,6 +789,8 @@ function serve(path::String, mode::String; mod::Union{Module,Nothing} = nothing)
     end
     if session !== nothing
         ROOT[] = current_task()
+        # serve.jl's, else a cell's relative include resolves in lib/; a client may set its own for later evals (Julix)
+        delete!(task_local_storage(), :SOURCE_PATH)
         main_loop(session)  # the root task: where the cell's interrupt is sent
     else
         wait(stop)
