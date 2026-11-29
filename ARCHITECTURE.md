@@ -121,10 +121,14 @@ flowchart LR
 - `src/lib/posix.hpp`: the calls that differ between Linux and macOS (cloexec sockets and pipes,
   SIGPIPE). The shm fast path stays Linux-only (futex).
 - Packaging (CMakeLists `install`/CPack, `.github/workflows/package.yml`): components `cli` (with the
-  TUI bundle) and `devel`; rpm `paperboat-cli` Requires `paperboat-devel`; macOS one `.pkg` with both. The Launcher's
-  rpm `paperboat-launcher` (electron-builder, `apps/launcher/electron-builder.cjs`; x86_64) Requires `paperboat-cli`:
+  TUI bundle) and `devel`; rpm and deb `paperboat-cli` Require `paperboat-devel` (the deb's prerm, as the rpm's %preun,
+  `cmake/rpm-cli-preun.sh`); macOS one `.pkg` with both, its version the whole one (`paperboat-0.2.0-beta.1-Darwin.pkg`).
+  A pre-release is the package release (`0.2.0-0.beta.1`, before the final's `0.2.0-1`). The Launcher's
+  rpm and deb `paperboat-launcher` (electron-builder, `apps/launcher/electron-builder.cjs`; x86_64) Require `paperboat-cli`
+  of the same version (the betas shipped before, `0.2.0~beta.N-1`, sort before it too), a dmg for Apple silicon (ad hoc
+  signed; it finds the CLI at `/usr/local/bin` when launchd's PATH hasn't it):
   `/opt/paperboat-launcher/` (no space: the setuid sandbox) linked as `/usr/bin/paperboat-launcher` (made again in `%posttrans`, `linux/posttrans.sh`: an update's old `%postun` removes it), the desktop entry from `linux/`, the kit's
-  Paperboat mark as its icon; a tag's version (`v0.2.0-beta.1` → `0.2.0~beta.1`). `paperboat-launcher --version`
+  Paperboat mark as its icon. `paperboat-launcher --version`
   prints the version and exits (the job's start check). A release also carries `SHA256SUMS`. A tag's release is published only after
   the user journeys pass on its rpms with the newest apps (paperboat-examples `journeys/`, its reusable `journeys.yml`).
 - Updating Paperboat itself (pb#94): `paperboat update --install [--yes]` (`src/cli/main.cpp` runs, `src/cli/update.cpp`
