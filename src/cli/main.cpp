@@ -4,6 +4,7 @@
 // demand); with --json the CLI prints the daemon's objects unchanged, for scripts and the front ends.
 
 #include <cerrno>
+#include <fcntl.h>
 #include <cstring>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -353,14 +354,55 @@ std::string github_slug(std::string repo) {
   return repo;
 }
 
-// GET <api>/repos/<path> (`accept` picks GitHub's media type); $PAPERBOAT_GITHUB_API replaces the API, a file:// folder in the tests.
-// GitHub allows 60 anonymous asks an hour per address; a token (CI's, or the user's: $GITHUB_TOKEN, $GH_TOKEN) lifts it.
+// A GitHub token, when there is one ($GITHUB_TOKEN, $GH_TOKEN, else the GitHub CLI's: `gh auth token`; never required),
+// as a header in a file only the user reads, for curl's -H @file: in its argv, ps would show it to anyone here.
+// Empty: no token. The file goes when paperboat exits.
+const fs::path& github_auth_header() {
+  static const struct Header {
+    fs::path file;
+    Header() {
+      std::string token;
+      for (const char* v : {"GITHUB_TOKEN", "GH_TOKEN"})
+        if (const char* t = std::getenv(v); t && *t) { token = t; break; }
+      if (token.empty()) {
+        const auto r = ProcessRunner::run_sync({"gh", "auth", "token"}, {}, {{"GH_PROMPT_DISABLED", "1"}, {"GH_NO_UPDATE_NOTIFIER", "1"}}, std::chrono::seconds(5));
+        if (r.ok()) token = r.stdout_text.substr(0, r.stdout_text.find_first_of("\r\n"));
+      }
+      if (token.empty()) return;
+      std::error_code ec;
+      fs::create_directories(paths::runtime_dir(), ec);
+      const fs::path f = paths::runtime_dir() / ("github-auth-" + std::to_string(::getpid()));
+      const int fd = ::open(f.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+      if (fd < 0) return;
+      const std::string line = "Authorization: Bearer " + token + "\n";
+      const bool whole = ::write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size());
+      ::close(fd);
+      if (whole) file = f;
+      else fs::remove(f, ec);
+    }
+    ~Header() { std::error_code ec; if (!file.empty()) fs::remove(file, ec); }
+  } header;
+  return header.file;
+}
+
+// curl asking GitHub's API for <api>/repos/<path> (`accept` picks the media type); $PAPERBOAT_GITHUB_API replaces the
+// API, a folder (file://) or a stub server in the tests. GitHub allows 60 anonymous asks an hour per address; a token
+// lifts it, sent only to GitHub's API (https only, redirects too) or the Enterprise one $PAPERBOAT_GITHUB_TOKEN_API names.
+std::vector<std::string> github_curl(const std::string& path, const std::string& accept) {
+  const char* env = std::getenv("PAPERBOAT_GITHUB_API");
+  const char* allowed = std::getenv("PAPERBOAT_GITHUB_TOKEN_API");
+  const std::string github = "https://api.github.com", api = env && *env ? env : github;
+  std::vector<std::string> curl{"curl", "-sSL", "--max-time", "15", "-H", "Accept: " + accept};
+  if (api == github) curl.insert(curl.end(), {"--proto", "=https", "--proto-redir", "=https"});
+  if (api == github || (allowed && *allowed && api == allowed))
+    if (const fs::path& h = github_auth_header(); !h.empty()) curl.insert(curl.end(), {"-H", "@" + h.string()});
+  curl.push_back(api + "/repos/" + path);
+  return curl;
+}
+
 std::string github_get(const std::string& path, const std::string& accept = "application/vnd.github+json") {
-  const char* api = std::getenv("PAPERBOAT_GITHUB_API");
-  std::vector<std::string> curl{"curl", "-fsSL", "--max-time", "15", "-H", "Accept: " + accept};
-  for (const char* v : {"GITHUB_TOKEN", "GH_TOKEN"})
-    if (const char* t = std::getenv(v); t && *t) { curl.insert(curl.end(), {"-H", std::string("Authorization: Bearer ") + t}); break; }
-  curl.push_back(std::string(api && *api ? api : "https://api.github.com") + "/repos/" + path);
+  auto curl = github_curl(path, accept);
+  curl[1] = "-fsSL";
   const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::seconds(20));
   std::string why = r.stderr_text.substr(0, r.stderr_text.find('\n'));
   if (why.find("403") != std::string::npos) why = "GitHub's hourly limit for this address is used up";
@@ -369,28 +411,83 @@ std::string github_get(const std::string& path, const std::string& accept = "app
 }
 
 // GitHub's releases of `repo` (a GitHub URL or owner/name), kept in <home>/cache/releases: `app list` asks on every
-// Launcher poll, so it takes what is younger than `max_age` (0: always ask). GitHub out of reach: what was kept,
-// else null; a miss is kept too ("null"), so an offline list doesn't wait on GitHub each time.
-json releases_of(const std::string& repo, std::chrono::seconds max_age) {
+// Launcher poll, so it takes what is younger than `max_age` (0: always ask). The kept file's time is when GitHub last
+// answered: a 304 to its ETag renews it (with a token, a 304 doesn't count against GitHub's limit; without one it does), a failed ask never touches it (#104) but waits
+// before the next one (<key>.ask: the ETag, and when to ask again: when the limit resets, else in five minutes).
+// GitHub out of reach: what was kept, else null; `stale` (when asked for) says why and when it asks again.
+json releases_of(const std::string& repo, std::chrono::seconds max_age, json* stale = nullptr) {
   std::string key = github_slug(repo);
   std::ranges::replace(key, '/', '_');
-  const fs::path kept = paths::home() / "cache" / "releases" / (key + ".json");
-  const auto read_kept = [&]() -> json { try { return json::parse(std::ifstream(kept)); } catch (...) { return nullptr; } };
+  const fs::path kept = paths::home() / "cache" / "releases" / (key + ".json"), ask_file = kept.parent_path() / (key + ".ask");
+  const auto read = [](const fs::path& f) -> json { try { return json::parse(std::ifstream(f)); } catch (...) { return nullptr; } };
   std::error_code ec;
   const auto at = fs::last_write_time(kept, ec);
-  if (!ec && max_age.count() > 0 && fs::file_time_type::clock::now() - at < max_age) return read_kept();
+  const bool have = !ec;
+  if (have && max_age.count() > 0 && fs::file_time_type::clock::now() - at < max_age) return read(kept);
+  json ask = read(ask_file);  // a torn or hand-edited one is no state at all
+  if (!ask.is_object() || (ask.contains("etag") && !ask["etag"].is_string()) || (ask.contains("retry") && !ask["retry"].is_number_integer()) ||
+      (ask.contains("limit") && !ask["limit"].is_boolean()))
+    ask = json::object();
+  const std::time_t now = std::time(nullptr);
+  const auto failed = [&](bool limit, std::time_t retry) {
+    ask["retry"] = retry;
+    ask["limit"] = limit;
+    fs::create_directories(kept.parent_path(), ec);
+    std::ofstream(ask_file) << ask.dump();
+    if (stale) *stale = {{"reason", limit ? "limit" : "offline"}, {"retry", retry}};
+    return have ? read(kept) : json(nullptr);
+  };
+  if (max_age.count() > 0 && ask.value("retry", std::time_t{0}) > now)  // backing off: a poll doesn't ask again
+    return failed(ask.value("limit", false), ask["retry"].get<std::time_t>());
+
+  auto curl = github_curl(github_slug(repo) + "/releases?per_page=30", "application/vnd.github+json");
+  if (have && ask.contains("etag")) curl.insert(curl.end() - 1, {"-H", "If-None-Match: " + ask["etag"].get<std::string>()});
+  curl.insert(curl.end() - 1, {"-D", "-"});  // the headers before the body: one block each answer, redirects too
+  const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::seconds(20));
+  if (!r.ok()) return failed(false, now + 300);
+  std::string body = r.stdout_text, etag;
+  int status = 200;  // a file:// answer has headers but no status line
+  long remaining = -1, reset = 0;
+  for (bool first = true; first || body.starts_with("HTTP/"); first = false) {
+    const auto end = body.find("\r\n\r\n");
+    if (end == std::string::npos) break;
+    std::istringstream head(body.substr(0, end));
+    body.erase(0, end + 4);
+    etag.clear();
+    for (std::string l; std::getline(head, l);) {
+      if (!l.empty() && l.back() == '\r') l.pop_back();
+      if (l.starts_with("HTTP/")) { status = std::atoi(l.c_str() + l.find(' ')); continue; }
+      const auto colon = l.find(':');
+      if (colon == std::string::npos) continue;
+      const auto v = l.find_first_not_of(' ', colon + 1);  // `X-Foo:` has no value
+      std::string name = l.substr(0, colon), value = v == std::string::npos ? "" : l.substr(v);
+      std::ranges::transform(name, name.begin(), [](unsigned char c) { return std::tolower(c); });
+      if (name == "etag") etag = value;
+      else if (name == "x-ratelimit-remaining") remaining = std::atol(value.c_str());
+      else if (name == "x-ratelimit-reset") reset = std::atol(value.c_str());
+    }
+  }
+  if (status == 304 && have) {
+    fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);
+    ask.erase("retry");
+    std::ofstream(ask_file) << ask.dump();
+    return read(kept);
+  }
+  if ((status == 403 || status == 429) && remaining == 0) return failed(true, reset > now ? std::min<std::time_t>(reset, now + 3600) : now + 300);
   json out = nullptr;
-  try { out = json::parse(github_get(github_slug(repo) + "/releases?per_page=30")); } catch (...) {}
-  if (out.is_null() && !ec) out = read_kept();  // stale beats nothing
+  if (status == 200) try { out = json::parse(body); } catch (...) {}
+  if (!out.is_array() && status != 404) return failed(false, now + 300);
   fs::create_directories(kept.parent_path(), ec);
-  std::ofstream(kept) << out.dump();
+  std::ofstream(kept) << out.dump();  // a 404 is kept too ("null"): the repo has no releases
+  ask = etag.empty() ? json::object() : json{{"etag", etag}};
+  std::ofstream(ask_file) << ask.dump();
   return out;
 }
 
 // GitHub's newest release of `repo` on the channel, or the one tagged v<want>: {version, url, assets: {name: download
 // url}, files: [{name, url, digest, size}]}, or null; throws when GitHub can't be reached.
-json newest_release(const std::string& repo, const std::string& want = "", std::chrono::seconds max_age = {}) {
-  const json all = releases_of(repo, max_age);
+json newest_release(const std::string& repo, const std::string& want = "", std::chrono::seconds max_age = {}, json* stale = nullptr) {
+  const json all = releases_of(repo, max_age, stale);
   if (!all.is_array()) throw Failure("could not reach GitHub for the releases of " + github_slug(repo));
   const std::string ch = channel();
   json newest = nullptr;
@@ -651,9 +748,9 @@ int app_list(Args& a) {
   for (const auto& e : entries(load_toml("apps.toml"), "apps")) {
     const std::string name = e["name"].value_or(std::string());
     // the newest version on the channel; false: none there yet (planned, or only on beta); null: GitHub out of reach
-    json available = nullptr;
+    json available = nullptr, stale = nullptr;  // stale: GitHub didn't answer, {reason: "limit" or "offline", retry: when}
     try {
-      const json rel = newest_release(e["repo"].value_or(std::string()), "", std::chrono::hours(1));
+      const json rel = newest_release(e["repo"].value_or(std::string()), "", std::chrono::hours(1), &stale);
       available = rel.is_null() ? json(false) : rel["version"];
     } catch (const Failure&) {
     }
@@ -663,7 +760,7 @@ int app_list(Args& a) {
     out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())},
                    {"description", e["description"].value_or(std::string())}, {"installed", installed(name)},
                    {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })},
-                   {"runtimes", rts}, {"repo", e["repo"].value_or(std::string())}, {"available", available}});
+                   {"runtimes", rts}, {"repo", e["repo"].value_or(std::string())}, {"available", available}, {"stale", stale}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
@@ -894,6 +991,10 @@ json fetch_toolkit(const toml::table& e) {
   const std::string name = e["name"].value_or(std::string()), kind = e["kind"].value_or(std::string()), repo = e["repo"].value_or(std::string());
   const std::string slug = github_slug(repo), dir = kind == "base" ? "engine/toolkit" : "engine/toolkit/" + name, root = dir + "/src/";
   const std::string readme_path = kind == "base" ? "engine/toolkit/README.md" : "README.md";
+  // the releases first, through their cache and back-off: GitHub not answering them, none of the rest is asked
+  json stale = nullptr;
+  const json release = newest_release(repo, "", std::chrono::hours(1), &stale);
+  if (!stale.is_null()) throw Failure(stale["reason"] == "limit" ? "GitHub's hourly limit for this address is used up" : "GitHub is out of reach");
   std::vector<std::string> blocks;
   const json tree = json::parse(github_get(slug + "/git/trees/HEAD?recursive=1"));
   for (const auto& f : tree["tree"]) {
@@ -913,7 +1014,6 @@ json fetch_toolkit(const toml::table& e) {
   // a toolkit always has blocks: none (or a cut tree) is a bad read, never kept as the toolkit's details
   if (tree.value("truncated", false) || blocks.empty()) throw Failure("found no blocks under " + root + " in " + slug);
   std::ranges::sort(blocks);
-  const json release = newest_release(repo);
   std::string version = release.is_null() ? "" : release["version"].get<std::string>();
   if (kind != "base") version = toml::parse(github_get(slug + "/contents/" + dir + "/toolkit.toml", "application/vnd.github.raw"))["version"].value_or(version);
   const std::string url = "https://github.com/" + slug;

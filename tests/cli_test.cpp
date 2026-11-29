@@ -128,6 +128,81 @@ TEST_CASE("toolkit info reads the repository, caches it, and says when it can't"
   fs::remove_all(gh);
 }
 
+// GitHub is a stub server here (#104): it writes down each ask's headers, answers 304 to its ETag, or says its
+// limit is used up when the `mode` file holds the reset time.
+TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask leaves them and backs off", "[cli]") {
+  const fs::path data = kHome / "data", stub = kHome / "github-stub.py", asks = kHome / "asks", mode = kHome / "mode";
+  const fs::path kept = kHome / "cache" / "releases" / "x_demo.json";
+  fs::remove_all(kHome / "cache");  // an earlier test's back-off would keep toolkit info from asking
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\n";
+  std::ofstream(stub) << "import http.server, json, sys\n"
+                         "class H(http.server.BaseHTTPRequestHandler):\n"
+                         "  def do_GET(self):\n"
+                         "    open(sys.argv[2], 'a').write(json.dumps({k.lower(): v for k, v in self.headers.items()}) + '\\n')\n"
+                         "    reset = open(sys.argv[3]).read().strip()\n"
+                         "    if reset: self.send_response(403); self.send_header('X-RateLimit-Remaining', '0'); self.send_header('X-RateLimit-Reset', reset); self.end_headers(); return\n"
+                         "    if self.headers.get('If-None-Match') == '\"v1\"': self.send_response(304); self.end_headers(); return\n"
+                         "    body = json.dumps([{'tag_name': 'v1.2.0'}]).encode()\n"
+                         "    self.send_response(200); self.send_header('ETag', '\"v1\"'); self.send_header('X-Empty', ''); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)\n"
+                         "  def log_message(self, *a): pass\n"
+                         "http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n";
+  std::ofstream(mode) << "";
+  const struct Server {  // stopped however the test ends
+    int pid;
+    ~Server() { ProcessRunner::kill_pid(pid); }
+  } server{ProcessRunner::run_detached({"python3", stub.string(), "47411", asks.string(), mode.string()})};
+  // the token goes only to GitHub's API or the one named for it: here the stub
+  const std::vector<std::pair<std::string, std::string>> env{
+      {"PAPERBOAT_GITHUB_API", "http://127.0.0.1:47411"}, {"PAPERBOAT_GITHUB_TOKEN_API", "http://127.0.0.1:47411"}, {"GH_TOKEN", "t0ken"}};
+  const auto list = [&] { return json::parse(cli({"app", "list", "--json"}, data, env).stdout_text)[0]; };
+  const auto seen = [&] {
+    std::vector<json> out;
+    std::ifstream in(asks);
+    for (std::string l; std::getline(in, l);) out.push_back(json::parse(l));
+    return out;
+  };
+  const auto age = [&] { fs::last_write_time(kept, fs::file_time_type::clock::now() - std::chrono::hours(2)); return fs::last_write_time(kept); };
+  for (int i = 0; i < 50 && ProcessRunner::run_sync({"curl", "-s", "http://127.0.0.1:47411/"}).exit_code == 7; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  fs::remove(asks);
+
+  auto a = list();
+  CHECK(a["available"] == "1.2.0");
+  CHECK(a["stale"].is_null());
+  REQUIRE(seen().size() == 1);
+  CHECK(seen()[0]["authorization"] == "Bearer t0ken");  // the token, when there is one; an empty header (X-Empty:) is fine
+  CHECK(list() == a);  // fresh: GitHub isn't asked
+  CHECK(seen().size() == 1);
+
+  auto old = age();  // an hour on: asked with the ETag, a 304 renews the kept copy
+  CHECK(list() == a);
+  REQUIRE(seen().size() == 2);
+  CHECK(seen()[1]["if-none-match"] == "\"v1\"");
+  CHECK((fs::last_write_time(kept) > old));  // one bool: Catch can't print a file time on macOS
+
+  old = age();  // the limit used up: the kept copy, untouched, and when GitHub is asked again
+  const std::time_t reset = std::time(nullptr) + 1800;
+  std::ofstream(mode) << reset;
+  a = list();
+  CHECK(a["available"] == "1.2.0");
+  CHECK(a["stale"] == json{{"reason", "limit"}, {"retry", reset}});
+  CHECK((fs::last_write_time(kept) == old));  // one bool: Catch can't print a file time on macOS
+  CHECK(list()["stale"] == a["stale"]);  // backing off: not asked again till then
+  CHECK(seen().size() == 3);
+  CHECK((fs::last_write_time(kept) == old));  // one bool: Catch can't print a file time on macOS
+
+  // toolkit info: its releases through the same back-off, nothing else asked then; an API not named for the token
+  // gets none
+  const std::vector<std::pair<std::string, std::string>> other{{"PAPERBOAT_GITHUB_API", "http://127.0.0.1:47411"}, {"GH_TOKEN", "t0ken"}};
+  CHECK(cli({"toolkit", "info", "control", "--json"}, {}, other).exit_code == 1);
+  REQUIRE(seen().size() == 4);
+  CHECK(seen()[3]["authorization"].is_null());
+  CHECK(cli({"toolkit", "info", "control", "--json"}, {}, other).exit_code == 1);
+  CHECK(seen().size() == 4);
+  fs::remove_all(kHome);
+}
+
 // General is a folder too: Registry.toml, a package's folder, its repository on GitHub.
 TEST_CASE("package search and info read Julia's General registry, cache it, and say when they can't", "[cli]") {
   const fs::path gh = kHome / "github", g = gh / "repos" / "JuliaRegistries" / "General" / "contents";
