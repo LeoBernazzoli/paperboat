@@ -5,15 +5,15 @@
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {createHash} from 'node:crypto';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {connect, type Socket} from 'node:net';
-import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
-const home = mkdtempSync(join(tmpdir(), 'pb-update-'));
+const home = tempHome('pb-update-');
 const rel = join(home, 'release'), said = join(home, 'stub-said'), exitFile = join(home, 'stub-exit'), project = join(home, 'lab');
 const env = {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), XDG_DATA_HOME: join(home, 'xdg')};
 test.describe.configure({mode: 'serial'});
