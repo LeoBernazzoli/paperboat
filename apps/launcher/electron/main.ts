@@ -38,11 +38,18 @@ const entryOf = (app: string) => {
 
 // An app's server ends with its last window (user, 2026-11-26): `paperboat session stop <app>-<port>`, detached so
 // it outlives this process when that window was the last of all. A server that isn't a session (a dev one) stays.
+// Until it exits, an `app open` (or `example open`) of that app waits for it (pb#99): else it hands back the stopping server's URL, or
+// the stop lands on the new server of the same <app>-<port>.
 const origins = new Map<number, string>();  // app windows: webContents id → the page's origin
+const stopping = new Map<string, Promise<unknown>>();  // app → its session stop, until that exits
 function lastClosed(app: string, origin: string) {
   if ([...origins.values()].includes(origin)) return;
-  spawn(process.env.PAPERBOAT_BIN || 'paperboat', ['session', 'stop', `${app}-${new URL(origin).port}`], {detached: true, stdio: 'ignore'})
-    .on('error', () => {}).unref();
+  const p = spawn(process.env.PAPERBOAT_BIN || 'paperboat', ['session', 'stop', `${app}-${new URL(origin).port}`], {detached: true, stdio: 'ignore'});
+  p.unref();
+  // after any stop of the app still running too: two of its sessions may end together
+  const done: Promise<unknown> = Promise.all([stopping.get(app), new Promise(r => p.on('exit', r).on('error', r))])
+    .then(() => stopping.get(app) === done && stopping.delete(app));
+  stopping.set(app, done);
 }
 
 // a window's least size at Default; the scale widens it (win:zoom)
@@ -168,8 +175,19 @@ const launcherOnly = (e: IpcMainEvent | IpcMainInvokeEvent) => {
   if (appPages.has(e.sender.id)) throw new Error('not for an app window');
 };
 
+// the app an `app open <app>` or `example open <id>` opens, while one is stopping: an example's from the CLI (its id's
+// group isn't its app: hubs/<name> runs in malachite)
+async function opening(argv: string[]) {
+  if (argv[1] !== 'open' || !stopping.size) return undefined;
+  if (argv[0] === 'app') return argv[2];
+  if (argv[0] !== 'example') return undefined;
+  const list = (await t.call(['example', 'list']).catch(() => [])) as {id: string; app: string}[];
+  return list.find(x => x.id === argv[2])?.app;
+}
 ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): Promise<CallResult> => {
   launcherOnly(e);
+  const app = await opening(argv);
+  if (app) await stopping.get(app);
   try {
     return {ok: true, value: await t.call(argv, line => e.sender.send('pb:line', id, line), json)};
   } catch (err) {
