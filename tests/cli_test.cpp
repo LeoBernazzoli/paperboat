@@ -231,6 +231,73 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   for (int i = 0; i < 50 && !(fs::exists(browsed) && fs::file_size(browsed) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
   std::getline(std::ifstream(browsed), args);
   CHECK(args == s1["url"].get<std::string>());
+
+  // a running Launcher is asked on its socket, the Launcher never run again (on a runner its second start has no
+  // sandbox and dies before it hands --open over): the one that started this (PAPERBOAT_LAUNCHER_SOCKET), else at
+  // its known path (a terminal's; <home>/launcher with PAPERBOAT_HOME). The fake Launcher writes down each request;
+  // `mute`: it never answers (one behind a modal dialog)
+  const fs::path asked = kHome / "socket-asked", stub_launcher = checkout / "bin" / "launcher";
+  std::ofstream(kHome / "fake-launcher.py") << "import json, os, socket, sys\nos.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True)\n"
+                                               "s = socket.socket(socket.AF_UNIX)\ns.bind(sys.argv[1])\ns.listen()\nkept = []\nwhile True:\n"
+                                               "  c, _ = s.accept()\n  line = c.makefile().readline()\n  open(sys.argv[2], 'a').write(line)\n"
+                                               "  if sys.argv[3:] == ['mute']: kept.append(c); continue\n"
+                                               "  c.sendall((json.dumps({'id': json.loads(line)['id'], 'ok': True, 'result': {}}) + '\\n').encode())\n";
+  const auto fake_at = [&](const fs::path& sock, bool mute = false) {
+    std::vector<std::string> argv = {"python3", (kHome / "fake-launcher.py").string(), sock.string(), asked.string()};
+    if (mute) argv.push_back("mute");
+    const int pid = ProcessRunner::run_detached(argv);
+    for (int i = 0; i < 50 && !fs::exists(sock); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    return pid;
+  };
+  const auto requests = [&] {
+    std::vector<json> out;
+    std::ifstream in(asked);
+    for (std::string l; std::getline(in, l);) out.push_back(json::parse(l));
+    return out;
+  };
+  const std::pair<std::string, std::string> with_stub{"PAPERBOAT_LAUNCHER", stub_launcher.string()};
+  const fs::path known = kHome / "launcher" / "launcher.sock", told = kHome / "told.sock";
+  int fake = fake_at(known);
+  fs::remove(seen);
+  REQUIRE(cli({"app", "open", "demo", p1.string()}, data, {with_stub}).ok());  // a terminal: no PAPERBOAT_LAUNCHER_SOCKET
+  REQUIRE(requests().size() == 1);
+  CHECK(requests()[0]["op"] == "open");
+  CHECK(requests()[0]["args"] == json{{"url", s1["url"]}, {"title", "demo"}});
+  const auto forced = cli({"app", "open", "demo", p1.string()}, data, {{"PAPERBOAT_LAUNCHER", "browser"}, {"PATH", stub.string() + ":" + std::getenv("PATH")}});
+  CHECK_THAT(forced.stderr_text, ContainsSubstring("opens in the browser"));  // PAPERBOAT_LAUNCHER=browser: never the socket
+  CHECK(requests().size() == 1);
+  ProcessRunner::kill_pgid(fake);
+  const int told_fake = fake_at(told);
+  REQUIRE(cli({"app", "open", "demo", p1.string()}, data, {with_stub, {"PAPERBOAT_LAUNCHER_SOCKET", told.string()}}).ok());  // the Launcher's own
+  CHECK(requests().size() == 2);
+  ProcessRunner::kill_pgid(told_fake);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  CHECK_FALSE(fs::exists(seen));
+  // nothing listens there now (a socket a crashed Launcher left): the Launcher runs, as before
+  REQUIRE(cli({"app", "open", "demo", p1.string()}, data, {with_stub}).ok());
+  for (int i = 0; i < 50 && !(fs::exists(seen) && fs::file_size(seen) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  std::getline(std::ifstream(seen), args);
+  CHECK(args == "--open " + s1["url"].get<std::string>() + " --title demo");
+  // a Launcher that never answers: given up on in seconds, then the Launcher runs
+  fs::remove(known);
+  fake = fake_at(known, true);
+  fs::remove(seen);
+  const auto t0 = std::chrono::steady_clock::now();
+  REQUIRE(cli({"app", "open", "demo", p1.string()}, data, {with_stub}).ok());
+  CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(10));
+  for (int i = 0; i < 50 && !(fs::exists(seen) && fs::file_size(seen) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  CHECK(fs::exists(seen));
+  ProcessRunner::kill_pgid(fake);
+  fs::remove(known);
+
+  // a Launcher whose start dies at once (a runner's: no usable sandbox): the browser, said so
+  fs::remove(browsed);
+  const auto dead = cli({"app", "open", "demo", p1.string()}, data, {{"PAPERBOAT_LAUNCHER", "/bin/false"}, {"PATH", stub.string() + ":" + std::getenv("PATH")}});
+  REQUIRE(dead.ok());
+  CHECK_THAT(dead.stderr_text, ContainsSubstring("the Launcher (/bin/false) could not start, so " + s1["url"].get<std::string>() + " opens in the browser"));
+  for (int i = 0; i < 50 && !(fs::exists(browsed) && fs::file_size(browsed) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  std::getline(std::ifstream(browsed), args);
+  CHECK(args == s1["url"].get<std::string>());
 #endif
   const auto s2 = json::parse(run({"app", "open", "demo", p2.string(), "--no-open", "--json"}).stdout_text);
   const int p2port = s2["port"].get<int>();  // the home port is taken: the overflow range
