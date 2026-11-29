@@ -5,6 +5,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -47,12 +48,18 @@ struct Fake final : Backend {
     stopped.push_back(n);
     return true;
   }
-  std::vector<Instance> list() override {
-    std::lock_guard lock(mu);
+  std::optional<std::vector<Instance>> list() override {
+    if (unlisted) return std::nullopt;  // `podman ps` failed or timed out
     std::vector<Instance> out;
-    for (const auto& [k, v] : running) out.push_back(v);
+    {
+      std::lock_guard lock(mu);
+      for (const auto& [k, v] : running) out.push_back(v);
+    }
+    if (auto f = std::exchange(while_listing, nullptr)) f();  // after the snapshot, as `podman ps` takes it
     return out;
   }
+  std::function<void()> while_listing;
+  bool unlisted = false;
   Stats stats(const std::string&) override { return {1.5, 1024, 2}; }
   std::string logs(const std::string& n, int) override { return "log of " + n + "\n"; }
   bool signal(const std::string& n, int sig) override {
@@ -193,6 +200,71 @@ TEST_CASE("a warm station runtime that exits is removed at once, never reused", 
     CHECK(rig.podman->stopped.size() == 1);
     CHECK(rig.podman->starts == 2);
   }
+}
+
+TEST_CASE("a runtime that starts while a tick lists the backends is not taken for ended", "[manager]") {
+  Rig rig;
+  rig.manager->acquire(rig.req("julia", "session"), 1);  // a running lease: the tick lists podman
+  std::string late;
+  rig.podman->while_listing = [&] { late = rig.manager->acquire(rig.req("julia", "session"), 2)["id"]; };
+  rig.manager->tick();
+  REQUIRE(!late.empty());
+  CHECK(!rig.saw("runtime.exited"));
+  CHECK(rig.podman->stopped.empty());
+  for (const auto& l : rig.manager->ps()) CHECK(l["state"] == "running");
+  rig.manager->tick();  // listed now, and running
+  CHECK(rig.podman->stopped.empty());
+}
+
+TEST_CASE("a station runtime started and released during a listing stays warm", "[manager]") {
+  Rig rig;
+  rig.manager->acquire(rig.req("julia", "session"), 1);
+  rig.podman->while_listing = [&] {
+    const std::string id = rig.manager->acquire(rig.req("julia", "station"), 2)["id"];
+    rig.manager->release(id, 2);
+  };
+  rig.manager->tick();
+  CHECK(rig.podman->stopped.empty());
+}
+
+TEST_CASE("a backend that cannot list its instances leaves its leases as they were", "[manager]") {
+  Rig rig;
+  rig.manager->acquire(rig.req("julia", "session"), 1);
+  const std::string warm = rig.manager->acquire(rig.req("julia", "station"), 2)["id"];
+  rig.manager->release(warm, 2);
+  rig.podman->unlisted = true;
+  rig.manager->tick();
+  rig.manager->tick();
+  CHECK(!rig.saw("runtime.exited"));
+  CHECK(rig.podman->stopped.empty());
+  const json ps = rig.manager->ps();
+  CHECK(ps.size() == 2);
+  for (const auto& l : ps) CHECK(l["unlisted"] == true);
+  const auto count = [&](const std::string& event) {
+    std::lock_guard lock(rig.events_mutex);
+    return std::ranges::count_if(rig.events, [&](const json& e) { return e["event"] == event; });
+  };
+  CHECK(count("backend.unlisted") == 1);  // said once, not every tick
+  CHECK(rig.manager->backends()[0]["listed"] == false);
+  rig.podman->unlisted = false;
+  rig.manager->tick();
+  CHECK(count("backend.listed") == 1);
+  CHECK(rig.manager->backends()[0]["listed"] == true);
+  CHECK(rig.manager->ps()[0]["unlisted"] == false);
+  rig.podman->running.begin()->second.state = "exited";  // listed again: a real end is still seen
+  rig.manager->tick();
+  CHECK(rig.saw("runtime.exited"));
+}
+
+TEST_CASE("a warm station runtime is not stopped when podman ps fails during acquire", "[manager]") {
+  Rig rig;
+  const std::string warm = rig.manager->acquire(rig.req("julia", "station"), 1)["id"];
+  rig.manager->release(warm, 1);
+  rig.podman->unlisted = true;
+  const json fresh = rig.manager->acquire(rig.req("julia", "station"), 2);
+  CHECK(fresh["id"] != warm);  // a new one: the warm one's state is unknown
+  CHECK(rig.podman->stopped.empty());
+  CHECK(rig.podman->starts == 2);
 }
 
 TEST_CASE("session and exec runtimes stop when released, and are never shared", "[manager]") {
