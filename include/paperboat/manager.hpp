@@ -71,6 +71,8 @@ struct ManagerOptions {
   // Lease ipc folders (<ipc>/<lease>): a short path, as a socket's holds 108 bytes and state can be long; this manager's
   // alone (reap removes what it doesn't hold). "": in the lease folder
   fs::path ipc;
+  std::chrono::milliseconds reinterrupt_after{1000};  // the least time between the SIGINTs of one interrupt
+  std::chrono::milliseconds reinterrupt_for{30000};   // how long one interrupt is sent again (a loaded host infers slowly)
   // Check a signed manifest's image; "" = verified, else why not. Default: cosign verify.
   std::function<std::string(const Manifest&)> verify;
 };
@@ -92,6 +94,8 @@ class Manager {
 
   // Housekeeping, called every few seconds: idle expiry, instances that exited on their own.
   void tick();
+  // A backend whose listings fail this many times in a row is passed over until one works (pb#109).
+  static constexpr int kUnlistedLimit = 3;
   // Remove instances labelled with a daemon that is no longer running. Returns their names.
   std::vector<std::string> reap(const std::function<bool(const std::string& daemon_id)>& daemon_alive);
   void stop_all();
@@ -101,8 +105,13 @@ class Manager {
   nlohmann::json ps();
   nlohmann::json stats(const std::string& lease);
   std::string logs(const std::string& lease, int tail);
-  // SIGINT to the lease's runtime: interrupts a running cell whatever the runtime is doing.
+  // SIGINT to the lease's runtime: interrupts a running cell whatever the runtime is doing. A runtime that
+  // names the request it runs (<ipc>/cell) is sent it again by reinterrupt() while that request goes on:
+  // a signal can be lost (Julia drops one that comes during type inference, pb#114).
   bool interrupt(const std::string& lease);
+  // Called every second: SIGINT again to an interrupted request still running a second after the last one,
+  // for up to 30 s; never to the next request (another number, or none).
+  void reinterrupt();
   nlohmann::json pull(const std::string& runtime, const std::string& backend, ProcessOutputCallback progress);
   nlohmann::json volumes();             // [{runtime, project, path, exists}]: the package volumes and their projects
   nlohmann::json prune(bool dry_run);   // unused deps volumes, lease folders of dead leases
@@ -117,7 +126,9 @@ class Manager {
   Backend* pick_backend(const Manifest& m, const std::string& want, std::string& why, bool readonly = false);
   Backend* backend_named(const std::string& name);
   void stop_lease(Lease& l, const std::string& why);
-  std::optional<bool> instance_running(const Lease& l);  // its backend lists it as running; nullopt: it can't say
+  std::optional<bool> instance_running(const std::string& backend, const std::string& instance);  // listed as running; nullopt: can't say
+  // "" when the backend can start runtimes, else why not: its probe failed, or its last kUnlistedLimit listings did
+  std::string unavailable(const std::string& backend);
   // b.list(), saying once when the backend stops or starts answering (backend.unlisted, backend.listed)
   std::optional<std::vector<Instance>> listing(Backend& b);
   void emit(Event e);
@@ -132,8 +143,20 @@ class Manager {
   std::map<std::string, std::unique_ptr<Lease>> leases_;
   std::set<std::string> libs_copied_;
   std::set<std::string> verified_;  // digests checked by this daemon
+  struct Interrupted {
+    std::string cell;
+    std::chrono::steady_clock::time_point until, next;
+  };
+  std::map<std::string, Interrupted> interrupted_;  // by lease
+  // SIGINT with the <ipc>/interrupting handshake ("sending N", then "sent N"): the next request, which writes
+  // `cell` first and reads `interrupting` after, either is seen here or waits for this signal and drops it.
+  // Sent when `cell` reads `only` ("": always). Returns whether it was, and what `cell` read.
+  bool signal_cell(const fs::path& ipc, const std::string& backend, const std::string& instance, const std::string& only,
+                   std::string& cell);
+  std::mutex signal_mutex_;            // one handshake at a time: their writes to `interrupting` never interleave
+  unsigned long long signals_ = 0;     // N, under signal_mutex_
   mutable std::mutex unlisted_mutex_;  // after mutex_ when both are held
-  std::set<std::string> unlisted_;     // backends whose last listing failed
+  std::map<std::string, int> unlisted_;  // backends whose last listing failed: how many in a row
   unsigned long long next_ = 0;
 };
 
