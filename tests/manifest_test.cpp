@@ -251,7 +251,7 @@ modes = ["session"]
 [env]
 HOME = "/tmp"
 USER = "omc"
-DEPOT = "/work/deps:"
+DEPOT = "/work/deps:/work/shared-deps:"
 [native]
 requires = "sh"
 entry.session = ["sh", "{lib}/x"]
@@ -265,8 +265,10 @@ entry.session = ["sh", "{lib}/x"]
   const auto cmd = b->command(spec);
   CHECK_FALSE(has(cmd, "HOME=/tmp"));
   CHECK_FALSE(has(cmd, "USER=omc"));
-  CHECK(has(cmd, "DEPOT=/state/deps/n:"));  // container paths become host paths
+  CHECK(has(cmd, "DEPOT=/state/deps/n:"));  // container paths become host paths; no shared volume: no entry
   CHECK(cmd.back() == "/state/lib/n/x");
+  spec.shared_deps = "/state/deps/shared";  // a read-only lease of a shared runtime
+  CHECK(has(b->command(spec), "DEPOT=/state/deps/n:/state/deps/shared:"));
 }
 
 TEST_CASE("each shipped runtime's [packages] runs what the CLI ran before, byte for byte", "[catalog]") {
@@ -290,4 +292,13 @@ TEST_CASE("each shipped runtime's [packages] runs what the CLI ran before, byte 
   CHECK(c.resolve("julia")->packages->scripts.contains("add_url"));
   CHECK_FALSE(c.resolve("python")->packages->scripts.contains("add_url"));
   CHECK(c.resolve("python")->packages->note.find("aren't recorded in the project") != std::string::npos);
+}
+
+TEST_CASE("[deps] shared: one package volume for every project; off by default", "[manifest]") {
+  CHECK_FALSE(parse_manifest(kMinimal).deps_shared);
+  CHECK(parse_manifest(std::string(kMinimal) + "[deps]\nshared = true\n").deps_shared);
+  CHECK_THROWS_WITH(parse_manifest(std::string(kMinimal) + "[deps]\nshared = 'yes'\n"), ContainsSubstring("deps.shared"));
+  CHECK_THROWS_WITH(parse_manifest(std::string(kMinimal) + "[deps]\nmode = 1\n"), ContainsSubstring("deps.mode"));
+  // the Julia runtime's: shared, as ~/.julia is
+  CHECK(load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "julia" / "runtime.toml").deps_shared);
 }

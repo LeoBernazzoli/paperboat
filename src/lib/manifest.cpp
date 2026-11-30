@@ -13,7 +13,7 @@ namespace paperboat {
 namespace {
 
 const std::vector<std::string> kModes = {"station", "session", "exec"};
-const std::vector<std::string> kMounts = {"project", "deps", "work", "ipc", "lib"};
+const std::vector<std::string> kMounts = {"project", "deps", "shared_deps", "work", "ipc", "lib"};
 
 [[noreturn]] void fail(const fs::path& source, const std::string& key, const std::string& what) {
   throw ManifestError(source.string() + ": " + key + ": " + what);
@@ -102,7 +102,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   }
   for (const auto& [k, v] : t) {
     static const std::vector<std::string> known = {"name", "version", "protocol", "enabled", "modes", "image", "entry", "mounts",
-                                                   "env", "limits", "capabilities", "native", "packages", "healthcheck"};
+                                                   "env", "limits", "capabilities", "native", "packages", "healthcheck", "deps"};
     if (std::ranges::find(known, std::string(k.str())) == known.end()) fail(source, std::string(k.str()), "unknown key");
   }
 
@@ -140,11 +140,11 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     if (mode != "exec" && !m.image_ref.empty() && !m.entry.contains(mode))
       fail(source, "entry." + mode, "missing: the command for mode " + mode);
 
-  m.mounts = {{"project", "/work/project"}, {"deps", "/work/deps"}, {"work", "/work/out"}, {"ipc", "/run/pb"}, {"lib", "/opt/pb"}};
+  m.mounts = {{"project", "/work/project"}, {"deps", "/work/deps"}, {"shared_deps", "/work/shared-deps"}, {"work", "/work/out"}, {"ipc", "/run/pb"}, {"lib", "/opt/pb"}};
   if (const auto* mounts = t["mounts"].as_table())
     for (const auto& [k, v] : *mounts) {
       const std::string key(k.str());
-      if (std::ranges::find(kMounts, key) == kMounts.end()) fail(source, "mounts." + key, "unknown mount (project, deps, work, ipc, lib)");
+      if (std::ranges::find(kMounts, key) == kMounts.end()) fail(source, "mounts." + key, "unknown mount (project, deps, shared_deps, work, ipc, lib)");
       if (!v.is_string() || !v.value<std::string>()->starts_with("/")) fail(source, "mounts." + key, "an absolute path");
       m.mounts[key] = *v.value<std::string>();
     }
@@ -155,6 +155,12 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
       m.env.emplace_back(std::string(k.str()), *v.value<std::string>());
     }
 
+  if (const auto* deps = t["deps"].as_table()) {
+    for (const auto& [k, v] : *deps)
+      if (k.str() != "shared") fail(source, "deps." + std::string(k.str()), "unknown key (shared)");
+    if ((*deps)["shared"] && !(*deps)["shared"].is_boolean()) fail(source, "deps.shared", "must be true or false");
+    m.deps_shared = (*deps)["shared"].value_or(false);
+  }
   if (const auto* limits = t["limits"].as_table()) {
     m.limits.memory = str(*limits, "memory", source, false);
     if (const auto c = (*limits)["cpus"].value<double>()) m.limits.cpus = *c;
