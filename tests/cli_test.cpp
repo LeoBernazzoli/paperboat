@@ -14,6 +14,10 @@
 #include <random>
 #include <thread>
 
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 using namespace paperboat;
 using Catch::Matchers::ContainsSubstring;
 using json = nlohmann::json;
@@ -476,6 +480,29 @@ TEST_CASE("launcher: the Launcher on a page and a runtime (an app's Manage runti
   CHECK(cli({"launcher"}, {}, {{"PAPERBOAT_LAUNCHER", "browser"}}).exit_code == 2);  // no Launcher, no page to open
   fs::remove_all(kHome);
 }
+
+#ifndef _WIN32
+// With no XDG_RUNTIME_DIR the runtime dir is <tmp>/paperboat-<uid>, in a folder every user writes: it is made and kept
+// closed to others, and one that is not ours (another user's, or a link to elsewhere) is refused, never used (pb#176).
+TEST_CASE("the runtime dir in the temporary folder is this user's alone, or refused", "[cli]") {
+  const fs::path tmp = kHome / "tmp", dir = tmp / ("paperboat-" + std::to_string(::getuid()));
+  fs::create_directories(tmp);
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_RUNTIME_DIR", ""}, {"XDG_RUNTIME_DIR", ""}, {"TMPDIR", tmp.string()}};
+  CHECK(cli({"session", "list", "--json"}, {}, env).ok());
+  CHECK((fs::status(dir).permissions() & fs::perms::all) == fs::perms::owner_all);
+  fs::permissions(dir, fs::perms::all);  // an older paperboat's was 0755
+  CHECK(cli({"session", "list", "--json"}, {}, env).ok());
+  CHECK((fs::status(dir).permissions() & fs::perms::all) == fs::perms::owner_all);
+  fs::remove_all(dir);
+  fs::create_directories(tmp / "elsewhere");
+  fs::permissions(tmp / "elsewhere", fs::perms::owner_all, fs::perm_options::replace);
+  fs::create_directory_symlink(tmp / "elsewhere", dir);
+  const auto link = cli({"session", "list"}, {}, env);
+  CHECK(link.exit_code == 1);
+  CHECK_THAT(link.stderr_text, ContainsSubstring("is not a folder of this user's"));
+  fs::remove_all(kHome);
+}
+#endif
 
 // paperboat-examples of the test's own: a ready example, a pending one, a hub; its apps from a registry of the test's own.
 TEST_CASE("examples: listed by app, opened where they are, copied when asked", "[cli]") {
