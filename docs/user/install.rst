@@ -59,6 +59,23 @@ the script first, open its URL in a browser, or save it with ``curl -fsSL -o set
 ``paperboat-launcher-<version>-arm64.dmg`` and drag **paperboat-launcher** to Applications. Containers on macOS
 can't run sessions yet (see `Known limitations`_), so install the runtimes you use natively.
 
+Checking the packages
+~~~~~~~~~~~~~~~~~~~~~
+
+Every file of a release is attested by the workflow that built it (GitHub's build provenance): the
+attestation says which commit of ``paperboatlab/paperboat`` and which workflow run made it. With the GitHub
+CLI, check a downloaded package before you install it:
+
+.. code-block:: sh
+
+   gh attestation verify paperboat-cli-*.x86_64.rpm --repo paperboatlab/paperboat \
+     --signer-workflow paperboatlab/paperboat/.github/workflows/package.yml
+
+It prints the workflow and commit when the release workflow built the file, and fails otherwise
+(``--signer-workflow`` refuses an attestation from any other workflow of the repository). Each release also
+lists the SHA-256 of its files in ``SHA256SUMS`` (``sha256sum -c SHA256SUMS --ignore-missing``). The packages
+themselves aren't signed yet.
+
 First start
 ~~~~~~~~~~~
 
