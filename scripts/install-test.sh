@@ -6,6 +6,10 @@
 # which passed. Paperboat runs with its own PAPERBOAT_HOME and PAPERBOAT_RUNTIME_DIR, its daemon stopped at the end.
 # In a container runtimes run natively (scripts/install-test-container.sh): podman is not covered there.
 set -uo pipefail
+# it installs packages as root: on Linux only in a throwaway container, never on a machine of yours
+if [ "$(uname)" = Linux ] && [ ! -e /run/.containerenv ] && [ ! -e /.dockerenv ]; then
+  echo "install-test.sh: not in a container; run scripts/install-test-container.sh <image>" >&2; exit 2
+fi
 here=$(cd "$(dirname "$0")" && pwd) guide=$(dirname "$here")/docs/user/install.rst
 repo=${GITHUB_REPOSITORY:-paperboatlab/paperboat}
 api() { curl -fsSL ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} "https://api.github.com/repos/$repo/$1"; }
@@ -45,7 +49,7 @@ install_linux() {
   . /etc/os-release
   local block pat
   case "$ID" in
-    fedora) block=$(guide_block '**Fedora**') pat='\.x86_64\.rpm$' ;;
+    fedora) block=$( ([ "$VERSION_ID" -ge 42 ] || guide_block '**Fedora 40 and 41**'); guide_block '**Fedora**') pat='\.x86_64\.rpm$' ;;
     *) block=$(guide_block '**Ubuntu**') pat='_amd64\.deb$' ;;  # Debian: the deb, as the guide's Ubuntu lines
   esac
   download "$pat" || return 1
