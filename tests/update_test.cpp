@@ -74,6 +74,9 @@ TEST_CASE("update: on Ubuntu the debs, on macOS the pkg, never the Launcher's dm
         std::vector<std::string>{"paperboat-cli-0.2.0-0.beta.19.x86_64.rpm", "paperboat-devel-0.2.0-0.beta.19.x86_64.rpm",
                                  "paperboat-launcher-0.2.0-0.beta.19.x86_64.rpm"});
   CHECK(names(choose(release, parse_system("pkg arm64 cli devel"))) == std::vector<std::string>{"paperboat-0.2.0-beta.19-Darwin.pkg"});
+  // the Launcher's app from the dmg updates with the pkg (pb#116)
+  CHECK(names(choose(release, parse_system("pkg arm64 cli devel launcher"))) ==
+        std::vector<std::string>{"paperboat-0.2.0-beta.19-Darwin.pkg", "paperboat-launcher-0.2.0-beta.19-arm64.dmg"});
 }
 
 TEST_CASE("update: a release without this system's package installs nothing, and says so", "[update]") {
@@ -81,6 +84,7 @@ TEST_CASE("update: a release without this system's package installs nothing, and
   CHECK_THROWS_WITH(choose(kRelease, parse_system("deb x86_64 cli devel launcher")), ContainsSubstring("paperboat-launcher"));
   CHECK_THROWS_WITH(choose(kRelease, parse_system("pkg x86_64 cli devel")), ContainsSubstring("Apple silicon"));
   CHECK_THROWS_WITH(choose({}, parse_system("pkg arm64 cli devel")), ContainsSubstring("no macOS package"));
+  CHECK_THROWS_WITH(choose(kRelease, parse_system("pkg arm64 cli devel launcher")), ContainsSubstring("no dmg of paperboat-launcher"));
   CHECK_THROWS(choose(kRelease, parse_system("")));                // a build from source
   CHECK_THROWS(choose(kRelease, parse_system("rpm x86_64")));      // nothing of ours installed
 }
@@ -121,13 +125,28 @@ TEST_CASE("update: the install asks for the password the system's way, the paths
   CHECK(install_argv(parse_system("rpm x86_64 cli"), rpms) ==
         std::vector<std::string>{"pkexec", "dnf", "install", "-y", "/home/u/cache/a b.rpm", "/home/u/cache/c.rpm"});
   CHECK(install_argv(parse_system("deb x86_64 cli"), {"/c/x.deb"}) == std::vector<std::string>{"pkexec", "apt-get", "install", "-y", "/c/x.deb"});
-  const auto mac = install_argv(parse_system("pkg arm64 cli devel"), {"/Users/u/it's here/p.pkg"});
+  const std::string h1(64, 'a'), h2(64, 'b');
+  const auto mac = install_argv(parse_system("pkg arm64 cli devel"), {"/Users/u/it's here/p.pkg"}, {h1});
   CHECK(mac.front() == "osascript");
-  CHECK(mac.back() == "/Users/u/it's here/p.pkg");  // an argument of the script, never spliced into it
-  CHECK_THAT(mac[4], ContainsSubstring("quoted form of (item 1 of argv)"));
-  CHECK_THAT(mac[4], ContainsSubstring("with administrator privileges"));
-  CHECK_THAT(mac[4], ContainsSubstring("/usr/sbin/installer -pkg"));
-  CHECK_THROWS(install_argv(parse_system("pkg arm64 cli"), {"a.pkg", "b.pkg"}));
+  // the path and its SHA-256 are arguments of the script, never spliced into it
+  CHECK(std::vector<std::string>(mac.end() - 2, mac.end()) == std::vector<std::string>{"/Users/u/it's here/p.pkg", h1});
+  std::string script;
+  for (const auto& w : mac) script += w + "\n";
+  CHECK_THAT(script, ContainsSubstring("quoted form of (a as text)"));
+  CHECK_THAT(script, ContainsSubstring("with administrator privileges"));
+  // root installs its own copy, checked again: the user's cache can change while the password prompt is open
+  const std::string& sh = mac[mac.size() - 3];
+  CHECK_THAT(sh, ContainsSubstring("take \"$1\" \"$2\" p.pkg"));
+  CHECK_THAT(sh, ContainsSubstring("/usr/bin/shasum -a 256"));
+  CHECK_THAT(sh, ContainsSubstring("/usr/sbin/installer -pkg \"$d/p.pkg\""));
+  CHECK(sh.find("take \"$1\"") < sh.find("/usr/sbin/installer"));
+  // and the Launcher's dmg after it, in the same prompt (pb#116); the old app is kept until the new one is in
+  const auto both = install_argv(parse_system("pkg arm64 cli devel launcher"), {"/c/p.pkg", "/c/l.dmg"}, {h1, h2});
+  CHECK(std::vector<std::string>(both.end() - 4, both.end()) == std::vector<std::string>{"/c/p.pkg", h1, "/c/l.dmg", h2});
+  CHECK_THAT(sh, ContainsSubstring("/bin/mv \"$app\" \"$app.old\""));
+  CHECK_THAT(sh, ContainsSubstring("/bin/mv \"$app.old\" \"$app\""));
+  CHECK_THROWS(install_argv(parse_system("pkg arm64 cli"), {"a.pkg"}));  // no SHA-256
+  CHECK_THROWS(install_argv(parse_system("pkg arm64 cli"), {"a.pkg", "b.dmg", "c.pkg"}, {h1, h2, h1}));
   CHECK_THROWS(install_argv(parse_system(""), rpms));
 }
 
@@ -139,4 +158,5 @@ TEST_CASE("update: dismissing or refusing the password is a cancel, not a failur
   CHECK(outcome(rpm, 1, "Error: Transaction test error") == Outcome::failed);
   CHECK(outcome(mac, 1, "0:113: execution error: User canceled. (-128)") == Outcome::cancelled);
   CHECK(outcome(mac, 1, "installer: Error - the package path specified was invalid") == Outcome::failed);
+  CHECK(outcome(mac, 1, "0:150: execution error: the Launcher's app was not updated: its dmg didn't open (10)") == Outcome::launcher_failed);
 }
