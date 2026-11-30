@@ -10,6 +10,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  toolkits:  # toolkits.toml's blocks are what each toolkit ships, less Simplicial's built-ins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/check_toolkits.py
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
