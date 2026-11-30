@@ -4,15 +4,15 @@
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync, spawn} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createConnection} from 'node:net';
+import {tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
-const home = mkdtempSync(join(tmpdir(), 'pb-goto-'));
+const home = tempHome('pb-goto-');
 const env = {...process.env, PAPERBOAT_BIN: bin, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PAPERBOAT_BACKENDS: 'native'};
 const args = (...more: string[]) => [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), ...more];
 test.describe.configure({mode: 'serial'});

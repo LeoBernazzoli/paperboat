@@ -2,15 +2,15 @@
 // demo app whose launcher serves its folder over HTTP. Native folder dialogs are answered in the main process.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
-import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {connect} from 'node:net';
+import {tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
-const home = mkdtempSync(join(tmpdir(), 'pb-launcher-'));
+const home = tempHome('pb-launcher-');
 const checkout = join(home, 'demo-src'), project = join(home, 'hub'), data = join(home, 'data');
 process.env.XDG_DATA_HOME = join(home, 'xdg');  // an installed app's desktop entry lands here, never in the user's
 // one Launcher through the steps: a failed step skips the rest instead of starting them on a fresh home
