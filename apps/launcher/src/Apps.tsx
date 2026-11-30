@@ -3,7 +3,7 @@
 
 import {useEffect, useRef, useState} from 'react';
 import {APPS, AppMark, Dialog, Key, Menu, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';
-import type {App, Client, Session} from '@paperboat/client/browser';
+import {quoteWord as q, type App, type Client, type Session} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Act, Show} from './act.ts';
 import {bridge} from './bridge.ts';
@@ -14,8 +14,6 @@ const since = (t: number) => {
   const m = Math.floor((Date.now() / 1000 - t) / 60);
   return m < 1 ? 'just now' : m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${m % 60} m`;
 };
-
-const q = (s: string) => `"${s.replace(/"/g, '\\"')}"`;
 
 /** A session's page in a window, asked of the CLI every time: never the last poll's url, whose server may be stopping
  *  as its window just closed (pb#99). The CLI reuses a live session, else starts one; main waits out a stop first. */
@@ -48,7 +46,7 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
   }
   async function from(a: App) {
     const folder = await bridge().pickFolder(`A checkout of ${a.label}`);
-    if (folder) await act(`app install ${a.name} --from "${folder}"`, `Installing ${a.label} from ${home(folder)}`);
+    if (folder) await act(`app install ${a.name} --from ${q(folder)}`, `Installing ${a.label} from ${home(folder)}`);
   }
   async function showLogs(id: string) {
     const job = await client.run(`session logs ${id}`);
