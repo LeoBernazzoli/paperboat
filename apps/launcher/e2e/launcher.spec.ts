@@ -343,6 +343,43 @@ test('about: the versions, from the rail foot', async () => {
   await expect(about).toHaveCount(0);
 });
 
+test('help: the rail foot and F1 open the manual on the site (pb#62)', async () => {
+  await app.evaluate(({shell}) => {
+    const g = globalThis as {opened?: string[]};
+    g.opened = [];
+    shell.openExternal = (async (url: string) => void g.opened!.push(url)) as typeof shell.openExternal;
+  });
+  const opened = () => app.evaluate(() => (globalThis as {opened?: string[]}).opened);
+  await page.getByRole('button', {name: 'Help', exact: true}).click();
+  await expect.poll(opened).toHaveLength(1);
+  await page.keyboard.press('F1');
+  await expect.poll(opened).toHaveLength(2);
+  // this version's manual, or the site's default one (offline, or a version the site didn't build)
+  for (const url of (await opened())!) expect(url).toMatch(/^https:\/\/paperboatlab\.org\/paperboat\/((v[\w.-]+|dev)\/)?$/);
+
+  // the site's sites.json, as the main process reads it: this version built, then listed without docs, then unreachable
+  const version = execFileSync(bin, ['--version']).toString().trim().replace(/^paperboat /, '');
+  const want = version.endsWith('-dev') ? 'dev' : `v${version}`;
+  const site = (entry: object | null) => app.evaluate(({}, entry) => {
+    globalThis.fetch = (async () => {
+      if (!entry) throw new Error('offline');
+      return {json: async () => [{site: 'paperboat', versions: [entry]}]};
+    }) as unknown as typeof fetch;
+  }, entry);
+  const help = async () => {
+    const n = (await opened())!.length;
+    await page.keyboard.press('F1');
+    await expect.poll(async () => (await opened())!.length).toBe(n + 1);
+    return (await opened())!.at(-1);
+  };
+  await site({version: want, status: 'ok', url: `paperboat/${want}/`});
+  expect(await help()).toBe(`https://paperboatlab.org/paperboat/${want}/`);
+  await site({version: want, url: 'https://github.com/paperboatlab/paperboat'});  // a tag without docs/ (site build.py)
+  expect(await help()).toBe('https://paperboatlab.org/paperboat/');
+  await site(null);
+  expect(await help()).toBe('https://paperboatlab.org/paperboat/');
+});
+
 test('settings: the theme, the channel and the keys, from the rail foot or Ctrl+,', async () => {
   await page.getByRole('button', {name: 'Settings', exact: true}).click();
   const settings = page.getByRole('dialog', {name: 'Settings'});

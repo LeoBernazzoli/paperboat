@@ -221,6 +221,23 @@ ipcMain.on('launcher:relaunch', e => {
   app.relaunch();
   app.quit();
 });
+// Help (pb#62): the site's manual for this version (v<version>, dev for a dev build) when the site built it
+// (sites.json lists every tag; one without docs has no status and the repo for its url), else its default one;
+// offline, the default one too
+const SITE = 'https://paperboatlab.org/';
+async function docsUrl(version: string) {
+  const want = version.endsWith('-dev') ? 'dev' : `v${version}`;
+  try {
+    const sites = await (await fetch(`${SITE}sites.json`, {signal: AbortSignal.timeout(5000)})).json() as {site: string; versions?: {version: string; url: string; status?: string}[]}[];
+    const v = sites.find(s => s.site === 'paperboat')?.versions?.find(v => v.version === want && (v.status === 'ok' || v.status === 'stale'));  // stale: the last good build, still served
+    if (v) return new URL(v.url, SITE).href;
+  } catch {}
+  return `${SITE}paperboat/`;
+}
+ipcMain.on('launcher:docs', (e, version: unknown) => {
+  launcherOnly(e);
+  void docsUrl(String(version)).then(url => shell.openExternal(url));
+});
 ipcMain.handle('pb:folder', async (e, title: string) => {
   launcherOnly(e);
   const w = BrowserWindow.fromWebContents(e.sender);
