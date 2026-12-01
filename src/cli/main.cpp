@@ -798,6 +798,7 @@ void write_marker(const std::string& app, const std::string& version, const std:
 int app_list(Args& a) {
   json out = json::array();
   const auto running = sessions();
+  std::map<std::string, std::string> owner;  // extension → the app that opens it: one app each
   for (const auto& e : entries(load_toml("apps.toml"), "apps")) {
     const std::string name = e["name"].value_or(std::string());
     // the newest version on the channel; false: none there yet (planned, or only on beta); null: GitHub out of reach
@@ -807,13 +808,23 @@ int app_list(Args& a) {
       available = rel.is_null() ? json(false) : rel["version"];
     } catch (const Failure&) {
     }
-    json rts = json::array();
+    json rts = json::array(), opens = json::array();
     if (const auto* r = e["runtimes"].as_array())
       for (const auto& x : *r) rts.push_back(x.value_or(std::string()));
+    // the file types it owns (paperboat-ui#116): bare extensions, lower case, each in one app's entry only
+    if (const auto* o = e["opens"].as_array())
+      for (const auto& x : *o) {
+        const auto ext = x.value<std::string>();
+        if (!ext || ext->empty() || !std::ranges::all_of(*ext, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }))
+          throw Failure("apps.toml: " + name + "'s opens has " + (ext ? "\"" + *ext + "\"" : std::string("a value that isn't a string")) + ": extensions in lower case, without the dot");
+        if (const auto [it, fresh] = owner.emplace(*ext, name); !fresh)
+          throw Failure("apps.toml: ." + *ext + " is in both " + it->second + "'s and " + name + "'s opens: one app opens a type");
+        opens.push_back(*ext);
+      }
     out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())},
                    {"description", e["description"].value_or(std::string())}, {"installed", installed(name)},
                    {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })},
-                   {"runtimes", rts}, {"repo", e["repo"].value_or(std::string())}, {"available", available}, {"stale", stale}});
+                   {"runtimes", rts}, {"opens", opens}, {"repo", e["repo"].value_or(std::string())}, {"available", available}, {"stale", stale}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
