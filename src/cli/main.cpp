@@ -630,17 +630,25 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
 // One look-up-and-start of an app at a time (pb#110): two `app open`s at once (a double click on Open) both took its
 // free port, and the one whose server couldn't bind wrote the record, hiding the other's server. Held until scope end:
 // a slow start holds every open of that app (any folder) for up to its 30 s to listen.
-struct AppLock {
+// One holder at a time, across processes: an flock on `lock`, held until scope end.
+struct FileLock {
   int fd;
-  explicit AppLock(const std::string& app) {
+  explicit FileLock(const fs::path& lock) {
     std::error_code ec;
-    fs::create_directories(sessions_dir(), ec);
-    fd = ::open((sessions_dir() / (app + ".lock")).c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (fd >= 0) ::flock(fd, LOCK_EX);
+    fs::create_directories(lock.parent_path(), ec);
+    fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0 || ::flock(fd, LOCK_EX) != 0) {   // unlocked, two writers would lose each other's work
+      const std::string why = std::strerror(errno);
+      if (fd >= 0) ::close(fd);
+      throw Failure("can't lock " + lock.string() + ": " + why);
+    }
   }
-  ~AppLock() { if (fd >= 0) ::close(fd); }
-  AppLock(const AppLock&) = delete;
-  AppLock& operator=(const AppLock&) = delete;
+  ~FileLock() { if (fd >= 0) ::close(fd); }
+  FileLock(const FileLock&) = delete;
+  FileLock& operator=(const FileLock&) = delete;
+};
+struct AppLock : FileLock {
+  explicit AppLock(const std::string& app) : FileLock(sessions_dir() / (app + ".lock")) {}
 };
 
 // A session's whole process group, then its record.
@@ -1591,6 +1599,69 @@ int package_info(Args& a) {
 
 // ── Paperboat ──
 
+// settings.json (paperboat-ui#124): every app's and the Launcher's settings; the kit's schema says what each is.
+// `settings` prints it; `settings set [<json>]` merges a patch (the argument, else stdin: no size limit; its keys, any
+// JSON value, null drops one) over the file as it is, under a lock, with `rev` one more, written whole, synced and
+// renamed. The one writer every app's server and the Launcher use, so two changes at once both land (last writer wins
+// per key) and a reader can tell the newer of two copies. Nothing is ever written over a file it can't read.
+fs::path settings_file() { return paths::home() / "settings.json"; }
+// The file as it is: {} when there is none; a file that isn't a JSON object is no settings (`broken`).
+json read_settings(bool* broken = nullptr) {
+  std::ifstream in(settings_file());
+  if (!in) return json::object();
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  json j = json::parse(text, nullptr, false);
+  if (broken) *broken = !j.is_object() && text.find_first_not_of(" \t\r\n") != std::string::npos;
+  return j.is_object() ? j : json::object();
+}
+// `text` to `to`, all of it or nothing: a temp file written, synced and closed, each checked, then renamed over.
+void write_whole(const fs::path& to, const std::string& text) {
+  const fs::path tmp = to.string() + "." + std::to_string(::getpid()) + ".tmp";
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  bool ok = fd >= 0;
+  for (std::size_t at = 0; ok && at < text.size();) {
+    const ssize_t n = ::write(fd, text.data() + at, text.size() - at);
+    if (n < 0 && errno == EINTR) continue;
+    ok = n > 0;
+    if (ok) at += static_cast<std::size_t>(n);
+  }
+  ok = ok && ::fsync(fd) == 0;
+  const std::string why = std::strerror(errno);
+  if (fd >= 0 && ::close(fd) != 0) ok = false;
+  std::error_code ec;
+  if (ok) fs::rename(tmp, to, ec);
+  if (!ok || ec) {
+    fs::remove(tmp, ec);
+    throw Failure("can't write " + to.string() + ": " + (ok ? ec.message() : why) + "; the file stays as it was");
+  }
+}
+int paperboat_settings(Args& a) {
+  if (a.arg(0) == "set") {
+    const std::string text = !a.arg(1).empty() ? a.arg(1) : std::string(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
+    const json patch = json::parse(text, nullptr, false);
+    if (!patch.is_object()) throw Failure("settings set takes a JSON object (argument or stdin): the settings that changed", 2);
+    const FileLock lock(paths::home() / "settings.json.lock");
+    bool broken = false;
+    json s = read_settings(&broken);
+    if (broken) {   // someone's settings, unreadable: kept aside, never written over; the next change starts afresh
+      const fs::path kept = settings_file().string() + ".bad-" + std::to_string(std::time(nullptr));
+      fs::rename(settings_file(), kept);
+      throw Failure(settings_file().string() + " isn't JSON: kept as " + kept.string() + ", nothing written; change the setting again to start a new file");
+    }
+    for (const auto& [k, v] : patch.items())
+      if (k == "version" || k == "rev") continue;
+      else if (v.is_null()) s.erase(k);
+      else s[k] = v;   // a value of any kind (the editor's own themes are a table): the kit's schema checks them
+    s["version"] = 1;
+    s["rev"] = (s.contains("rev") && s["rev"].is_number_integer() ? s["rev"].get<std::int64_t>() : 0) + 1;
+    write_whole(settings_file(), s.dump(2) + "\n");
+  } else if (!a.arg(0).empty()) {
+    throw Failure("paperboat settings [set [<json>]]", 2);
+  }
+  print_json(read_settings());
+  return 0;
+}
+
 int paperboat_channel(Args& a) {
   const std::string want = a.arg(0);
   if (!want.empty()) {
@@ -1949,7 +2020,7 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return packages(a, "list"); }},
       {"package.add", [](Args& a) { return packages(a, "add"); }}, {"package.remove", [](Args& a) { return packages(a, "remove"); }},
       {"package.folders", package_folders}, {"package.search", package_search}, {"package.info", package_info},
-      {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.daemon", paperboat_daemon},
+      {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon},
       {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};
   return h;
 }
