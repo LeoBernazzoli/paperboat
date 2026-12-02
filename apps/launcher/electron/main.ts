@@ -7,7 +7,7 @@
 
 import {app, BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents} from 'electron';
 import {spawn} from 'node:child_process';
-import {chmodSync, existsSync, readFileSync, rmSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, watch} from 'node:fs';
 import {createServer} from 'node:net';
 import {homedir} from 'node:os';
 import {delimiter, isAbsolute, join} from 'node:path';
@@ -112,6 +112,21 @@ function morphedAway(origin: string) {
   if (ms <= 0) return stop();
   leftBehind.set(origin, setTimeout(stop, ms));
 }
+// settings.json (paperboat-ui#124) changed, by any app, the Launcher or a hand edit: the Launcher's own windows take it
+// at once (an app's window hears it from its own server); once its writes settle
+let settingsSoon: NodeJS.Timeout | undefined;
+const sendSettings = () => {
+  let raw: unknown = {};
+  try { raw = JSON.parse(readFileSync(join(PAPERBOAT_HOME, 'settings.json'), 'utf8')); } catch { /* none yet, or mid-write: the next change sends it */ }
+  for (const w of BrowserWindow.getAllWindows()) if (!appPages.has(w.webContents.id)) w.webContents.send('launcher:settings', raw);
+};
+try {
+  mkdirSync(PAPERBOAT_HOME, {recursive: true});
+  watch(PAPERBOAT_HOME, (_e, f) => {
+    if (f === 'settings.json') clearTimeout(settingsSoon), (settingsSoon = setTimeout(sendSettings, 100));
+  }).on('error', () => {});
+} catch { /* no home to watch: settings show as read at start */ }
+
 app.on('before-quit', () => {
   for (const [origin, timer] of leftBehind) clearTimeout(timer), leftBehind.delete(origin), lastClosed(origin);
 });
@@ -275,6 +290,30 @@ async function opening(argv: string[]) {
   const list = (await t.call(['example', 'list']).catch(() => [])) as {id: string; app: string}[];
   return list.find(x => x.id === argv[2])?.app;
 }
+// settings.json (paperboat-ui#124) for the Launcher's page: read and written by the CLI (its lock), the patch on its
+// stdin. A write not done in 10 s is killed and fails, as the apps' servers do: it can't land later over a newer pick.
+// The flush (the page going) is the same write, nothing waited for: main outlives the page.
+function settingsCli(argv: string[], input?: string): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const p = spawn(bin, [...argv, '--json'], {stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']});
+    let out = '';
+    const late = setTimeout(() => (p.kill('SIGKILL'), reject(new Error(`paperboat ${argv.join(' ')}: no answer in 10 s`))), 10_000);
+    p.stdout!.on('data', d => (out += d));
+    p.on('error', e => (clearTimeout(late), reject(e)));
+    p.on('close', code => {
+      clearTimeout(late);
+      let j: unknown;
+      try { j = JSON.parse(out); } catch { /* not JSON */ }
+      if (code === 0 && j !== undefined) resolve(j);
+      else reject(new Error((j as {error?: string} | undefined)?.error ?? `paperboat ${argv.join(' ')} failed (${code})`));
+    });
+    if (input !== undefined) p.stdin!.on('error', () => {}), p.stdin!.end(input);
+  });
+}
+ipcMain.handle('settings:get', e => (launcherOnly(e), settingsCli(['settings'])));
+ipcMain.handle('settings:set', (e, patch: unknown) => (launcherOnly(e), settingsCli(['settings', 'set'], JSON.stringify(patch))));
+ipcMain.on('settings:flush', (e, patch: unknown) => (launcherOnly(e), void settingsCli(['settings', 'set'], JSON.stringify(patch)).catch(() => {})));
+
 ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): Promise<CallResult> => {
   launcherOnly(e);
   const app = await opening(argv);
