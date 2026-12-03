@@ -84,6 +84,18 @@ test.afterAll(async () => {
   rmSync(home, {recursive: true, force: true});
 });
 
+test("the kit's faces: the interface in Schibsted Grotesk, code in IBM Plex Mono, both bundled (paperboat-ui#140)", async () => {
+  // load() resolves to the faces it loaded: none when the family isn't there, so this needs the kit's own files
+  const faces = await page.evaluate(async () => ({
+    body: getComputedStyle(document.body).fontFamily,
+    mono: getComputedStyle(document.documentElement).getPropertyValue('--font-mono'),
+    loaded: [(await document.fonts.load('13px "Schibsted Grotesk"')).length, (await document.fonts.load('13px "IBM Plex Mono"')).length],
+  }));
+  expect(faces.body).toMatch(/^"?Schibsted Grotesk"?,/);
+  expect(faces.mono).toMatch(/^\s*"IBM Plex Mono",/);
+  expect(faces.loaded).toEqual([1, 1]);
+});
+
 test('apps: install a checkout, open it in its own window, stop it', async () => {
   const card = page.locator('.acard.app-demo');
   await expect(card).toContainText('available');
