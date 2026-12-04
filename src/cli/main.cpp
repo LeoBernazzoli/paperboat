@@ -1794,7 +1794,13 @@ void save_all(const State& s) {
     std::ofstream out(tmp);
     out << "# What Paperboat packages and loose add-ons installed, and where (pb#254). Written by paperboat: edit with\n"
            "# `paperboat addon` and `paperboat package`.\n\n"
-        << toml::table{{"package", packages}, {"addon", addons}} << "\n";
+        << [&] {  // an empty list is left out, so the file is [[package]] and [[addon]] tables only
+             toml::table t;
+             if (!packages.empty()) t.insert("package", packages);
+             if (!addons.empty()) t.insert("addon", addons);
+             return t;
+           }()
+        << "\n";
     if (!out) throw Failure("could not write " + tmp.string());
   }
   fs::rename(tmp, state_file());  // whole or not at all
@@ -2071,8 +2077,12 @@ int package_doctor(Args& a) {
   std::vector<std::pair<std::string, std::string>> skipped;
   const auto kinds = declared_kinds(&skipped);
   const bool fix = a.has("--fix");
+  json heal_updates(Args& a, bool fix);
+  const json cut_short = heal_updates(a, fix);
   json problems = json::array(), fixed = json::array();
   const auto problem = [&](const std::string& what, const std::string& how) { problems.push_back({{"what", what}, {"fix", how}}); };
+  for (const auto& u : cut_short)
+    if (!u.value("fixed", false)) problems.push_back(u);
   std::set<std::string> unknown;  // whose addons.toml was skipped: their kinds are unknown for now, never gone
   for (const auto& [by, why] : skipped) {
     unknown.insert(by);
@@ -2389,7 +2399,30 @@ int package_pack(Args& a) {
   return 0;
 }
 
+// The installed version's source, kept in <home>/packages/src/<name>/<version>/ (without .git): what `package update`
+// puts back when a newer version fails. Links that leave it were already refused.
+fs::path kept_source(const std::string& name, const std::string& version) { return paths::home() / "packages" / "src" / name / version; }
+
+// A git add-on's checkout, kept beside its package's source: a restore installs it from here, never from the network
+// (review of pb#278: offline, or after its tag moved). A version is immutable, so a kept copy stays right for it.
+fs::path kept_addon(const std::string& name, const std::string& version, const std::string& kind, const std::string& addon) {
+  return paths::home() / "packages" / "src" / name / (version + "-addons") / (kind + "-" + addon);
+}
+
+void keep_source(const fs::path& dir, const std::string& name, const std::string& version) {
+  const fs::path dest = kept_source(name, version);
+  std::error_code ec;
+  if (fs::equivalent(dir, dest, ec)) return;  // installed from its own kept copy (an update put it back)
+  fs::remove_all(dest, ec);
+  fs::create_directories(dest.parent_path());
+  fs::copy(dir, dest, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+  fs::remove_all(dest / ".git", ec);
+  if (ec) std::cerr << "paperboat: couldn't keep a copy of " << name << " " << version << " (" << ec.message() << "): an update can't put it back\n";
+}
+
+json heal_updates(Args& a, bool fix);
 int package_install(Args& a) {
+  if (!a.has("--dry-run")) heal_updates(a, true);
   if (!a.has("--from")) throw Failure("which package? paperboat package install --from <folder>|<git url>[@<tag>] (the index comes with pb#256)", 2);
   const std::string from = a.get("--from");
   const std::string project = a.has("--project") ? fs::absolute(a.get("--project")).string() : "";
@@ -2478,10 +2511,20 @@ int package_install(Args& a) {
           src = (dir / x.source.path).string(), recorded = (fs::path(source) / x.source.path).string();
           if (!commit.empty()) recorded = source + "#" + x.source.path;  // in a repository: the repository and the path in it
         } else if (x.source.type == "git") {
-          const fs::path stage = paths::home() / "cache" / "addons" / ("pkg-" + x.kind + "-" + x.name);
-          addon_stage.p = stage;
-          pin = fetch_git(x.source.git, x.source.tag, stage, x.source.commit);
-          src = stage.string(), recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag);
+          const fs::path kept = kept_addon(p.name, p.version, x.kind, x.name);
+          std::error_code kec;
+          if (fs::is_directory(kept, kec)) {  // kept by an earlier install of this version: no fetch
+            src = kept.string(), pin = x.source.commit;
+          } else {
+            const fs::path stage = paths::home() / "cache" / "addons" / ("pkg-" + x.kind + "-" + x.name);
+            addon_stage.p = stage;
+            pin = fetch_git(x.source.git, x.source.tag, stage, x.source.commit);
+            src = stage.string();
+            fs::create_directories(kept.parent_path());
+            fs::copy(stage, kept, fs::copy_options::recursive | fs::copy_options::copy_symlinks, kec);
+            fs::remove_all(kept / ".git", kec);
+          }
+          recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag);
         } else {  // registry: a runtime's kind, name@version
           src = x.name + "@" + x.source.version, recorded = x.source.registry + " " + x.name + "@" + x.source.version;
         }
@@ -2492,6 +2535,13 @@ int package_install(Args& a) {
         if (in_project) sub.opt["--project"] = project;
         else sub.opt.erase("--project");
         if (const int code = addon_add(sub); code != 0) throw Failure(x.kind + " " + x.name + " failed (exit " + std::to_string(code) + ")", code);
+        {  // the package's until the end, never yours, even if this is cut short here
+          State m = load_all();
+          for (auto& r : m.addons)
+            if (same_addon(r, x.kind, x.name, where)) r.insert_or_assign("pending_owner", p.name);
+          save_all(m);
+        }
+        if (const char* die = std::getenv("PAPERBOAT_TEST_DIE_AFTER"); die && std::string(die) == "install-one") std::_Exit(137);  // the tests' kill
         installed.push_back({x.kind, x.name, where, recorded, pin.empty() ? commit : pin});
       }
     } catch (const std::exception& e) {
@@ -2519,7 +2569,9 @@ int package_install(Args& a) {
     for (auto& r : s.addons)
       if (same_addon(r, d.kind, d.name, d.where)) {
         auto owners = owners_of(r);
-        if (owners.empty() && !fresh) r.insert_or_assign("yours", true);  // added loose before: it stays when packages go
+        // added loose before (by you, not by a transaction cut short): it stays when packages go
+        if (owners.empty() && !fresh && !r.contains("pending_owner")) r.insert_or_assign("yours", true);
+        r.erase("pending_owner");
         if (std::ranges::find(owners, p.name) == owners.end()) owners.push_back(p.name);
         set_owners(r, owners);
         if (fresh) {
@@ -2555,6 +2607,7 @@ int package_install(Args& a) {
   if (!commit.empty()) rec.insert("commit", commit);
   s.packages.push_back(rec);
   save_all(s);
+  keep_source(dir, p.name, p.version);
 
   json done = json::array();
   for (const auto& d : installed) done.push_back({{"kind", d.kind}, {"name", d.name}});
@@ -2572,14 +2625,15 @@ int package_install(Args& a) {
 
 // `package remove <package>`: its add-ons through their handlers (last first), then its record. Refused while another
 // installed package needs it.
-int package_remove(Args& a) {
-  const std::string name = need_arg(a, "package");
+int removed_before_kill = 0;  // the tests' kill point counts removals
+int remove_package(Args& a, const std::string& name, bool check_dependents) {
   State s = load_all();
   const auto it = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
   if (it == s.packages.end()) throw Failure("no package " + name + " is installed · paperboat package list", 2);
-  for (const auto& r : s.packages)
-    if (const auto* d = r["dependencies"].as_table(); d && d->contains(name))
-      throw Failure(r["name"].value_or(std::string()) + " needs it: paperboat package remove " + r["name"].value_or(std::string()) + " first", 2);
+  if (check_dependents)
+    for (const auto& r : s.packages)
+      if (const auto* d = r["dependencies"].as_table(); d && d->contains(name))
+        throw Failure(r["name"].value_or(std::string()) + " needs it: paperboat package remove " + r["name"].value_or(std::string()) + " first", 2);
   std::vector<toml::table> mine;
   for (const auto& r : s.addons)
     if (owned_by(r, name)) mine.push_back(r);
@@ -2609,7 +2663,10 @@ int package_remove(Args& a) {
         continue;
       }
       set_owners(*rec, {});  // loose for a moment, so `addon remove` takes it; back to the package if that fails
+      rec->insert_or_assign("pending_owner", name);  // a transaction's, never yours: an adoption after a kill knows it
       save_all(now);
+      if (const char* die = std::getenv("PAPERBOAT_TEST_DIE_AFTER"); die && std::string(die) == "update-remove-one" && ++removed_before_kill == 2)
+        std::_Exit(137);  // the tests' kill, in the middle of a removal
       Args sub = a;
       sub.pos = {kind, addon};
       sub.json_out = false;
@@ -2629,13 +2686,259 @@ int package_remove(Args& a) {
   s = load_all();
   std::erase_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
   save_all(s);
+  return 0;
+}
+
+int package_remove(Args& a) {
+  heal_updates(a, true);
+  const std::string name = need_arg(a, "package");
+  remove_package(a, name, true);
+  std::error_code ec;
+  fs::remove_all(paths::home() / "packages" / "src" / name, ec);
   if (a.json_out) return print_json({{"name", name}, {"removed", true}}), 0;
   std::cout << "removed " << name << "\n";
   return 0;
 }
 
+// The highest version tag of a repository (v1.2.3 or 1.2.3), or "". Pre-releases (1.2.0-beta.1) only with `pre`.
+std::string newest_tag(const std::string& url, bool pre) {
+  const auto r = ProcessRunner::run_sync({"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
+                                          "ls-remote", "--tags", "--refs", "--", url},
+                                         {}, {{"GIT_TERMINAL_PROMPT", "0"}}, std::chrono::minutes(2));
+  if (!r.ok()) throw Failure("could not read the tags of " + url + ": " + r.stderr_text, 1);
+  std::string best;
+  std::istringstream in(r.stdout_text);
+  for (std::string line; std::getline(in, line);) {
+    const auto at = line.find("refs/tags/");
+    if (at == std::string::npos) continue;
+    const std::string tag = line.substr(at + 10), v = tag.starts_with('v') ? tag.substr(1) : tag;
+    if (!valid_version(v) || (!pre && v.find('-') != std::string::npos)) continue;
+    if (best.empty() || compare_versions(v, best.starts_with('v') ? best.substr(1) : best) > 0) best = tag;
+  }
+  return best;
+}
+
+// An update in progress is written down before the old version goes (<home>/packages/updating/<name>.toml), so one cut
+// short (killed, a power cut) is put right by the next package command, or reported by doctor (review of pb#278).
+fs::path update_journal(const std::string& name) { return paths::home() / "packages" / "updating" / (name + ".toml"); }
+bool in_update = false;  // an update's own installs never put right the update they are part of
+
+// The version that was installed, back from its kept source (never the network), with its own source and commit.
+void restore_package(Args& a, const std::string& name, const std::string& version, const std::string& source, const std::string& commit,
+                     const std::string& project) {
+  Args back = a;
+  back.pos.clear();
+  back.opt = {{"--from", kept_source(name, version).string()}};
+  if (!project.empty()) back.opt["--project"] = project;
+  back.json_out = false;
+  {
+    StdoutToStderr quiet;
+    package_install(back);
+  }
+  State now = load_all();
+  for (auto& r : now.packages)
+    if (r["name"].value_or(std::string()) == name) {
+      r.insert_or_assign("source", source);
+      if (!commit.empty()) r.insert_or_assign("commit", commit);
+    }
+  save_all(now);
+}
+
+// Every update cut short: finished (the new version is in), forgotten (the old one is still in) or undone (neither:
+// the old one back). `fix` false only reports them, as `package doctor` does.
+json heal_updates(Args& a, bool fix) {
+  json out = json::array();
+  if (in_update) return out;
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(paths::home() / "packages" / "updating", ec)) {
+    if (e.path().extension() != ".toml") continue;  // a journal half written is the step before it: nothing was done yet
+    toml::table j;
+    try {
+      j = toml::parse_file(e.path().string());
+    } catch (const std::exception&) {
+      continue;
+    }
+    const std::string name = j["name"].value_or(std::string()), from = j["from"].value_or(std::string()), to = j["to"].value_or(std::string()),
+                      step = j["step"].value_or(std::string("removing")), project = j["project"].value_or(std::string());
+    const std::string what = "an update of " + name + " " + from + " → " + to + " was cut short";
+    if (!fix) {
+      out.push_back({{"what", what}, {"fix", "any package command puts it right (paperboat package list)"}});
+      continue;
+    }
+    const State s = load_all();
+    const auto rec = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
+    const std::string have = rec == s.packages.end() ? "" : (*rec)["version"].value_or(std::string());
+    try {
+      in_update = true;
+      if (have == to) {  // the new version is in: the update had finished all but its tidying
+        fs::remove_all(kept_source(name, from), ec);
+        fs::remove_all(kept_source(name, from).string() + "-addons", ec);
+      } else {
+        // the old version partly or wholly removed, or the new one partly installed: what the old one had, back whole
+        const PackageManifest old = package_from(kept_source(name, from).string());
+        {
+          StdoutToStderr quiet;
+          if (!have.empty()) remove_package(a, name, false);  // finish the removal it was in the middle of
+          // what a transaction cut short left loose and nobody owns (a new version's add-on half in): taken out again
+          for (const auto& r : load_all().addons)
+            if (r["pending_owner"].value_or(std::string()) == name && owners_of(r).empty() &&
+                std::ranges::none_of(old.addons, [&](const Addon& x) { return x.kind == r["kind"].value_or(std::string()) && x.name == r["name"].value_or(std::string()); })) {
+              Args sub = a;
+              sub.pos = {r["kind"].value_or(std::string()), r["name"].value_or(std::string())};
+              sub.opt = {};
+              if (const std::string w = r["project"].value_or(std::string()); !w.empty()) sub.opt["--project"] = w;
+              sub.json_out = false;
+              addon_remove(sub);
+            }
+        }
+        restore_package(a, name, from, j["source"].value_or(std::string()), j["commit"].value_or(std::string()), project);
+        // never said to be whole until the record agrees: every add-on the old version installs (or waits for) is its
+        const json plan = package_plan(old, project);
+        const State now = load_all();
+        for (std::size_t i = 0; i < old.addons.size(); ++i) {
+          const std::string st = plan["addons"][i]["state"];
+          if (st == "skipped" || st == "unlicensed" || st == "unsupported" || st == "incompatible" || st == "conflict") continue;
+          const auto& x = old.addons[i];
+          if (std::ranges::none_of(now.addons, [&](const toml::table& r) {
+                return r["kind"].value_or(std::string()) == x.kind && r["name"].value_or(std::string()) == x.name && owned_by(r, name);
+              }))
+            throw Failure(x.kind + " " + x.name + " isn't " + name + "'s again", 1);
+        }
+        std::cerr << "paperboat: " << what << " (while " << step << "): " << name << " " << from << " is back\n";
+      }
+      in_update = false;
+      fs::remove(e.path(), ec);
+      out.push_back({{"what", what}, {"fixed", true}});
+    } catch (const std::exception& x) {
+      in_update = false;
+      std::cerr << "paperboat: " << what << ", and " << name << " " << from << " isn't whole again yet (" << x.what()
+                << "): it is tried again by the next package command, or paperboat package install --from " << kept_source(name, from).string() << "\n";
+    }
+  }
+  return out;
+}
+
+// `package update [<package>…] [--pre] [--dry-run]`: each installed package to the newer version where it came from (a
+// folder's manifest, a repository's highest version tag, pre-releases only with --pre; a .pbpkg doesn't update).
+// Nothing is removed before the newer version is planned, every package that needs this one takes its version, and the
+// update is written down. Then the old one goes and the new one comes in; if that fails, the old one is put back from
+// its kept source. Add-ons in a project stay in it (--project, else the one they were installed into).
+int package_update(Args& a) {
+  heal_updates(a, true);
+  const State s = load_all();
+  std::vector<std::string> names = a.pos;
+  if (names.empty())
+    for (const auto& r : s.packages) names.push_back(r["name"].value_or(std::string()));
+  json done = json::array();
+  for (const auto& name : names) {
+    const auto rec = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
+    if (rec == s.packages.end()) throw Failure("no package " + name + " is installed · paperboat package list", 2);
+    const std::string source = (*rec)["source"].value_or(std::string()), version = (*rec)["version"].value_or(std::string()),
+                      commit = (*rec)["commit"].value_or(std::string());
+    std::set<std::string> projects;
+    for (const auto& r : s.addons)
+      if (owned_by(r, name) && !r["project"].value_or(std::string()).empty()) projects.insert(r["project"].value_or(std::string()));
+    std::string project = a.has("--project") ? fs::absolute(a.get("--project")).string() : "";
+    if (project.empty() && projects.size() > 1) throw Failure(name + "'s add-ons are in more than one project: paperboat package update " + name + " --project <dir>", 2);
+    if (project.empty() && projects.size() == 1) project = *projects.begin();
+    std::error_code ec;
+    std::string from;
+    std::optional<PackageManifest> next;
+    Cleanup stage;
+    if (source.ends_with(".pbpkg")) {
+      std::cout << name << " " << version << ": a .pbpkg doesn't update · install the new file (paperboat package install --from <file>)\n";
+      continue;
+    }
+    if (fs::is_directory(source, ec)) {
+      from = source, next = package_from(source);
+    } else {
+      const auto [url, tag] = git_tag(source);
+      const std::string newest = newest_tag(url, a.has("--pre"));
+      if (newest.empty() || newest == tag) {
+        std::cout << name << " " << version << " is the newest\n";
+        continue;
+      }
+      stage.p = paths::home() / "cache" / "packages" / ("update-" + std::to_string(::getpid()));
+      fetch_git(url, newest, stage.p);
+      from = url + "@" + newest, next = package_from(stage.p.string());
+    }
+    if (compare_versions(next->version, version) <= 0) {
+      std::cout << name << " " << version << " is the newest\n";
+      continue;
+    }
+    if (next->name != name) throw Failure(from + " is package " + next->name + " now, not " + name, 2);
+    for (const auto& r : s.packages)
+      if (const auto* d = r["dependencies"].as_table(); d && d->contains(name))
+        if (const std::string range = (*d)[name].value_or(std::string()); !fits(next->version, range))
+          throw Failure(r["name"].value_or(std::string()) + " needs " + name + " " + range + ": " + next->version + " doesn't fit, so " + name +
+                            " stays at " + version,
+                        2);
+    const json plan = package_plan(*next, project);
+    if (a.has("--dry-run")) {
+      done.push_back({{"name", name}, {"from", version}, {"to", next->version}, {"project", project}, {"plan", plan}});
+      if (!a.json_out) {
+        std::cout << name << " " << version << " → " << next->version << (project.empty() ? "" : " (add-ons into " + project + ")") << ": the plan (a dry run)\n";
+        for (const auto& x : plan["addons"])
+          std::cout << "  " << x["kind"].get<std::string>() << " " << x["name"].get<std::string>() << ": " << x["state"].get<std::string>() << "\n";
+      }
+      continue;
+    }
+    if (!plan["ok"].get<bool>()) {
+      std::string why;
+      for (const auto& pr : plan["problems"]) why += "\n  " + pr.get<std::string>();
+      throw Failure(name + " " + next->version + " can't install, so " + name + " stays at " + version + ":" + why, 1);
+    }
+    fs::create_directories(update_journal(name).parent_path());
+    const auto journal = [&](const char* step) {  // written whole before each step, so a cut-short update says where it stopped
+      const fs::path tmp = update_journal(name).string() + ".tmp";
+      std::ofstream(tmp) << toml::table{{"name", name}, {"from", version}, {"to", next->version}, {"source", source}, {"commit", commit},
+                                        {"project", project}, {"step", step}}
+                         << "\n";
+      fs::rename(tmp, update_journal(name));
+    };
+    journal("removing");
+    in_update = true;
+    {
+      StdoutToStderr quiet;
+      remove_package(a, name, false);
+    }
+    journal("installing");
+    if (const char* die = std::getenv("PAPERBOAT_TEST_DIE_AFTER"); die && std::string(die) == "update-remove") std::_Exit(137);  // the tests' kill
+    Args sub = a;
+    sub.pos.clear();
+    sub.opt = {{"--from", from}};
+    if (!project.empty()) sub.opt["--project"] = project;
+    sub.json_out = false;
+    try {
+      StdoutToStderr quiet;
+      package_install(sub);
+    } catch (const std::exception& e) {
+      try {
+        restore_package(a, name, version, source, commit, project);
+      } catch (const std::exception& b) {
+        in_update = false;
+        throw Failure(name + " " + next->version + " failed (" + e.what() + "), and " + version + " couldn't be put back (" + b.what() +
+                          "): paperboat package install --from " + kept_source(name, version).string(),
+                      1);
+      }
+      in_update = false;
+      fs::remove(update_journal(name), ec);
+      throw Failure(name + " " + next->version + " failed (" + e.what() + "); " + name + " " + version + " is back", 1);
+    }
+    in_update = false;
+    fs::remove(update_journal(name), ec);
+    fs::remove_all(kept_source(name, version), ec);
+    fs::remove_all(kept_source(name, version).string() + "-addons", ec);
+    done.push_back({{"name", name}, {"from", version}, {"to", next->version}});
+    if (!a.json_out) std::cout << "updated " << name << " " << version << " → " << next->version << "\n";
+  }
+  if (a.json_out) print_json(done);
+  return 0;
+}
+
 // `package list` with no runtime: the packages installed.
 int package_list_installed(Args& a) {
+  heal_updates(a, true);
   const State s = load_all();
   json out = json::array();
   for (const auto& r : s.packages) {
@@ -3198,7 +3501,7 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune},
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},
-      {"package.doctor", package_doctor}, {"package.new", package_new}, {"package.pack", package_pack},
+      {"package.doctor", package_doctor}, {"package.new", package_new}, {"package.update", package_update}, {"package.pack", package_pack},
       {"package.folders", package_folders}, {"package.search", package_search}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},
       {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon},
       {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};

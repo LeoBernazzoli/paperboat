@@ -277,6 +277,59 @@ Before anything is installed:
 Then it drops the package's record. It refuses while another installed
 package needs it. ``addon remove`` refuses an add-on that came with a package and points here.
 
+Updating a package
+------------------
+
+.. code-block:: text
+
+   paperboat package update [<package>…] [--pre] [--dry-run] [--project <dir>]   # every package when none is named
+
+Each package updates from where it came:
+
+- a folder: its manifest as it is now;
+- a git repository: its highest version tag (``v1.2.3`` or ``1.2.3``); a pre-release
+  (``1.2.0-beta.1``) only with ``--pre``;
+- a ``.pbpkg``: it doesn't update; install the new file.
+
+A package whose newer version is no higher is left as it is ("is the newest"). Before anything is
+removed, the newer version must fit every installed package that needs this one (their
+``[dependencies]`` range), and its plan must have no problems; otherwise it stays as it is.
+
+``--dry-run`` shows the plan and changes nothing. A package's add-ons in a project stay in it: the
+newer version installs them into ``--project``, or into the project they were installed into. An
+update refuses when they are in more than one project and none is named.
+
+The update is written down (``<PAPERBOAT_HOME>/packages/updating/<name>.toml``) before anything is
+removed. Then the old version goes (as ``package remove`` would take it, keeping what other packages
+need and what you added yourself) and the new one is installed. If that fails, the old version is put
+back from its kept source, with its record as it was, and the error says so.
+
+If an update is cut short (killed, a power cut), the next ``package`` command finds it and puts it
+right. The journal says which step it stopped in (removing the old version, or installing the new
+one).
+
+- If the new version is already in, the update is finished.
+- Otherwise the old version is put back whole:
+
+  - a removal it was in the middle of is finished;
+  - an add-on of the new version that was half in, and that the old one never had, is taken out
+    again;
+  - the old version is installed from its kept source. It takes back the add-ons that were made loose
+    for the moment, which are never counted as yours, and reinstalls the ones that went.
+
+The journal is only removed once every add-on of the old version is the package's again. Until then,
+each ``package`` command tries again, and ``package doctor`` reports it.
+
+``package install`` keeps a copy of each installed version's source, without ``.git``, in
+``<PAPERBOAT_HOME>/packages/src/<name>/<version>/``, and of each git add-on's checkout in
+``<version>-addons/``. That is what an update puts back, from disk and never the network, so it works
+offline, even after an add-on's tag has moved or the folder it came from has changed. ``package
+remove`` deletes it. A registry add-on (a runtime's, such as a Julia package) is still added through
+its runtime's registry.
+
+An add-on that stays (one another package needs, or one you added yourself) keeps the version it has.
+Only the package's own add-ons are installed again.
+
 Making a package: ``package new`` and ``package pack``
 ------------------------------------------------------
 
