@@ -2209,11 +2209,56 @@ struct Cleanup {
   }
 };
 
-// A .pbpkg into `dir`. Before anything is extracted, from tar's own listing (review of pb#275):
-// - names: none absolute, none with .., none twice;
-// - types: files, folders and links only (no fifo, device or hard link);
-// - size: at most 2 GiB unpacked (PAPERBOAT_UNPACK_LIMIT lowers it), and never more than 1000 times its compressed size
-//   past 64 MiB.
+// The bytes `argv` writes to stdout, counted as they come, never kept; it is stopped the moment they pass `cap`
+// (`over`). None: it failed.
+std::optional<std::uint64_t> stdout_bytes(const std::vector<std::string>& argv, std::uint64_t cap, bool& over) {
+  over = false;
+  int fd[2];
+  if (::pipe(fd) != 0) return std::nullopt;
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    ::close(fd[0]), ::close(fd[1]);
+    return std::nullopt;
+  }
+  if (pid == 0) {
+    ::dup2(fd[1], 1);
+    if (const int null = ::open("/dev/null", O_WRONLY); null >= 0) ::dup2(null, 2);
+    ::close(fd[0]), ::close(fd[1]);
+    std::vector<char*> p;
+    for (const auto& s : argv) p.push_back(const_cast<char*>(s.c_str()));
+    p.push_back(nullptr);
+    ::execvp(p[0], p.data());
+    ::_exit(127);
+  }
+  ::close(fd[1]);
+  std::uint64_t n = 0;
+  std::vector<char> buf(1 << 16);
+  for (;;) {
+    const ssize_t r = ::read(fd[0], buf.data(), buf.size());
+    if (r < 0 && errno == EINTR) continue;
+    if (r <= 0) break;
+    n += static_cast<std::uint64_t>(r);
+    if (n > cap) {
+      over = true;
+      ::kill(pid, SIGKILL);
+      break;
+    }
+  }
+  ::close(fd[0]);
+  int status = 0;
+  while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  }
+  if (over) return n;
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return std::nullopt;
+  return n;
+}
+
+// A .pbpkg into `dir`. Before anything is extracted (review of pb#275):
+// - names, from tar's listing: none absolute, none with .., none twice;
+// - kinds, from the first letter of each member's mode (--numeric-owner: no name from the archive is read as anything):
+//   files, folders and links only, never a fifo, a device or a hard link;
+// - size: every member's bytes streamed out of the archive and counted, never parsed from text and never kept, stopped
+//   past 2 GiB (PAPERBOAT_UNPACK_LIMIT lowers it); past 64 MiB never more than 1000 times its compressed size.
 // Then it is extracted, and no link may leave it. A .pbpkg is a gzip tarball of a package's folder (`package pack`).
 void unpack(const std::string& file, const fs::path& dir) {
   std::uint64_t limit = std::uint64_t{2} << 30;
@@ -2227,10 +2272,9 @@ void unpack(const std::string& file, const fs::path& dir) {
     for (std::string l; std::getline(in, l);) out.push_back(l);
     return out;
   };
-  const auto names = lines({"tar", "-tzf", file}), detail = lines({"tar", "-tvzf", file});
+  const auto names = lines({"tar", "-tzf", file}), detail = lines({"tar", "-tvzf", file, "--numeric-owner"});
   if (names.size() != detail.size()) refuse("can't be read member by member");
   std::set<std::string> seen;
-  std::uint64_t total = 0;
   for (std::size_t i = 0; i < names.size(); ++i) {
     const std::string& n = names[i];
     const fs::path m(n);
@@ -2244,18 +2288,14 @@ void unpack(const std::string& file, const fs::path& dir) {
     if (type == 'c' || type == 'b') refuse("holds a device (" + n + ")");
     if (type == 'h') refuse("holds a hard link (" + n + ")");
     if (type != '-' && type != 'd' && type != 'l') refuse("holds a member of a kind a package never has (" + n + ")");
-    std::istringstream words(detail[i]);
-    std::vector<std::string> w;
-    for (std::string x; w.size() < 5 && words >> x;) w.push_back(x);
-    // GNU tar: mode owner/group size …; bsdtar: mode links owner group size …
-    const std::string size = w.size() < 5 ? "" : w[1].find('/') != std::string::npos ? w[2] : w[4];
-    if (size.empty() || !std::ranges::all_of(size, [](char c) { return c >= '0' && c <= '9'; })) refuse("can't be read member by member");
-    total += std::strtoull(size.c_str(), nullptr, 10);
-    if (total > limit) refuse("is bigger than " + std::to_string(limit) + " bytes unpacked");
   }
+  bool over = false;
+  const auto total = stdout_bytes({"tar", "-xzOf", file}, limit, over);
+  if (over) refuse("is bigger than " + std::to_string(limit) + " bytes unpacked");
+  if (!total) refuse("can't be read to the end");
   std::error_code ec;
   const auto packed = std::max<std::uintmax_t>(fs::file_size(file, ec), 1);
-  if (total > (std::uint64_t{64} << 20) && total / packed > 1000) refuse("unpacks to " + std::to_string(total) + " bytes from " + std::to_string(packed));
+  if (*total > (std::uint64_t{64} << 20) && *total / packed > 1000) refuse("unpacks to " + std::to_string(*total) + " bytes from " + std::to_string(packed));
   fs::remove_all(dir, ec);
   fs::create_directories(dir);
   const auto x = ProcessRunner::run_sync({"tar", "-xzf", file, "-C", dir.string(), "--no-same-owner"}, {}, {}, std::chrono::minutes(5));

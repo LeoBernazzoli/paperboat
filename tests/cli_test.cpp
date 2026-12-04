@@ -1758,8 +1758,9 @@ TEST_CASE("a .pbpkg is refused when it is too big, has a member twice, a fifo or
     const std::string py =
         "import io, sys, tarfile\n"
         "t = tarfile.open(sys.argv[1], 'w:gz')\n"
-        "def add(name, body=b'', type=tarfile.REGTYPE):\n"
+        "def add(name, body=b'', type=tarfile.REGTYPE, owner=''):\n"
         "    i = tarfile.TarInfo(name); i.type = type; i.size = len(body) if type == tarfile.REGTYPE else 0\n"
+        "    if owner: i.uname = owner; i.gname = owner\n"
         "    t.addfile(i, io.BytesIO(body) if type == tarfile.REGTYPE else None)\n"
         "add('paperboat-package.toml', b'paperboat-package = 1\\n[package]\\nname = \"x\"\\nversion = \"1.0.0\"\\n')\n" +
         members + "t.close()\n";
@@ -1777,6 +1778,8 @@ TEST_CASE("a .pbpkg is refused when it is too big, has a member twice, a fifo or
   refused(make("fifo", "add('pipe', type=tarfile.FIFOTYPE)\n"), "a fifo");
   refused(make("device", "add('dev', type=tarfile.CHRTYPE)\n"), "a device");
   refused(make("big", "add('big.bin', b'0' * 5000)\n"), "bigger than", {{"PAPERBOAT_UNPACK_LIMIT", "4096"}});
+  // review of pb#275: owner and group names come from the archive, so a size read from tar's listing can be lied about
+  refused(make("liar", "add('big.bin', b'0' * 5000, owner='0 1 2')\n"), "bigger than", {{"PAPERBOAT_UNPACK_LIMIT", "4096"}});
   const fs::path junk = kHome / "junk.pbpkg";
   std::ofstream(junk) << "not a tarball\n";
   refused(junk.string(), "isn't a package archive");
