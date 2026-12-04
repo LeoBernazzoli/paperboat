@@ -149,7 +149,7 @@ struct Args {
   std::string arg(std::size_t i) const { return i < pos.size() ? pos[i] : ""; }
 };
 
-const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to"};
+const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--index", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to"};
 
 // The longest registered name (or alias) the words start with; the rest are its arguments.
 Args parse(int argc, char** argv) {
@@ -2075,6 +2075,7 @@ std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::str
 
 // The record against what each handler says it installed. --fix adopts what is installed but not recorded (as loose)
 // and drops records with nothing behind them; what it can't fix (a kind two apps declare, a file it skipped) it says.
+std::string rewritten(const std::string& source, const std::string& name, const std::string& version);
 int package_doctor(Args& a) {
   std::vector<std::pair<std::string, std::string>> skipped;
   const auto kinds = declared_kinds(&skipped);
@@ -2085,6 +2086,10 @@ int package_doctor(Args& a) {
   const auto problem = [&](const std::string& what, const std::string& how) { problems.push_back({{"what", what}, {"fix", how}}); };
   for (const auto& u : cut_short)
     if (!u.value("fixed", false)) problems.push_back(u);
+  for (const auto& r : load_all().packages)
+    if (const std::string why = rewritten(r["source"].value_or(std::string()), r["name"].value_or(std::string()), r["version"].value_or(std::string()));
+        !why.empty())
+      problem(why, "it keeps working as installed; the index's owner should publish a new version instead of rewriting one");
   std::set<std::string> unknown;  // whose addons.toml was skipped: their kinds are unknown for now, never gone
   for (const auto& [by, why] : skipped) {
     unknown.insert(by);
@@ -2484,6 +2489,111 @@ int package_pack(Args& a) {
   return 0;
 }
 
+// ── indexes (pb#256): where packages are found by name. The platform's list (indexes.toml beside apps.toml) and
+// yours (<home>/indexes.toml), read together; a folder is read where it is, a git repository is cloned into
+// <home>/cache/indexes/<name> and refreshed when it is an hour old (or by `index update`). Nothing here knows where
+// paperboatlab's own index lives: it is an entry in the platform's list. ──
+
+struct IndexSource {
+  std::string name, source;
+  bool platform = false;
+};
+
+fs::path user_indexes_file() { return paths::home() / "indexes.toml"; }
+
+std::vector<IndexSource> index_sources() {
+  std::vector<IndexSource> out;
+  const auto read = [&](const toml::table& t, bool platform) {
+    for (const auto& e : entries(t, "index"))
+      out.push_back({e["name"].value_or(std::string()), e["source"].value_or(std::string()), platform});
+  };
+  try {
+    read(load_toml("indexes.toml"), true);
+  } catch (const std::exception&) {  // a build without the platform's list: yours only
+  }
+  std::error_code ec;
+  if (fs::exists(user_indexes_file(), ec)) {
+    try {
+      read(toml::parse_file(user_indexes_file().string()), false);
+    } catch (const std::exception& e) {
+      throw Failure(user_indexes_file().string() + " can't be read (" + e.what() + "): fix or remove it", 1);
+    }
+  }
+  return out;
+}
+
+void save_user_indexes(const std::vector<IndexSource>& all) {
+  toml::array arr;
+  for (const auto& s : all)
+    if (!s.platform) arr.push_back(toml::table{{"name", s.name}, {"source", s.source}});
+  fs::create_directories(user_indexes_file().parent_path());
+  std::ofstream(user_indexes_file()) << "# Your Paperboat indexes (paperboat index add|remove). The platform's own are in its indexes.toml.\n\n"
+                                     << (arr.empty() ? toml::table{} : toml::table{{"index", arr}}) << "\n";
+}
+
+bool git_index(const std::string& source) {
+  std::error_code ec;
+  return !fs::exists(source, ec);
+}
+
+fs::path index_dir(const IndexSource& s) { return git_index(s.source) ? paths::home() / "cache" / "indexes" / s.name : fs::path(s.source); }
+
+// A git index cloned again when `force`, missing, or an hour old. When the fetch fails (offline), the copy there is
+// used and said with its time, and the network isn't tried again for 10 minutes (review of pb#282); false then.
+bool refresh_index(const IndexSource& s, bool force) {
+  if (!git_index(s.source)) return true;
+  const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed";
+  std::error_code ec;
+  const auto age = [&](const fs::path& f) { return fs::file_time_type::clock::now() - fs::last_write_time(f, ec); };
+  const auto text = [](const fs::path& f) {
+    std::ifstream in(f);
+    std::string t;
+    std::getline(in, t);
+    return t.empty() ? std::string("an earlier fetch") : t;
+  };
+  if (!force && fs::exists(stamp, ec) && age(stamp) < std::chrono::hours(1)) return true;
+  if (!force && fs::exists(failed, ec) && age(failed) < std::chrono::minutes(10)) {
+    std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (not tried again until 10 minutes after "
+              << text(failed) << ")\n";
+    return false;
+  }
+  const fs::path fresh = dir.string() + ".fetching";
+  try {
+    fetch_git(s.source, "", fresh);
+    std::ofstream(fresh / ".paperboat-fetched") << now_utc() << "\n";
+    fs::remove_all(dir, ec);
+    fs::rename(fresh, dir);
+    return true;
+  } catch (const std::exception& e) {
+    fs::remove_all(fresh, ec);
+    if (!fs::exists(dir, ec)) throw;
+    std::ofstream(failed) << now_utc() << "\n";
+    std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (" << e.what() << ")\n";
+    return false;
+  }
+}
+
+struct LoadedIndex {
+  IndexSource source;
+  Index index;
+};
+
+// Every index, read and checked; one that can't be is skipped and said, so one broken index never hides the others.
+std::vector<LoadedIndex> load_indexes() {
+  std::vector<LoadedIndex> out;
+  for (const auto& s : index_sources()) {
+    try {
+      refresh_index(s, false);
+      Index i = load_index(index_dir(s));
+      for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
+      out.push_back({s, std::move(i)});
+    } catch (const std::exception& e) {
+      std::cerr << "paperboat: skipping index " << s.name << ": " << e.what() << "\n";
+    }
+  }
+  return out;
+}
+
 // The installed version's source, kept in <home>/packages/src/<name>/<version>/ (without .git): what `package update`
 // puts back when a newer version fails. Links that leave it were already refused.
 fs::path kept_source(const std::string& name, const std::string& version) { return paths::home() / "packages" / "src" / name / version; }
@@ -2506,9 +2616,16 @@ void keep_source(const fs::path& dir, const std::string& name, const std::string
 }
 
 json heal_updates(Args& a, bool fix);
+int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes);
+
 int package_install(Args& a) {
   if (!a.has("--dry-run")) heal_updates(a, true);
-  if (!a.has("--from")) throw Failure("which package? paperboat package install --from <folder>|<git url>[@<tag>] (the index comes with pb#256)", 2);
+  if (!a.has("--from") && !a.arg(0).empty()) {  // by name, from the indexes
+    std::vector<std::string> chain;
+    auto indexes = load_indexes();
+    return install_from_index(a, a.arg(0), chain, indexes);
+  }
+  if (!a.has("--from")) throw Failure("which package? paperboat package install <name>[@<range>] | --from <folder>|<git url>[@<tag>]", 2);
   const std::string from = a.get("--from");
   const std::string project = a.has("--project") ? fs::absolute(a.get("--project")).string() : "";
   std::error_code ec;
@@ -2774,6 +2891,188 @@ int remove_package(Args& a, const std::string& name, bool check_dependents) {
   return 0;
 }
 
+// The newest version of `name` in `range` across the indexes, the first index in the list that has one: its name, its
+// entry, and the entry copied as a package folder (a stage the caller removes) to install from.
+struct FoundPackage {
+  std::string index;
+  PackageManifest manifest;
+  fs::path entry;
+};
+
+// The index a package name belongs to: the first in the list that lists it (the platform's first, then yours, in
+// order), or `chosen` when the user names one (--index). A later index that lists the same name never takes it over,
+// however new its versions (dependency confusion; review of pb#283). Null when none lists it.
+const LoadedIndex* owner_of(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& chosen = "") {
+  for (const auto& li : indexes)
+    if ((chosen.empty() || li.source.name == chosen) &&
+        std::ranges::any_of(li.index.entries, [&](const IndexEntry& e) { return e.name() == name; }))
+      return &li;
+  return nullptr;
+}
+
+// The newest version of `name` in `range` from the index it belongs to (owner_of), never from another.
+std::optional<FoundPackage> find_in_indexes(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& range,
+                                            bool pre = false, const std::string& chosen = "") {
+  const LoadedIndex* li = owner_of(indexes, name, chosen);
+  if (!li) return std::nullopt;
+  std::optional<FoundPackage> best;
+  for (const auto& e : li->index.entries)
+    if (e.name() == name && fits(e.version(), range) && (pre || range.find('-') != std::string::npos || e.version().find('-') == std::string::npos) &&
+        (!best || compare_versions(e.version(), best->manifest.version) > 0))
+      best = FoundPackage{li->source.name, e.manifest, e.file};
+  return best;
+}
+
+fs::path stage_entry(const FoundPackage& f) {
+  const fs::path dir = paths::home() / "cache" / "packages" / ("index-" + f.manifest.name + "-" + f.manifest.version + "-" + std::to_string(::getpid()));
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir);
+  fs::copy_file(f.entry, dir / "paperboat-package.toml");
+  return dir;
+}
+
+std::string index_source(const FoundPackage& f) { return "index:" + f.index + " " + f.manifest.name + "@" + f.manifest.version; }
+
+// What each index entry was when it was first installed here (<home>/packages/index-seen.toml): the pins an installed
+// version keeps. An index that rewrote one since (a force-push) is said, and never silently taken (review of pb#282).
+fs::path seen_file() { return paths::home() / "packages" / "index-seen.toml"; }
+
+std::string seen_hash(const std::string& index, const std::string& name, const std::string& version) {
+  std::error_code ec;
+  if (!fs::exists(seen_file(), ec)) return "";
+  try {
+    return toml::parse_file(seen_file().string())[index + " " + name + "@" + version].value_or(std::string());
+  } catch (const std::exception&) {
+    return "";
+  }
+}
+
+void remember_seen(const std::string& index, const std::string& name, const std::string& version, const std::string& hash) {
+  toml::table t;
+  std::error_code ec;
+  if (fs::exists(seen_file(), ec)) try {
+      t = toml::parse_file(seen_file().string());
+    } catch (const std::exception&) {
+    }
+  t.insert_or_assign(index + " " + name + "@" + version, hash);
+  fs::create_directories(seen_file().parent_path());
+  std::ofstream(seen_file()) << "# What each index entry was when it was installed here: the pins it keeps (pb#256).\n" << t << "\n";
+}
+
+// The entry of an installed version as its index has it now, if that index still says it: "" else.
+std::string rewritten(const std::string& source, const std::string& name, const std::string& version) {
+  if (!source.starts_with("index:")) return "";
+  const std::string idx = source.substr(6, source.find(' ') - 6), was = seen_hash(idx, name, version);
+  if (was.empty()) return "";
+  for (const auto& s : index_sources())
+    if (s.name == idx) {
+      const fs::path entry = index_dir(s) / "packages" / name / (version + ".toml");
+      std::error_code ec;
+      if (!fs::is_regular_file(entry, ec) || fs::is_symlink(entry, ec)) return "";
+      if (update::sha256_file(entry) != was)
+        return "index " + idx + " rewrote " + name + " " + version + " since it was installed here: the installed one keeps its pins";
+    }
+  return "";
+}
+
+// Every package `name` needs that isn't installed yet, dependencies first (each once: a diamond is one node), chosen
+// from the indexes before anything is installed. An installed one must fit, and so must one already in the plan.
+void plan_from_index(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& range, bool pre, const State& s,
+                     std::vector<FoundPackage>& order, std::vector<std::string>& chain, const std::string& chosen = "") {
+  if (const auto have = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
+      have != s.packages.end()) {
+    if (!fits((*have)["version"].value_or(std::string()), range))
+      throw Failure(chain.back() + " needs " + name + " " + range + ", and " + (*have)["version"].value_or(std::string()) + " is installed", 2);
+    return;
+  }
+  if (const auto planned = std::ranges::find_if(order, [&](const FoundPackage& f) { return f.manifest.name == name; }); planned != order.end()) {
+    if (!fits(planned->manifest.version, range))
+      throw Failure((chain.empty() ? name : chain.back()) + " needs " + name + " " + range + ", and the plan has " + planned->manifest.version, 2);
+    return;
+  }
+  if (std::ranges::find(chain, name) != chain.end()) throw Failure("the dependencies go round in a circle: " + name + " needs itself", 2);
+  const auto found = find_in_indexes(indexes, name, range, pre, chosen);
+  if (!found) {
+    const bool any = owner_of(indexes, name, chosen) != nullptr;
+    throw Failure(any ? "no version of " + name + " in " + range + (chosen.empty() ? "" : " in index " + chosen) + " · paperboat package search " + name
+                      : "no package " + name + " in " + (chosen.empty() ? "the indexes" : "index " + chosen) + " · paperboat package search, paperboat index list",
+                  2);
+  }
+  chain.push_back(name);
+  for (const auto& [dep, dep_range] : found->manifest.dependencies) plan_from_index(indexes, dep, dep_range, pre, s, order, chain);
+  chain.pop_back();
+  order.push_back(*found);
+}
+
+// `package install <name>[@<range>]`: the plan first (every dependency not installed, each once, dependencies first),
+// then each installed in that order; if one fails, every package this command installed is removed again.
+int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes) {
+  const auto [name, range] = spec(spec_text);
+  const State s = load_all();
+  if (std::ranges::any_of(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; }))
+    throw Failure(name + " is installed · paperboat package update " + name, 2);
+  if (a.has("--index") && std::ranges::none_of(indexes, [&](const LoadedIndex& li) { return li.source.name == a.get("--index"); }))
+    throw Failure("no index " + a.get("--index") + " · paperboat index list", 2);
+  std::vector<FoundPackage> order;
+  plan_from_index(indexes, name, range, a.has("--pre"), s, order, chain, a.get("--index"));
+  for (const auto& f : order)  // a later index that lists the same name is shadowed: said, never used
+    for (const auto& li : indexes)
+      if (li.source.name != f.index && std::ranges::any_of(li.index.entries, [&](const IndexEntry& e) { return e.name() == f.manifest.name; }))
+        std::cerr << "paperboat: " << f.manifest.name << " is also in index " << li.source.name << ", but it comes from " << f.index
+                  << " (the package's own index" << (f.manifest.name == name && a.has("--index") ? ", chosen with --index" : ", the first that lists it")
+                  << "): --index " << li.source.name << " takes it from there\n";
+  for (const auto& f : order)  // an entry rewritten since it was installed here is never taken silently
+    if (const std::string was = seen_hash(f.index, f.manifest.name, f.manifest.version);
+        !was.empty() && was != update::sha256_file(f.entry) && !a.has("--accept-rewrite"))
+      throw Failure("index " + f.index + " rewrote " + f.manifest.name + " " + f.manifest.version +
+                        " since it was installed here (its pins changed): refused, nothing was installed · --accept-rewrite takes the new one",
+                    2);
+  std::vector<std::string> done;
+  for (const auto& f : order) {
+    Cleanup stage;
+    stage.p = stage_entry(f);
+    Args sub = a;
+    sub.pos.clear();
+    sub.opt["--from"] = stage.p.string();
+    sub.json_out = sub.json_out && f.manifest.name == name;
+    try {
+      if (f.manifest.name == name) {
+        package_install(sub);
+      } else {
+        StdoutToStderr quiet;
+        package_install(sub);
+      }
+    } catch (const std::exception& e) {
+      std::string undone;
+      for (auto d = done.rbegin(); d != done.rend(); ++d) {
+        try {
+          StdoutToStderr quiet;
+          remove_package(a, *d, false);
+          std::error_code ec;
+          fs::remove_all(paths::home() / "packages" / "src" / *d, ec);
+          undone += (undone.empty() ? "" : ", ") + *d;
+        } catch (const std::exception&) {
+        }
+      }
+      const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
+      throw Failure(std::string(e.what()) + (undone.empty() ? "" : "\n" + undone + ", installed for it, removed again"), code == 0 ? 1 : code);
+    }
+    const std::string hash = update::sha256_file(f.entry);
+    State now = load_all();
+    for (auto& r : now.packages)
+      if (r["name"].value_or(std::string()) == f.manifest.name) {
+        r.insert_or_assign("source", index_source(f));
+        r.insert_or_assign("entry_sha256", hash);
+        r.erase("commit");
+      }
+    save_all(now);
+    remember_seen(f.index, f.manifest.name, f.manifest.version, hash);
+    done.push_back(f.manifest.name);
+  }
+  return 0;
+}
+
 int package_remove(Args& a) {
   heal_updates(a, true);
   const std::string name = need_arg(a, "package");
@@ -2943,7 +3242,21 @@ int package_update(Args& a) {
       std::cout << name << " " << version << ": a .pbpkg doesn't update · install the new file (paperboat package install --from <file>)\n";
       continue;
     }
-    if (fs::is_directory(source, ec)) {
+    std::optional<FoundPackage> from_index;
+    if (const std::string why = rewritten(source, name, version); !why.empty()) std::cerr << "paperboat: " << why << "\n";
+    if (source.starts_with("index:")) {  // "index:<index> <name>@<version>": the newest there
+      const std::string idx = source.substr(6, source.find(' ') - 6);
+      auto indexes = load_indexes();
+      std::erase_if(indexes, [&](const LoadedIndex& li) { return li.source.name != idx; });
+      if (indexes.empty()) throw Failure(name + " came from index " + idx + ", which isn't there any more · paperboat index list", 2);
+      from_index = find_in_indexes(indexes, name, "", a.has("--pre"));
+      if (!from_index || compare_versions(from_index->manifest.version, version) <= 0) {
+        std::cout << name << " " << version << " is the newest\n";
+        continue;
+      }
+      stage.p = stage_entry(*from_index);
+      from = stage.p.string(), next = from_index->manifest;
+    } else if (fs::is_directory(source, ec)) {
       from = source, next = package_from(source);
     } else {
       const auto [url, tag] = git_tag(source);
@@ -3018,6 +3331,16 @@ int package_update(Args& a) {
       in_update = false;
       fs::remove(update_journal(name), ec);
       throw Failure(name + " " + next->version + " failed (" + e.what() + "); " + name + " " + version + " is back", 1);
+    }
+    if (from_index) {  // recorded as from its index, as installing by name does
+      State now = load_all();
+      for (auto& r : now.packages)
+        if (r["name"].value_or(std::string()) == name) {
+          r.insert_or_assign("source", index_source(*from_index)), r.erase("commit");
+          r.insert_or_assign("entry_sha256", update::sha256_file(from_index->entry));
+        }
+      save_all(now);
+      remember_seen(from_index->index, name, next->version, update::sha256_file(from_index->entry));
     }
     in_update = false;
     fs::remove(update_journal(name), ec);
@@ -3114,111 +3437,6 @@ void install_waiting(Args& a) {
   }
 }
 
-// ── indexes (pb#256): where packages are found by name. The platform's list (indexes.toml beside apps.toml) and
-// yours (<home>/indexes.toml), read together; a folder is read where it is, a git repository is cloned into
-// <home>/cache/indexes/<name> and refreshed when it is an hour old (or by `index update`). Nothing here knows where
-// paperboatlab's own index lives: it is an entry in the platform's list. ──
-
-struct IndexSource {
-  std::string name, source;
-  bool platform = false;
-};
-
-fs::path user_indexes_file() { return paths::home() / "indexes.toml"; }
-
-std::vector<IndexSource> index_sources() {
-  std::vector<IndexSource> out;
-  const auto read = [&](const toml::table& t, bool platform) {
-    for (const auto& e : entries(t, "index"))
-      out.push_back({e["name"].value_or(std::string()), e["source"].value_or(std::string()), platform});
-  };
-  try {
-    read(load_toml("indexes.toml"), true);
-  } catch (const std::exception&) {  // a build without the platform's list: yours only
-  }
-  std::error_code ec;
-  if (fs::exists(user_indexes_file(), ec)) {
-    try {
-      read(toml::parse_file(user_indexes_file().string()), false);
-    } catch (const std::exception& e) {
-      throw Failure(user_indexes_file().string() + " can't be read (" + e.what() + "): fix or remove it", 1);
-    }
-  }
-  return out;
-}
-
-void save_user_indexes(const std::vector<IndexSource>& all) {
-  toml::array arr;
-  for (const auto& s : all)
-    if (!s.platform) arr.push_back(toml::table{{"name", s.name}, {"source", s.source}});
-  fs::create_directories(user_indexes_file().parent_path());
-  std::ofstream(user_indexes_file()) << "# Your Paperboat indexes (paperboat index add|remove). The platform's own are in its indexes.toml.\n\n"
-                                     << (arr.empty() ? toml::table{} : toml::table{{"index", arr}}) << "\n";
-}
-
-bool git_index(const std::string& source) {
-  std::error_code ec;
-  return !fs::exists(source, ec);
-}
-
-fs::path index_dir(const IndexSource& s) { return git_index(s.source) ? paths::home() / "cache" / "indexes" / s.name : fs::path(s.source); }
-
-// A git index cloned again when `force`, missing, or an hour old. When the fetch fails (offline), the copy there is
-// used and said with its time, and the network isn't tried again for 10 minutes (review of pb#282); false then.
-bool refresh_index(const IndexSource& s, bool force) {
-  if (!git_index(s.source)) return true;
-  const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed";
-  std::error_code ec;
-  const auto age = [&](const fs::path& f) { return fs::file_time_type::clock::now() - fs::last_write_time(f, ec); };
-  const auto text = [](const fs::path& f) {
-    std::ifstream in(f);
-    std::string t;
-    std::getline(in, t);
-    return t.empty() ? std::string("an earlier fetch") : t;
-  };
-  if (!force && fs::exists(stamp, ec) && age(stamp) < std::chrono::hours(1)) return true;
-  if (!force && fs::exists(failed, ec) && age(failed) < std::chrono::minutes(10)) {
-    std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (not tried again until 10 minutes after "
-              << text(failed) << ")\n";
-    return false;
-  }
-  const fs::path fresh = dir.string() + ".fetching";
-  try {
-    fetch_git(s.source, "", fresh);
-    std::ofstream(fresh / ".paperboat-fetched") << now_utc() << "\n";
-    fs::remove_all(dir, ec);
-    fs::rename(fresh, dir);
-    return true;
-  } catch (const std::exception& e) {
-    fs::remove_all(fresh, ec);
-    if (!fs::exists(dir, ec)) throw;
-    std::ofstream(failed) << now_utc() << "\n";
-    std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (" << e.what() << ")\n";
-    return false;
-  }
-}
-
-struct LoadedIndex {
-  IndexSource source;
-  Index index;
-};
-
-// Every index, read and checked; one that can't be is skipped and said, so one broken index never hides the others.
-std::vector<LoadedIndex> load_indexes() {
-  std::vector<LoadedIndex> out;
-  for (const auto& s : index_sources()) {
-    try {
-      refresh_index(s, false);
-      Index i = load_index(index_dir(s));
-      for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
-      out.push_back({s, std::move(i)});
-    } catch (const std::exception& e) {
-      std::cerr << "paperboat: skipping index " << s.name << ": " << e.what() << "\n";
-    }
-  }
-  return out;
-}
-
 int index_list(Args& a) {
   json out = json::array();
   for (const auto& s : index_sources()) {
@@ -3309,7 +3527,8 @@ std::string lower_text(std::string s) {
 int package_index_search(Args& a) {
   const std::string want = lower_text(need_arg(a, "text"));
   json out = json::array();
-  for (const auto& li : load_indexes()) {
+  const auto indexes = load_indexes();
+  for (const auto& li : indexes) {
     std::set<std::string> names;
     for (const auto& e : li.index.entries) names.insert(e.name());
     for (const auto& n : names) {
@@ -3319,13 +3538,16 @@ int package_index_search(Args& a) {
       for (const auto& x : m->addons)
         for (const auto& p : x.provides) hay += " " + p;
       if (lower_text(hay).find(want) == std::string::npos) continue;
-      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"index", li.source.name}, {"paid", m->paid()}});
+      const LoadedIndex* owner = owner_of(indexes, n);
+      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"index", li.source.name}, {"paid", m->paid()},
+                     {"shadowed", owner != &li}});
     }
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No package has '" << a.arg(0) << "' · paperboat index list\n", 0;
   std::vector<std::vector<std::string>> rows;
-  for (const auto& r : out) rows.push_back({r["name"], r["version"], r["index"], r["description"]});
+  for (const auto& r : out)
+    rows.push_back({r["name"], r["version"], r["index"].get<std::string>() + (r["shadowed"].get<bool>() ? " (shadowed)" : ""), r["description"]});
   print_table({"PACKAGE", "VERSION", "INDEX", "DESCRIPTION"}, rows);
   return 0;
 }

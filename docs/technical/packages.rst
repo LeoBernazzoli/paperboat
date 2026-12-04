@@ -323,6 +323,31 @@ there is none by default until then. A folder is read where it is. A git reposit
 was fetched ("offline: using the cache from …"), and the network isn't tried again for 10 minutes. An
 ``index update`` that couldn't fetch exits 1.
 
+``package install <name>[@<range>]`` installs from the indexes:
+
+- the newest version in the range (the version rule) from the index the package belongs to: the first
+  in the list that lists its name (the platform's indexes first, then yours, in order). A later index
+  that lists the same name never takes it over, however new its versions (dependency confusion), and
+  dependencies are found the same way. ``--index <name>`` takes the package from another index on
+  purpose. Search marks a later index's listing as shadowed, and install says so;
+- pre-releases only with ``--pre``, or a range that names one;
+- the whole plan first: every dependency that isn't installed yet, and theirs, each once (a diamond is
+  one node), chosen before anything is installed. An installed dependency, or one already in the
+  plan, must fit every range that asks for it, or nothing is installed;
+- then each in order, dependencies first. If one fails, every package this command installed is
+  removed again.
+
+The package is recorded as from its index (``index:<index> <name>@<version>``) and stays bound to it:
+``package update`` looks there, and only there, for a newer version.
+
+The entry each version was installed from is remembered (``<PAPERBOAT_HOME>/packages/index-seen.toml``,
+its SHA-256). An index that rewrites a version after it was installed (a force-push that changes its
+pins) never silently changes what is installed:
+
+- the installed one keeps its pins;
+- ``package update`` and ``package doctor`` say so;
+- installing that version again is refused unless ``--accept-rewrite`` is given.
+
 ``package search <text>`` lists the newest version of every package whose name, label, description or
 ``provides`` has the text. ``package provides <kind> <symbol>`` lists the packages with an add-on of
 that kind providing it (the block ``kalman``, the module ``JulixOptim``), the newest version that
@@ -343,6 +368,7 @@ Updating a package
 Each package updates from where it came:
 
 - a folder: its manifest as it is now;
+- an index: its newest version there (pre-releases only with ``--pre``);
 - a git repository: its highest version tag (``v1.2.3`` or ``1.2.3``); a pre-release
   (``1.2.0-beta.1``) only with ``--pre``;
 - a ``.pbpkg``: it doesn't update; install the new file.

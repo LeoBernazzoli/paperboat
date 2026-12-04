@@ -2245,6 +2245,85 @@ TEST_CASE("index add refuses what isn't an index; a git index is cloned and upda
   CHECK_FALSE(fs::exists(kHome / "cache" / "indexes" / "remote"));
 }
 
+// ── installing by name from the indexes (pb#256) ──
+
+namespace {
+
+// An index entry of kind demo-kit whose git source can't be reached, with the kept copy an install of that version
+// takes instead (as a restore does), so the tests never need the network.
+void kit_entry(const fs::path& root, const std::string& name, const std::string& version, const std::string& deps = "") {
+  fs::create_directories(root / "packages" / name);
+  std::ofstream(root / "packages" / name / (version + ".toml"))
+      << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << version << "\"\ndescription = \"" << name << " kit\"\n" << deps
+      << "[[addon]]\nkind = \"demo-kit\"\nname = \"" << name << "\"\nprovides = [\"" << name << "_block\"]\n"
+      << "source = { git = \"https://example.invalid/" << name << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
+}
+void keep_kit(const std::string& name, const std::string& version) {
+  const fs::path kept = kHome / "packages" / "src" / name / (version + "-addons") / ("demo-kit-" + name);
+  fs::create_directories(kept);
+  std::ofstream(kept / "kit.toml") << "name = \"" << name << "\"\n";
+}
+
+}  // namespace
+
+TEST_CASE("package install <name>: the newest version that fits, its dependencies first, recorded as from its index", "[cli][index]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path lab = index_folder("labi");
+  kit_entry(lab, "ctl", "0.2.0");
+  kit_entry(lab, "ctl", "0.3.0", "[dependencies]\nopt = \"^0.1.0\"\n");
+  kit_entry(lab, "opt", "0.1.1");
+  keep_kit("ctl", "0.3.0");
+  keep_kit("opt", "0.1.1");
+  REQUIRE(cli({"index", "add", "labi", lab.string()}).ok());
+
+  CHECK_THAT(cli({"package", "install", "nothing-here"}).stderr_text, ContainsSubstring("no package nothing-here in the indexes"));
+  CHECK_THAT(cli({"package", "install", "ctl@^9.0.0"}).stderr_text, ContainsSubstring("no version of ctl in ^9.0.0"));
+
+  auto r = cli({"package", "install", "ctl"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const auto pk = packages_installed();
+  REQUIRE(pk.size() == 2);
+  const auto by = [&](const std::string& n) {
+    for (const auto& p : pk)
+      if (p["name"] == n) return p;
+    return json();
+  };
+  CHECK(by("ctl")["version"] == "0.3.0");
+  CHECK(by("ctl")["source"] == "index:labi ctl@0.3.0");
+  CHECK(by("opt")["version"] == "0.1.1");  // its dependency, installed with it
+  CHECK(by("opt")["source"] == "index:labi opt@0.1.1");
+  const std::string calls = slurp(log);
+  CHECK(calls.find("kit install opt") < calls.find("kit install ctl"));
+
+  // the index gets opt 0.1.2: update takes it from the index
+  kit_entry(lab, "opt", "0.1.2");
+  keep_kit("opt", "0.1.2");
+  r = cli({"package", "update", "opt"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated opt 0.1.1 → 0.1.2"));
+  REQUIRE(cli({"package", "remove", "ctl"}).ok());
+  REQUIRE(cli({"package", "remove", "opt"}).ok());
+  REQUIRE(cli({"index", "remove", "labi"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package install <name>: a dependency it installed is removed again when the package fails", "[cli][index]") {
+  handler_app("demo-kit");
+  const fs::path lab = index_folder("labf");
+  kit_entry(lab, "brk", "1.0.0", "[dependencies]\ndep = \"^1.0.0\"\n");
+  kit_entry(lab, "dep", "1.0.0");
+  keep_kit("dep", "1.0.0");  // brk has no kept copy and its repository can't be reached: it fails
+  REQUIRE(cli({"index", "add", "labf", lab.string()}).ok());
+  const auto r = cli({"package", "install", "brk"});
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("dep, installed for it, removed again"));
+  CHECK(packages_installed().empty());
+  REQUIRE(cli({"index", "remove", "labf"}).ok());
+  remove_app("demo");
+}
+
 TEST_CASE("an index offline: the cache is used and said, an explicit update fails, and the network isn't tried on every command (review of pb#282)", "[cli][index]") {
   const fs::path remote = index_folder("faraway");
   index_entry(remote, "control", "0.3.0", "\"lqr\"");
@@ -2276,4 +2355,112 @@ TEST_CASE("an index offline: the cache is used and said, an explicit update fail
   CHECK(json::parse(r.stdout_text)[0]["version"] == "0.3.0");
   CHECK_THAT(r.stderr_text, ContainsSubstring("not tried again until"));
   REQUIRE(cli({"index", "remove", "faraway"}).ok());
+}
+
+// ── review of pb#283: the whole plan first, the newest version across indexes, a rewritten entry never silently taken ──
+
+TEST_CASE("package install <name>: a failure rolls back the whole closure, and a diamond installs each package once", "[cli][index]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path lab = index_folder("labc");
+  kit_entry(lab, "top", "1.0.0", "[dependencies]\nmid = \"*\"\n");  // top's own add-on can't be fetched: it fails
+  kit_entry(lab, "mid", "1.0.0", "[dependencies]\nleaf = \"*\"\n");
+  kit_entry(lab, "leaf", "1.0.0");
+  keep_kit("mid", "1.0.0");
+  keep_kit("leaf", "1.0.0");
+  kit_entry(lab, "dtop", "1.0.0", "[dependencies]\na = \"*\"\nc = \"*\"\n");
+  kit_entry(lab, "a", "1.0.0", "[dependencies]\nc = \"*\"\n");
+  kit_entry(lab, "c", "1.0.0");
+  for (const char* n : {"dtop", "a", "c"}) keep_kit(n, "1.0.0");
+  REQUIRE(cli({"index", "add", "labc", lab.string()}).ok());
+
+  auto r = cli({"package", "install", "top"});
+  CHECK(r.exit_code != 0);
+  CHECK(packages_installed().empty());  // mid and leaf, installed for it, are both gone again
+  CHECK_THAT(r.stderr_text, ContainsSubstring("removed again"));
+
+  fs::remove(log);
+  r = cli({"package", "install", "dtop"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(packages_installed().size() == 3);
+  const std::string calls = slurp(log);
+  CHECK(calls.find("kit install c") != std::string::npos);
+  CHECK(calls.find("kit install c") == calls.rfind("kit install c"));  // c once
+  CHECK(calls.find("kit install c") < calls.find("kit install a"));
+  CHECK(calls.find("kit install a") < calls.find("kit install dtop"));
+  for (const char* n : {"dtop", "a", "c"}) REQUIRE(cli({"package", "remove", n}).ok());
+  REQUIRE(cli({"index", "remove", "labc"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("a package name belongs to the first index that lists it; a later index never takes it over (dependency confusion)", "[cli][index]") {
+  handler_app("demo-kit");
+  const fs::path first = index_folder("first"), second = index_folder("second");
+  kit_entry(first, "nx", "1.0.0");
+  kit_entry(second, "nx", "2.0.0");  // a newer dup in a later index: must not win
+  kit_entry(first, "own", "1.0.0", "[dependencies]\ndep = \"*\"\n");
+  kit_entry(first, "dep", "1.0.0");
+  kit_entry(second, "dep", "9.0.0");  // nor for a dependency
+  for (const auto& [n, v] : std::vector<std::pair<std::string, std::string>>{{"nx", "1.0.0"}, {"nx", "2.0.0"}, {"own", "1.0.0"}, {"dep", "1.0.0"}})
+    keep_kit(n, v);
+  REQUIRE(cli({"index", "add", "first", first.string()}).ok());
+  REQUIRE(cli({"index", "add", "second", second.string()}).ok());
+
+  // search shows the later index's listing as shadowed
+  const auto found = json::parse(cli({"package", "search", "nx", "--json"}).stdout_text);
+  REQUIRE(found.size() == 2);
+  for (const auto& f : found) CHECK(f["shadowed"] == (f["index"] == "second"));
+
+  auto r = cli({"package", "install", "nx"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("nx is also in index second"));
+  REQUIRE(cli({"package", "install", "own"}).ok());
+  std::map<std::string, std::string> source;
+  for (const auto& p : packages_installed()) source[p["name"]] = p["source"];
+  CHECK(source["nx"] == "index:first nx@1.0.0");    // not second's 2.0.0
+  CHECK(source["dep"] == "index:first dep@1.0.0");  // a dependency too
+  // an installed package stays bound to its index: update never moves it to second's 2.0.0
+  CHECK_THAT(cli({"package", "update", "nx"}).stdout_text, ContainsSubstring("nx 1.0.0 is the newest"));
+
+  // chosen on purpose, per package: --index
+  for (const char* n : {"nx", "own", "dep"}) REQUIRE(cli({"package", "remove", n}).ok());
+  keep_kit("nx", "2.0.0");  // removing nx took its kept copies with it
+  r = cli({"package", "install", "nx", "--index", "second"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(packages_installed()[0]["source"] == "index:second nx@2.0.0");
+  CHECK(cli({"package", "install", "zz", "--index", "nowhere"}).exit_code == 2);
+  REQUIRE(cli({"package", "remove", "nx"}).ok());
+  REQUIRE(cli({"index", "remove", "first"}).ok());
+  REQUIRE(cli({"index", "remove", "second"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("an index that rewrote an installed version is said, and never silently repins it (review of pb#282)", "[cli][index]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"rw"}])";
+  const fs::path lab = index_folder("labr");
+  kit_entry(lab, "rw", "1.0.0");
+  keep_kit("rw", "1.0.0");
+  REQUIRE(cli({"index", "add", "labr", lab.string()}).ok());
+  REQUIRE(cli({"package", "install", "rw"}).ok());
+  // the index force-rewrites rw 1.0.0 to another commit
+  std::ofstream(lab / "packages" / "rw" / "1.0.0.toml")
+      << "paperboat-package = 1\n[package]\nname = \"rw\"\nversion = \"1.0.0\"\n[[addon]]\nkind = \"demo-kit\"\nname = \"rw\"\n"
+      << "source = { git = \"https://example.invalid/rw.git\", tag = \"v1.0.0\", commit = \"fedcba9876543210fedcba9876543210fedcba98\" }\n";
+  auto r = cli({"package", "update", "rw"});
+  CHECK_THAT(r.stderr_text, ContainsSubstring("index labr rewrote rw 1.0.0"));
+  auto d = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  std::string all;
+  for (const auto& p : d["problems"]) all += p["what"].get<std::string>() + "\n";
+  CHECK_THAT(all, ContainsSubstring("index labr rewrote rw 1.0.0"));
+  // removed and installed again: refused, unless the rewrite is taken on purpose
+  REQUIRE(cli({"package", "remove", "rw"}).ok());
+  r = cli({"package", "install", "rw"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("--accept-rewrite"));
+  CHECK(packages_installed().empty());
+  REQUIRE(cli({"index", "remove", "labr"}).ok());
+  remove_app("demo");
 }
