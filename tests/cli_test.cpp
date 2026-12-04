@@ -1554,3 +1554,39 @@ TEST_CASE("package install: a runtime's add-on without --project is skipped, nev
   CHECK(addons().empty());
   REQUIRE(cli({"package", "remove", "julia-bits"}).ok());
 }
+
+TEST_CASE("an add-on waiting for its kind installs when an app that takes it is installed", "[cli][package-install]") {
+  // the app, as a checkout `app install --from` links: its cli logs what it is asked, its addons.toml declares demo-kit
+  const fs::path src = kHome / "demo-checkout", log = kHome / "demo.log", data = kHome / "data";
+  fs::create_directories(src / "bin");
+  fs::create_directories(data);
+  std::ofstream(src / "commands.toml") << "cli = \"bin/demo\"\n";
+  std::ofstream(src / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\nlabel = \"Demo kits\"\n"
+                                     << "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\nremove = [\"kit\", \"uninstall\", \"{name}\"]\n";
+  std::ofstream(src / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nexit 0\n";
+  fs::permissions(src / "bin" / "demo", fs::perms::owner_all);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"https://example.org/demo\"\nlaunch = \"bin/demo\"\n"
+                                       "port = 30499\nruntimes = []\ncommands = []\nopens = []\n";
+  fs::copy_file(fs::path(PAPERBOAT_BIN_DIR) / "kinds.toml", data / "kinds.toml", fs::copy_options::overwrite_existing);
+  fs::remove(log);
+
+  const fs::path dir = package_folder("waiter", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}, data).ok());
+  CHECK(record("kit-a")["state"] == "pending");
+  CHECK_FALSE(fs::exists(log));
+
+  const auto r = cli({"app", "install", "demo", "--from", src.string()}, data);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("waiting add-on"));
+  const auto rec = record("kit-a");
+  CHECK(rec["state"] == "installed");
+  CHECK(rec["owner"] == "waiter");
+  CHECK(rec["by"] == "app demo");
+  CHECK(packages_installed()[0]["pending"] == 0);
+
+  REQUIRE(cli({"package", "remove", "waiter"}, data).ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a"));
+  REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
+}

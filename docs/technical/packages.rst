@@ -218,7 +218,11 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
    You already added it with ``paperboat addon add``. It isn't installed again, and it becomes the
    package's.
 ``pending``
-   No installed app or runtime takes its kind. It is recorded as waiting.
+   No installed app or runtime takes its kind. It is recorded as waiting, with its own source, and
+   installs when an app or runtime that takes the kind is installed (``app install``, or ``addon add
+   runtime``). It then becomes the package's like the others. One that fails keeps waiting and says
+   why; it never fails the app's install. A runtime's kind still needs ``--project``, so such an
+   add-on doesn't install by itself.
 ``skipped``
    A runtime's kind (``julia-package``) goes into a project. Without ``--project`` it is left out,
    until user-wide add-ons come (pb#257).

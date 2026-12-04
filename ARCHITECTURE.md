@@ -164,7 +164,8 @@ flowchart LR
   record against each handler's `list` (`installed_by`); `package add|remove <runtime>` are the old form of
   `addon add|remove <kind>` (`package_old_form`). `package install` (pb#255) sends every add-on of a package through
   `addon_add`, rolls back what it installed when one fails, and records the package (`[[package]]` in `installed.toml`)
-  and its waiting add-ons; `fetch.hpp` (`fetch_git`, `refuse_links_out`) is the git fetch both use, a pin checked.
+  and its waiting add-ons, which `install_waiting` installs once `app install` (or `addon add runtime`) brings their
+  kind; `fetch.hpp` (`fetch_git`, `refuse_links_out`) is the git fetch both use, a pin checked.
 - `apps.toml`, `toolkits.toml`: the app and toolkit registries (Malachite, Julix; the five
   `simplicial-toolkit-*` repos), installed to `share/paperboat/`; `$PAPERBOAT_DATA_DIR` is searched
   first (tests, a private registry).
