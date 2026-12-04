@@ -1607,8 +1607,9 @@ std::vector<std::string> argv_of(const toml::table& h, const char* key) {
   return out;
 }
 
-// `skipped` collects the files a bad shape skipped (doctor lists them); without it they are said on stderr.
-std::vector<KindHandler> declared_kinds(std::vector<std::string>* skipped = nullptr) {
+// `skipped` collects the files a bad shape skipped, {who ("app <name>"), why} (doctor lists them and leaves their
+// records alone); without it they are said on stderr.
+std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::string>>* skipped = nullptr) {
   std::vector<KindHandler> out;
   const auto add = [&](KindHandler h) {
     if (std::ranges::none_of(out, [&](const KindHandler& o) { return o.kind == h.kind && o.by == h.by; })) out.push_back(std::move(h));
@@ -1661,7 +1662,7 @@ std::vector<KindHandler> declared_kinds(std::vector<std::string>* skipped = null
       handles(toml::parse_file(file.string()), "app " + app, i["version"].get<std::string>(), app, cli, false);
     } catch (const std::exception& e) {
       const std::string why = "skipping " + file.string() + ": " + e.what();
-      if (skipped) skipped->push_back(why);
+      if (skipped) skipped->emplace_back("app " + app, why);
       else std::cerr << "paperboat: " << why << "\n";
     }
   }
@@ -2035,12 +2036,16 @@ std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::str
 // The record against what each handler says it installed. --fix adopts what is installed but not recorded (as loose)
 // and drops records with nothing behind them; what it can't fix (a kind two apps declare, a file it skipped) it says.
 int package_doctor(Args& a) {
-  std::vector<std::string> skipped;
+  std::vector<std::pair<std::string, std::string>> skipped;
   const auto kinds = declared_kinds(&skipped);
   const bool fix = a.has("--fix");
   json problems = json::array(), fixed = json::array();
   const auto problem = [&](const std::string& what, const std::string& how) { problems.push_back({{"what", what}, {"fix", how}}); };
-  for (const auto& s : skipped) problem(s, "fix that app's addons.toml, or install the app again");
+  std::set<std::string> unknown;  // whose addons.toml was skipped: their kinds are unknown for now, never gone
+  for (const auto& [by, why] : skipped) {
+    unknown.insert(by);
+    problem(why, "fix that app's addons.toml, or install the app again");
+  }
   std::map<std::string, std::vector<std::string>> by_kind;
   for (const auto& k : kinds) by_kind[k.kind].push_back(k.by);
   for (const auto& [kind, bys] : by_kind)
@@ -2049,6 +2054,20 @@ int package_doctor(Args& a) {
   auto rows = load_state();
   const auto rows_before = rows.size();
   std::vector<toml::table> adopt;
+  // a record is kept whatever doctor finds when its handler's file was skipped, or a package brought it (that package
+  // says what it needs, pb#255)
+  const auto keep = [&](const toml::table& r, const std::string& why) {
+    const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string()), owner = r["owner"].value_or(std::string("loose"));
+    if (unknown.contains(r["by"].value_or(std::string()))) {
+      problem(kind + " " + name + " is left as it is: " + r["by"].value_or(std::string()) + "'s addons.toml was skipped", "fix that app's addons.toml");
+      return true;
+    }
+    if (owner != "loose") {
+      problem(kind + " " + name + " came with package " + owner + " but " + why, "paperboat package install " + owner + " again");
+      return true;
+    }
+    return false;
+  };
   for (const auto& [kind, bys] : by_kind) {
     if (bys.size() != 1) continue;
     const KindHandler& h = the_handler(kinds, kind);
@@ -2064,7 +2083,7 @@ int package_doctor(Args& a) {
         continue;
       }
       recorded.insert(name);
-      if (have->contains(name)) {
+      if (have->contains(name) || keep(*it, "is not installed")) {
         ++it;
         continue;
       }
@@ -2089,7 +2108,7 @@ int package_doctor(Args& a) {
   }
   for (auto it = rows.begin(); it != rows.end();) {
     const std::string kind = (*it)["kind"].value_or(std::string()), name = (*it)["name"].value_or(std::string());
-    if (by_kind.contains(kind)) {
+    if (by_kind.contains(kind) || keep(*it, "nothing takes " + kind + " any more")) {
       ++it;
       continue;
     }

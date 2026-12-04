@@ -1352,3 +1352,43 @@ TEST_CASE("the old words still work and print the new form", "[cli][addon]") {
   const auto rm = cli({"package", "remove", "julia", "Plots", "--project", (kHome / "no-such-project").string()});
   CHECK_THAT(rm.stderr_text, ContainsSubstring("paperboat addon remove julia-package Plots --project"));
 }
+
+TEST_CASE("package doctor --fix never drops what a skipped addons.toml or a package stands behind (review of pb#270)", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "kept";
+  fs::create_directories(src);
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"kept"}])";
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string()}).ok());
+  // a record a package brought (packages install from P3; written by hand here)
+  std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)
+      << "\n[[addon]]\nkind = 'demo-kit'\nname = 'from-package'\nowner = 'optimization'\nby = 'app demo'\nsource = 'https://example.org/x.git@v1'\n"
+         "commit = '0123456789abcdef0123456789abcdef01234567'\n";
+  const auto before = addons();
+  REQUIRE(before.size() == 2);
+  // the app's addons.toml goes bad: its kinds are unknown for now, never gone
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml") << "handles = ['x']\n";
+  auto r = cli({"package", "doctor", "--fix", "--json"});
+  CHECK(r.exit_code == 1);
+  auto j = json::parse(r.stdout_text);
+  CHECK(j["fixed"].empty());
+  std::string all;
+  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + "\n";
+  CHECK_THAT(all, ContainsSubstring("skipping"));
+  CHECK_THAT(all, ContainsSubstring("demo-kit kept is left as it is"));
+  CHECK(addons() == before);  // owner, source and commit as they were
+
+  // the handler is back, and doesn't list the package's add-on: reported, never dropped
+  handler_app("demo-kit");
+  j = json::parse(cli({"package", "doctor", "--fix", "--json"}).stdout_text);
+  all.clear();
+  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + "\n";
+  CHECK_THAT(all, ContainsSubstring("demo-kit from-package came with package optimization but is not installed"));
+  CHECK(addons().size() == 2);
+  // with its app gone altogether, the package's record still stays; the loose one goes
+  remove_app("demo");
+  REQUIRE(cli({"package", "doctor", "--fix"}).exit_code == 1);
+  const auto left = addons();
+  REQUIRE(left.size() == 1);
+  CHECK(left[0]["owner"] == "optimization");
+  fs::remove(kHome / "packages" / "installed.toml");
+}

@@ -180,8 +180,10 @@ reports, one line each, with the command that fixes it:
 - a kind two apps declare;
 - an ``addons.toml`` it had to skip.
 
-``--fix`` adopts what is installed but not recorded (as ``loose``) and drops the records with
-nothing behind them. It never deletes an add-on. It exits 1 while something is left to fix, so a
+``--fix`` adopts what is installed but not recorded (as ``loose``) and drops loose records with
+nothing behind them. It never deletes an add-on. It never drops a record a package brought (it says
+to install the package again), nor one whose app's ``addons.toml`` it had to skip: those kinds are
+unknown for now, not gone. It exits 1 while something is left to fix, so a
 script can check it. A runtime's kind is per project, and each project's own files (Julia's
 ``Project.toml``) say what it has.
 
