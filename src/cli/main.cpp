@@ -1819,6 +1819,23 @@ std::string fetch_git(const std::string& url, const std::string& tag, const fs::
   return commit;
 }
 
+// A checkout must not link outside itself: a handler copying it would carry what the link points at (an ssh key, say).
+// Links that stay inside are kept.
+void refuse_links_out(const fs::path& dir) {
+  const fs::path root = fs::canonical(dir);
+  for (auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator(); ++it) {  // never into a link
+    if (!it->is_symlink()) continue;
+    std::error_code ec;
+    const fs::path link = fs::read_symlink(it->path());
+    const fs::path to = fs::weakly_canonical(it->path().parent_path() / link, ec);
+    const fs::path rel = to.lexically_relative(root);
+    if (ec || rel.empty() || *rel.begin() == "..")
+      throw Failure("the repository links outside itself (" + it->path().lexically_relative(root).string() + " → " + link.string() +
+                        "), so nothing was installed: it links outside the repository",
+                    2);
+  }
+}
+
 // An app's install/remove/list words, {name} and {dir} filled in, run by its cli; its output goes to stderr as it runs.
 int run_handler(const KindHandler& h, const std::vector<std::string>& words, const std::string& name, const fs::path& dir) {
   std::vector<std::string> argv{h.cli.string()};
@@ -1899,13 +1916,21 @@ int addon_add(Args& a) {
         if (!p.empty()) fs::remove_all(p, e);
       }
     } cleanup;
-    if (git) commit = fetch_git(url, tag, stage), dir = stage, cleanup.p = stage;
+    if (git) {
+      cleanup.p = stage;  // armed first: a failed or timed-out clone leaves nothing
+      commit = fetch_git(url, tag, stage), dir = stage;
+      refuse_links_out(stage);
+    }
     if (const int code = run_handler(h, h.install, name, dir); code != 0)
       throw Failure(h.by + " could not install " + kind + " " + name + " (exit " + std::to_string(code) + ")", 1);
   }
   if (!valid_addon_name(name)) throw Failure("which name? '" + name + "' isn't one (letters, digits, . _ -): --name <name>", 2);
 
   auto rows = load_state();
+  for (const auto& r : rows)  // the same tag fetched again: say when it points somewhere else now
+    if (same_addon(r, kind, name, project) && !tag.empty() && r["source"].value_or(std::string()) == source)
+      if (const std::string was = r["commit"].value_or(std::string()); !was.empty() && !commit.empty() && was != commit)
+        std::cerr << "paperboat: " << source << ": " << tag << " has moved: it was " << was.substr(0, 12) << ", it is " << commit.substr(0, 12) << " now\n";
   std::erase_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name, project); });
   toml::table row{{"kind", kind}, {"name", name}, {"owner", "loose"}, {"by", h.by}, {"source", folder ? fs::absolute(source).string() : source}};
   if (!commit.empty()) row.insert("commit", commit);

@@ -103,7 +103,9 @@ TEST_CASE("package: what it refuses, and says why", "[package]") {
   fails(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit, "editions = [\"pro\", \"pro\"]\n"), "package.editions: 'pro' is listed twice");
   // a git source can't smuggle options into ssh, and a published package never points at someone's disk
   for (const char* url : {"ssh://-oProxyCommand=touch%20x/r", "-oProxyCommand=x@host:r", "git@-oProxyCommand=x:r", "git@host:-r",
-                          "file:///etc", "ext::sh -c x", "https://-host/r"})
+                          "file:///etc", "ext::sh -c x", "https://-host/r",
+                          // review of pb#268: a user before an option-like host, an option as the port (defence in depth)
+                          "ssh://a@-oProxyCommand=x/r", "ssh://host:-oX/r", "https://u@-h/r", "ssh://a@b@-h/r"})
     fails(with_addon(std::string("kind = \"toolkit\"\nname = \"x\"\nsource = { git = \"") + url +
                      "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }"), "addon[0].source.git");
   // a foreign registry's own version scheme is a pin (PyPI 2024.2, 1.0rc1, 1!2.0; OpenModelica 4.0.0+maint.om); a word
@@ -113,7 +115,8 @@ TEST_CASE("package: what it refuses, and says why", "[package]") {
           "addon[0].source.version");
   for (const char* v : {"2024.2", "1.0rc1", "1!2.0", "4.0.0+maint.om", "0.9.0"})
     CHECK_NOTHROW(parse_package(with_addon(std::string("kind = \"toolkit\"\nname = \"x\"\nsource = { registry = \"PyPI\", version = \"") + v + "\" }")));
-  for (const char* url : {"https://github.com/a/b.git", "ssh://git@github.com/a/b.git", "git@github.com:a/b.git", "git://example.org/b.git"})
+  for (const char* url : {"https://github.com/a/b.git", "ssh://git@github.com/a/b.git", "git@github.com:a/b.git", "git://example.org/b.git",
+                          "ssh://git@github.com:22/a/b.git", "https://gitlab.example.org:8443/g/p.git"})
     CHECK_NOTHROW(parse_package(with_addon(std::string("kind = \"toolkit\"\nname = \"x\"\nsource = { git = \"") + url +
                                            "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }")));
   // a format number that overflows an int is not 1
