@@ -31,6 +31,7 @@
 #include <atomic>
 #include <deque>
 #include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -1715,8 +1716,8 @@ json package_plan(const PackageManifest& p, const std::string& project = "") {
       for (const auto& r : rows)
         if (same_addon(r, a.kind, a.name, where)) {
           const std::string owner = r["owner"].value_or(std::string("loose"));
-          if (owner == "loose") state = "adopt", why = "already added: it becomes the package's";
-          else state = "conflict", why = "came with package " + owner + " (a shared add-on comes with the index, pb#256)";
+          if (owner == "loose") state = "adopt", why = "already added: it becomes the package's too";
+          else state = "share", why = "came with package " + owner + ": shared, removed with the last package that needs it";
         }
     }
     if (!a.optional && state == "unsupported") problems.push_back(a.kind + " " + a.name + ": " + why);
@@ -1811,10 +1812,37 @@ bool same_addon(const toml::table& r, const std::string& kind, const std::string
   return r["kind"].value_or(std::string()) == kind && r["name"].value_or(std::string()) == name && r["project"].value_or(std::string()) == project;
 }
 
+// The packages an add-on came with (review of pb#273, pb#274): `owners`, every package that needs it, and `owner`, the
+// first of them or "loose". `yours`: you had added it before a package adopted it, so it stays when they go.
+std::vector<std::string> owners_of(const toml::table& r) {
+  std::vector<std::string> out;
+  if (const auto* o = r["owners"].as_array()) {
+    for (const auto& v : *o)
+      if (v.is_string()) out.push_back(*v.value<std::string>());
+  } else if (const std::string owner = r["owner"].value_or(std::string("loose")); owner != "loose" && !owner.empty()) {
+    out.push_back(owner);
+  }
+  return out;
+}
+
+void set_owners(toml::table& r, const std::vector<std::string>& owners) {
+  toml::array arr;
+  for (const auto& o : owners) arr.push_back(o);
+  r.insert_or_assign("owner", owners.empty() ? std::string("loose") : owners[0]);
+  if (owners.empty()) r.erase("owners");
+  else r.insert_or_assign("owners", arr);
+}
+
+bool owned_by(const toml::table& r, const std::string& package) {
+  const auto owners = owners_of(r);
+  return std::ranges::find(owners, package) != owners.end();
+}
+
 json addon_json(const toml::table& r) {
   json j = json::object();
   for (const char* k : {"kind", "name", "owner", "by", "source", "commit", "project", "added", "why"}) j[k] = r[k].value_or(std::string());
   j["state"] = r["state"].value_or(std::string("installed"));
+  j["owners"] = owners_of(r);
   return j;
 }
 
@@ -2181,22 +2209,57 @@ struct Cleanup {
   }
 };
 
-// A .pbpkg into `dir`: its member names checked first (none absolute, none with ..), then extracted, then no link may
-// leave it. A .pbpkg is a gzip tarball of the package's folder (`package pack`).
+// A .pbpkg into `dir`. Before anything is extracted, from tar's own listing (review of pb#275):
+// - names: none absolute, none with .., none twice;
+// - types: files, folders and links only (no fifo, device or hard link);
+// - size: at most 2 GiB unpacked (PAPERBOAT_UNPACK_LIMIT lowers it), and never more than 1000 times its compressed size
+//   past 64 MiB.
+// Then it is extracted, and no link may leave it. A .pbpkg is a gzip tarball of a package's folder (`package pack`).
 void unpack(const std::string& file, const fs::path& dir) {
-  const auto list = ProcessRunner::run_sync({"tar", "-tzf", file}, {}, {}, std::chrono::minutes(2));
-  if (!list.ok()) throw Failure(file + " isn't a package archive: " + list.stderr_text, 2);
-  std::istringstream names(list.stdout_text);
-  for (std::string n; std::getline(names, n);) {
+  std::uint64_t limit = std::uint64_t{2} << 30;
+  if (const char* l = std::getenv("PAPERBOAT_UNPACK_LIMIT"); l && *l) limit = std::strtoull(l, nullptr, 10);
+  const auto refuse = [&](const std::string& why) { throw Failure(file + " " + why + ": refused, nothing was installed", 2); };
+  const auto lines = [&](std::vector<std::string> argv) {
+    const auto r = ProcessRunner::run_sync(argv, {}, {}, std::chrono::minutes(2));
+    if (!r.ok()) throw Failure(file + " isn't a package archive (tar: " + r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1) + ")", 2);
+    std::vector<std::string> out;
+    std::istringstream in(r.stdout_text);
+    for (std::string l; std::getline(in, l);) out.push_back(l);
+    return out;
+  };
+  const auto names = lines({"tar", "-tzf", file}), detail = lines({"tar", "-tvzf", file});
+  if (names.size() != detail.size()) refuse("can't be read member by member");
+  std::set<std::string> seen;
+  std::uint64_t total = 0;
+  for (std::size_t i = 0; i < names.size(); ++i) {
+    const std::string& n = names[i];
     const fs::path m(n);
     if (m.is_absolute() || n.starts_with('/') || std::ranges::any_of(m, [](const fs::path& part) { return part == ".."; }))
-      throw Failure(file + " has a member outside the package (" + n + "): refused, nothing was installed", 2);
+      refuse("has a member outside the package (" + n + ")");
+    std::string key = n.starts_with("./") ? n.substr(2) : n;
+    while (!key.empty() && key.back() == '/') key.pop_back();
+    if (!key.empty() && key != "." && !seen.insert(key).second) refuse("has " + key + " twice");
+    const char type = detail[i].empty() ? '?' : detail[i][0];
+    if (type == 'p') refuse("holds a fifo (" + n + ")");
+    if (type == 'c' || type == 'b') refuse("holds a device (" + n + ")");
+    if (type == 'h') refuse("holds a hard link (" + n + ")");
+    if (type != '-' && type != 'd' && type != 'l') refuse("holds a member of a kind a package never has (" + n + ")");
+    std::istringstream words(detail[i]);
+    std::vector<std::string> w;
+    for (std::string x; w.size() < 5 && words >> x;) w.push_back(x);
+    // GNU tar: mode owner/group size …; bsdtar: mode links owner group size …
+    const std::string size = w.size() < 5 ? "" : w[1].find('/') != std::string::npos ? w[2] : w[4];
+    if (size.empty() || !std::ranges::all_of(size, [](char c) { return c >= '0' && c <= '9'; })) refuse("can't be read member by member");
+    total += std::strtoull(size.c_str(), nullptr, 10);
+    if (total > limit) refuse("is bigger than " + std::to_string(limit) + " bytes unpacked");
   }
   std::error_code ec;
+  const auto packed = std::max<std::uintmax_t>(fs::file_size(file, ec), 1);
+  if (total > (std::uint64_t{64} << 20) && total / packed > 1000) refuse("unpacks to " + std::to_string(total) + " bytes from " + std::to_string(packed));
   fs::remove_all(dir, ec);
   fs::create_directories(dir);
   const auto x = ProcessRunner::run_sync({"tar", "-xzf", file, "-C", dir.string(), "--no-same-owner"}, {}, {}, std::chrono::minutes(5));
-  if (!x.ok()) throw Failure("could not unpack " + file + ": " + x.stderr_text, 1);
+  if (!x.ok()) throw Failure("tar couldn't unpack " + file + ": " + x.stderr_text, 2);
   refuse_links_out(dir, "package");
 }
 
@@ -2239,13 +2302,23 @@ int package_pack(Args& a) {
   const fs::path out = fs::absolute(a.get("--to", ".")), file = out / (p.name + "-" + p.version + ".pbpkg");
   if (fs::exists(file, ec)) throw Failure(file.string() + " is packed already: a change is a new version (package.version)", 2);
   fs::create_directories(out);
-  const fs::path tmp = file.string() + ".tmp";
-  const auto r = ProcessRunner::run_sync({"tar", "-czf", tmp.string(), "--exclude=.git", "-C", dir.string(), "."}, {}, {}, std::chrono::minutes(5));
+  // written outside the folder it packs (review of pb#275), and never with an archive in it: a .pbpkg packed into the
+  // folder (the default --to) would ride along in the next version's
+  const fs::path tmp = paths::home() / "cache" / "packages" / ("pack-" + std::to_string(::getpid()) + ".tmp");
+  fs::create_directories(tmp.parent_path());
+  const auto r = ProcessRunner::run_sync({"tar", "-czf", tmp.string(), "--exclude=.git", "--exclude=*.pbpkg", "-C", dir.string(), "."}, {}, {},
+                                         std::chrono::minutes(5));
   if (!r.ok()) {
     fs::remove(tmp, ec);
     throw Failure("could not pack " + dir.string() + ": " + r.stderr_text, 1);
   }
-  fs::rename(tmp, file);
+  fs::rename(tmp, file, ec);
+  if (ec) {  // another filesystem: copied, then the temporary one goes
+    ec.clear();
+    fs::copy_file(tmp, file, ec);
+    fs::remove(tmp);
+    if (ec) throw Failure("could not write " + file.string() + ": " + ec.message(), 1);
+  }
   if (a.json_out) return print_json({{"name", p.name}, {"version", p.version}, {"file", file.string()}}), 0;
   std::cout << "packed " << p.name << " " << p.version << " → " << file.string() << "\n";
   return 0;
@@ -2309,7 +2382,7 @@ int package_install(Args& a) {
   struct Done {
     std::string kind, name, where, source, commit;
   };
-  std::vector<Done> installed, adopted;
+  std::vector<Done> installed, adopted, shared;
   json pending = json::array(), skipped = json::array();
   {
     StdoutToStderr quiet;
@@ -2320,8 +2393,8 @@ int package_install(Args& a) {
         const std::string state = step["state"].get<std::string>();
         const bool in_project = !step["handler"].is_null() && step["handler"]["by"].get<std::string>().starts_with("runtime ");
         const std::string where = in_project ? project : "";
-        if (state == "adopt") {
-          adopted.push_back({x.kind, x.name, where, "", ""});
+        if (state == "adopt" || state == "share") {
+          (state == "adopt" ? adopted : shared).push_back({x.kind, x.name, where, "", ""});
           continue;
         }
         if (state != "install") {
@@ -2380,7 +2453,10 @@ int package_install(Args& a) {
   const auto own = [&](const Done& d, bool fresh) {
     for (auto& r : s.addons)
       if (same_addon(r, d.kind, d.name, d.where)) {
-        r.insert_or_assign("owner", p.name);
+        auto owners = owners_of(r);
+        if (owners.empty() && !fresh) r.insert_or_assign("yours", true);  // added loose before: it stays when packages go
+        if (std::ranges::find(owners, p.name) == owners.end()) owners.push_back(p.name);
+        set_owners(r, owners);
         if (fresh) {
           r.insert_or_assign("source", d.source);
           if (!d.commit.empty()) r.insert_or_assign("commit", d.commit);
@@ -2389,12 +2465,22 @@ int package_install(Args& a) {
   };
   for (const auto& d : installed) own(d, true);
   for (const auto& d : adopted) own(d, false);
+  for (const auto& d : shared) own(d, false);
   for (const auto& x : pending) {
+    // another package waits for it too: one waiting record, both on it
+    if (auto it = std::ranges::find_if(s.addons, [&](const toml::table& r) { return same_addon(r, x["kind"].get<std::string>(), x["name"].get<std::string>(), ""); });
+        it != s.addons.end()) {
+      auto owners = owners_of(*it);
+      if (std::ranges::find(owners, p.name) == owners.end()) owners.push_back(p.name);
+      set_owners(*it, owners);
+      continue;
+    }
     toml::table addon_source;
     for (const auto& [k, v] : x["from"].items())
       if (!v.get<std::string>().empty()) addon_source.insert(k, v.get<std::string>());
-    toml::table row{{"kind", x["kind"].get<std::string>()}, {"name", x["name"].get<std::string>()}, {"owner", p.name}, {"state", "pending"},
+    toml::table row{{"kind", x["kind"].get<std::string>()}, {"name", x["name"].get<std::string>()}, {"state", "pending"},
                     {"why", x["why"].get<std::string>()}, {"source", source}, {"from", addon_source}, {"added", now_utc()}};
+    set_owners(row, {p.name});
     if (!commit.empty()) row.insert("package_commit", commit);
     s.addons.push_back(std::move(row));
   }
@@ -2408,10 +2494,12 @@ int package_install(Args& a) {
   json done = json::array();
   for (const auto& d : installed) done.push_back({{"kind", d.kind}, {"name", d.name}});
   for (const auto& d : adopted) done.push_back({{"kind", d.kind}, {"name", d.name}, {"adopted", true}});
+  for (const auto& d : shared) done.push_back({{"kind", d.kind}, {"name", d.name}, {"shared", true}});
   if (a.json_out) return print_json({{"name", p.name}, {"version", p.version}, {"installed", done}, {"pending", pending}, {"skipped", skipped}}), 0;
   std::cout << "installed " << p.name << " " << p.version << "\n";
   for (const auto& d : installed) std::cout << "  " << d.kind << " " << d.name << "\n";
-  for (const auto& d : adopted) std::cout << "  " << d.kind << " " << d.name << " (already added: now the package's)\n";
+  for (const auto& d : adopted) std::cout << "  " << d.kind << " " << d.name << " (already added: now the package's too)\n";
+  for (const auto& d : shared) std::cout << "  " << d.kind << " " << d.name << " (shared with another package)\n";
   for (const auto& x : pending) std::cout << "  " << x["kind"].get<std::string>() << " " << x["name"].get<std::string>() << " waits: " << x["why"].get<std::string>() << "\n";
   for (const auto& x : skipped) std::cout << "  " << x["kind"].get<std::string>() << " " << x["name"].get<std::string>() << " skipped: " << x["why"].get<std::string>() << "\n";
   return 0;
@@ -2429,19 +2517,33 @@ int package_remove(Args& a) {
       throw Failure(r["name"].value_or(std::string()) + " needs it: paperboat package remove " + r["name"].value_or(std::string()) + " first", 2);
   std::vector<toml::table> mine;
   for (const auto& r : s.addons)
-    if (r["owner"].value_or(std::string()) == name) mine.push_back(r);
+    if (owned_by(r, name)) mine.push_back(r);
   {
     StdoutToStderr quiet;
     for (auto r = mine.rbegin(); r != mine.rend(); ++r) {
       const std::string kind = (*r)["kind"].value_or(std::string()), addon = (*r)["name"].value_or(std::string()), where = (*r)["project"].value_or(std::string());
       State now = load_all();
-      if ((*r)["state"].value_or(std::string("installed")) == "pending") {  // nothing installed: only its record goes
-        std::erase_if(now.addons, [&](const toml::table& x) { return same_addon(x, kind, addon, where) && x["owner"].value_or(std::string()) == name; });
+      const auto rec = std::ranges::find_if(now.addons, [&](const toml::table& x) { return same_addon(x, kind, addon, where); });
+      if (rec == now.addons.end()) continue;
+      auto others = owners_of(*rec);
+      std::erase(others, name);
+      if (!others.empty()) {  // another package still needs it: only this one's name goes
+        set_owners(*rec, others);
         save_all(now);
         continue;
       }
-      for (auto& x : now.addons)  // loose for a moment, so `addon remove` takes it; back to the package if that fails
-        if (same_addon(x, kind, addon, where)) x.insert_or_assign("owner", "loose");
+      if ((*rec)["state"].value_or(std::string("installed")) == "pending") {  // nothing installed: only its record goes
+        now.addons.erase(rec);
+        save_all(now);
+        continue;
+      }
+      if ((*rec)["yours"].value_or(false)) {  // you added it before the package did: it stays, yours again
+        set_owners(*rec, {});
+        rec->erase("yours");
+        save_all(now);
+        continue;
+      }
+      set_owners(*rec, {});  // loose for a moment, so `addon remove` takes it; back to the package if that fails
       save_all(now);
       Args sub = a;
       sub.pos = {kind, addon};
@@ -2453,7 +2555,7 @@ int package_remove(Args& a) {
       } catch (...) {
         State back = load_all();
         for (auto& x : back.addons)
-          if (same_addon(x, kind, addon, where)) x.insert_or_assign("owner", name);
+          if (same_addon(x, kind, addon, where)) set_owners(x, {name});
         save_all(back);
         throw;
       }
@@ -2475,7 +2577,7 @@ int package_list_installed(Args& a) {
     const std::string name = r["name"].value_or(std::string());
     int installed = 0, pending = 0;
     for (const auto& x : s.addons)
-      if (x["owner"].value_or(std::string()) == name) ++(x["state"].value_or(std::string("installed")) == "pending" ? pending : installed);
+      if (owned_by(x, name)) ++(x["state"].value_or(std::string("installed")) == "pending" ? pending : installed);
     out.push_back({{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())},
                    {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}});
   }
@@ -2498,6 +2600,7 @@ void install_waiting(Args& a) {
   for (const auto& r : s.addons) {
     if (r["state"].value_or(std::string()) != "pending") continue;
     const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string()), owner = r["owner"].value_or(std::string());
+    const auto owners = owners_of(r);
     if (std::ranges::count_if(kinds, [&](const KindHandler& k) { return k.kind == kind; }) != 1) continue;
     const KindHandler& h = the_handler(kinds, kind);
     if (!h.runtime.empty()) continue;  // a runtime's kind goes into a project: its package, installed again with --project
@@ -2538,7 +2641,7 @@ void install_waiting(Args& a) {
       State now = load_all();
       for (auto& x : now.addons)
         if (same_addon(x, kind, name, "")) {
-          x.insert_or_assign("owner", owner), x.insert_or_assign("source", recorded);
+          set_owners(x, owners), x.insert_or_assign("source", recorded);
           if (!pin.empty()) x.insert_or_assign("commit", pin);
         }
       save_all(now);

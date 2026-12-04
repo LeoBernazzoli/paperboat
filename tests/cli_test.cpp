@@ -29,12 +29,13 @@ namespace {
 
 const fs::path kHome = fs::temp_directory_path() / ("pb-cli-test-" + std::to_string(std::random_device{}()));
 
-ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std::vector<std::pair<std::string, std::string>> env = {}) {
+ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std::vector<std::pair<std::string, std::string>> env = {},
+                  const fs::path& cwd = {}) {
   args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
   env.insert(env.end(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()},
                           {"PAPERBOAT_LAUNCHER_SOCKET", ""}});  // never a running Launcher's (a test's own, given first, wins)
   if (!data.empty()) env.emplace_back("PAPERBOAT_DATA_DIR", data.string());
-  return ProcessRunner::run_sync(args, {}, env, std::chrono::seconds(30));
+  return ProcessRunner::run_sync(args, cwd, env, std::chrono::seconds(30));
 }
 
 }  // namespace
@@ -1497,6 +1498,8 @@ TEST_CASE("package install: a loose add-on it lists is adopted, not installed ag
   CHECK(slurp(log) == "kit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");  // once, by addon add
   CHECK(record("kit-a")["owner"] == "adopter");
   REQUIRE(cli({"package", "remove", "adopter"}).ok());
+  CHECK(record("kit-a")["owner"] == "loose");  // yours before the package: it stays (review of pb#273)
+  REQUIRE(cli({"addon", "remove", "demo-kit", "kit-a"}).ok());
   CHECK(addons().empty());
   remove_app("demo");
 }
@@ -1660,4 +1663,115 @@ TEST_CASE("package pack refuses what can't install; a .pbpkg that reaches out is
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("outside"));
   CHECK(packages_installed().empty());
+}
+
+// ── shared add-ons (review of pb#273, pb#274): one add-on, several packages; removed with its last owner, never yours ──
+
+TEST_CASE("an add-on you added before a package adopted it stays when the package goes", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("adopts-yours", kKit);
+  REQUIRE(cli({"addon", "add", "demo-kit", (dir / "kits" / "kit-a").string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  CHECK(record("kit-a")["owner"] == "adopts-yours");
+  REQUIRE(cli({"package", "remove", "adopts-yours"}).ok());
+  CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));  // still installed
+  CHECK(record("kit-a")["owner"] == "loose");
+  CHECK(record("kit-a")["owners"].empty());
+  REQUIRE(cli({"addon", "remove", "demo-kit", "kit-a"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("two packages share an add-on: installed once, removed with the last of them", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path one = package_folder("share-one", kKit), two = package_folder("share-two", kKit);
+  REQUIRE(cli({"package", "install", "--from", one.string()}).ok());
+  const auto plan = json::parse(cli({"package", "install", "--from", two.string(), "--dry-run", "--json"}).stdout_text);
+  CHECK(plan["addons"][0]["state"] == "share");
+  REQUIRE(cli({"package", "install", "--from", two.string()}).ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (one / "kits" / "kit-a").string() + "\n");  // once
+  CHECK(record("kit-a")["owners"] == json{"share-one", "share-two"});
+  REQUIRE(cli({"package", "remove", "share-one"}).ok());
+  CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));  // share-two still needs it
+  CHECK(record("kit-a")["owner"] == "share-two");
+  REQUIRE(cli({"package", "remove", "share-two"}).ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a"));
+  CHECK(addons().empty());
+  remove_app("demo");
+}
+
+TEST_CASE("two packages waiting for one add-on: it installs once when its kind arrives, and both own it", "[cli][package-install]") {
+  const fs::path src = kHome / "demo-checkout", log = kHome / "demo.log", data = kHome / "data";
+  fs::create_directories(src / "bin");
+  fs::create_directories(data);
+  std::ofstream(src / "commands.toml") << "cli = \"bin/demo\"\n";
+  std::ofstream(src / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\nlabel = \"Demo kits\"\n"
+                                     << "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\nremove = [\"kit\", \"uninstall\", \"{name}\"]\n";
+  std::ofstream(src / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nexit 0\n";
+  fs::permissions(src / "bin" / "demo", fs::perms::owner_all);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"https://example.org/demo\"\nlaunch = \"bin/demo\"\n"
+                                       "port = 30499\nruntimes = []\ncommands = []\nopens = []\n";
+  fs::copy_file(fs::path(PAPERBOAT_BIN_DIR) / "kinds.toml", data / "kinds.toml", fs::copy_options::overwrite_existing);
+  fs::remove(log);
+  const fs::path one = package_folder("wait-one", kKit), two = package_folder("wait-two", kKit);
+  REQUIRE(cli({"package", "install", "--from", one.string()}, data).ok());
+  REQUIRE(cli({"package", "install", "--from", two.string()}, data).ok());
+  REQUIRE(addons().size() == 1);  // one waiting record, both packages on it
+  CHECK(record("kit-a")["owners"] == json{"wait-one", "wait-two"});
+
+  REQUIRE(cli({"app", "install", "demo", "--from", src.string()}, data).ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (one / "kits" / "kit-a").string() + "\n");  // once
+  CHECK(record("kit-a")["state"] == "installed");
+  CHECK(record("kit-a")["owners"] == json{"wait-one", "wait-two"});
+  REQUIRE(cli({"package", "remove", "wait-two"}, data).ok());
+  CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));  // wait-one still needs it
+  REQUIRE(cli({"package", "remove", "wait-one"}, data).ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a"));
+  REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
+}
+
+// ── review of pb#275: pack from inside its folder; what an archive may hold ──
+
+TEST_CASE("package pack with its defaults, run inside the package's folder", "[cli][package-install]") {
+  const fs::path dir = package_folder("here", kKit);
+  auto r = cli({"package", "pack"}, {}, {}, dir);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const fs::path file = dir / "here-1.0.0.pbpkg";
+  REQUIRE(fs::exists(file));
+  // the next version, packed in the same folder, never carries the last one's archive
+  std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"here\"\nversion = \"1.0.1\"\n" << kKit;
+  REQUIRE(cli({"package", "pack"}, {}, {}, dir).ok());
+  const auto list = ProcessRunner::run_sync({"tar", "-tzf", (dir / "here-1.0.1.pbpkg").string()}, {}, {}, std::chrono::seconds(20));
+  CHECK_THAT(list.stdout_text, ContainsSubstring("kits/kit-a/kit.toml"));
+  CHECK_THAT(list.stdout_text, !ContainsSubstring(".pbpkg"));
+}
+
+TEST_CASE("a .pbpkg is refused when it is too big, has a member twice, a fifo or a device, or isn't one", "[cli][package-install]") {
+  const auto make = [&](const std::string& name, const std::string& members) {
+    const fs::path f = kHome / (name + ".pbpkg");
+    const std::string py =
+        "import io, sys, tarfile\n"
+        "t = tarfile.open(sys.argv[1], 'w:gz')\n"
+        "def add(name, body=b'', type=tarfile.REGTYPE):\n"
+        "    i = tarfile.TarInfo(name); i.type = type; i.size = len(body) if type == tarfile.REGTYPE else 0\n"
+        "    t.addfile(i, io.BytesIO(body) if type == tarfile.REGTYPE else None)\n"
+        "add('paperboat-package.toml', b'paperboat-package = 1\\n[package]\\nname = \"x\"\\nversion = \"1.0.0\"\\n')\n" +
+        members + "t.close()\n";
+    REQUIRE(ProcessRunner::run_sync({"python3", "-c", py, f.string()}, {}, {}, std::chrono::seconds(20)).ok());
+    return f.string();
+  };
+  const auto refused = [&](const std::string& file, const std::string& says, std::vector<std::pair<std::string, std::string>> env = {}) {
+    const auto r = cli({"package", "install", "--from", file}, {}, env);
+    INFO(file << ": " << r.stderr_text);
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring(says));
+    CHECK(packages_installed().empty());
+  };
+  refused(make("twice", "add('a.txt', b'1')\nadd('a.txt', b'2')\n"), "a.txt twice");
+  refused(make("fifo", "add('pipe', type=tarfile.FIFOTYPE)\n"), "a fifo");
+  refused(make("device", "add('dev', type=tarfile.CHRTYPE)\n"), "a device");
+  refused(make("big", "add('big.bin', b'0' * 5000)\n"), "bigger than", {{"PAPERBOAT_UNPACK_LIMIT", "4096"}});
+  const fs::path junk = kHome / "junk.pbpkg";
+  std::ofstream(junk) << "not a tarball\n";
+  refused(junk.string(), "isn't a package archive");
 }
