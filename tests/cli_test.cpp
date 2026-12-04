@@ -1055,3 +1055,220 @@ TEST_CASE("package install: only --dry-run in this version; a bad manifest names
   CHECK_THAT(b.stderr_text, ContainsSubstring("addon[0].source.commit: missing"));
   CHECK_THAT(cli({"package", "info", "--from", (kHome / "nowhere").string()}).stderr_text, ContainsSubstring("no paperboat-package.toml"));
 }
+
+// ── loose add-ons (pb#254): `paperboat addon` sends one add-on to whoever declares its kind, and records it ──
+
+namespace {
+
+// An installed app whose cli logs what it is asked, and that declares a kind with the commands to install it.
+fs::path handler_app(const std::string& kind) {
+  const fs::path app = kHome / "apps" / "demo", log = kHome / "demo.log";
+  fs::create_directories(app / "bin");
+  std::ofstream(kHome / "apps" / "demo.toml") << "version = \"0.1.6\"\nfrom = \"\"\n";
+  std::ofstream(app / "commands.toml") << "cli = \"bin/demo\"\n";
+  std::ofstream(app / "addons.toml") << "[[handles]]\nkind = \"" << kind << "\"\nlabel = \"Demo kits\"\nscope = \"user\"\n"
+                                     << "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\n"
+                                     << "remove = [\"kit\", \"uninstall\", \"{name}\"]\nlist = [\"kit\", \"list\", \"--json\"]\nafter = \"Restart demo\"\n";
+  // install copies the folder, so the test can see that what it was given was the source
+  std::ofstream(app / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\n"
+                                      << "[ \"$2\" = install ] && cp -r \"$5\" '" << (kHome / "demo-got").string() << "-'\"$3\"\n"
+                                      << "[ \"$2\" = fail ] && exit 3\nexit 0\n";
+  fs::permissions(app / "bin" / "demo", fs::perms::owner_all);
+  fs::remove(log);
+  return log;
+}
+std::string slurp(const fs::path& f) {
+  std::ifstream in(f);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  return ss.str();
+}
+json addons(const std::string& kind = "") {
+  std::vector<std::string> args = {"addon", "list", "--json"};
+  if (!kind.empty()) args.insert(args.begin() + 2, kind);
+  return json::parse(cli(args).stdout_text);
+}
+
+}  // namespace
+
+TEST_CASE("addon kinds: every declared kind, who handles it and its scope", "[cli][addon]") {
+  handler_app("demo-kit");
+  const auto j = json::parse(cli({"addon", "kinds", "--json"}).stdout_text);
+  const auto find = [&](const std::string& k) {
+    for (const auto& x : j)
+      if (x["kind"] == k) return x;
+    return json();
+  };
+  CHECK(find("app")["by"] == "paperboat");
+  CHECK(find("runtime")["by"] == "paperboat");
+  CHECK(find("julia-package")["by"] == "runtime julia");
+  CHECK(find("julia-package")["scope"] == "project");
+  CHECK(find("demo-kit")["by"] == "app demo");
+  CHECK(find("demo-kit")["label"] == "Demo kits");
+  CHECK(find("demo-kit")["scope"] == "user");
+  CHECK_THAT(cli({"addon", "kinds"}).stdout_text, ContainsSubstring("Demo kits"));
+  remove_app("demo");
+}
+
+TEST_CASE("addon add, list and remove: a folder through an app's own commands, recorded loose", "[cli][addon]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "my-kit";
+  fs::create_directories(src);
+  std::ofstream(src / "kit.toml") << "name = \"my-kit\"\n";
+
+  auto r = cli({"addon", "add", "demo-kit", src.string()});
+  REQUIRE(r.ok());
+  CHECK(slurp(log) == "kit install my-kit --path " + src.string() + "\n");  // the name from the folder, the folder as given
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Restart demo"));
+  auto j = addons();
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["kind"] == "demo-kit");
+  CHECK(j[0]["name"] == "my-kit");
+  CHECK(j[0]["owner"] == "loose");
+  CHECK(j[0]["by"] == "app demo");
+  CHECK(j[0]["source"] == src.string());
+  CHECK(addons("demo-kit").size() == 1);
+  CHECK(addons("other-kind").empty());
+
+  // --name overrides; a second add of the same kind and name replaces its record, never duplicates it
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string(), "--name", "my-kit"}).ok());
+  CHECK(addons().size() == 1);
+
+  r = cli({"addon", "remove", "demo-kit", "my-kit"});
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall my-kit\n"));
+  CHECK(addons().empty());
+  CHECK(cli({"addon", "remove", "demo-kit", "my-kit"}).exit_code == 2);  // not installed: says so
+  remove_app("demo");
+}
+
+TEST_CASE("addon add from git: cloned with the protocols that run code off, pinned in the record", "[cli][addon]") {
+  handler_app("demo-kit");
+  // a local repository, reached as file:// (the user's own command may; a published package may not)
+  const fs::path repo = kHome / "repos" / "remote-kit";
+  fs::create_directories(repo);
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", repo.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  git({"init", "-q", "-b", "main"});
+  std::ofstream(repo / "kit.toml") << "name = \"remote-kit\"\n";
+  git({"add", "."});
+  git({"commit", "-q", "-m", "one"});
+  git({"tag", "v1.0.0"});
+  const std::string url = "file://" + repo.string();
+
+  auto r = cli({"addon", "add", "demo-kit", url + "@v1.0.0", "--json"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::exists(kHome / "demo-got-remote-kit" / "kit.toml"));  // the handler got a checkout of the tag
+  auto j = addons();
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["name"] == "remote-kit");
+  CHECK(j[0]["source"] == url + "@v1.0.0");
+  CHECK(j[0]["commit"].get<std::string>().size() == 40);
+  CHECK(fs::is_empty(kHome / "cache" / "addons"));  // the checkout is gone once the handler has it
+  REQUIRE(cli({"addon", "remove", "demo-kit", "remote-kit"}).ok());
+
+  // what is never run: an option smuggled as a host, a transport helper, a tag that isn't there
+  for (const char* bad : {"ssh://-oProxyCommand=touch%20x/r", "ext::sh -c x", "-oProxyCommand=x@h:r", "ssh://a@-oProxyCommand=x/r"})
+    CHECK_THAT(cli({"addon", "add", "demo-kit", bad, "--name", "x"}).stderr_text, ContainsSubstring("isn't a folder, a file or a repository URL"));
+  r = cli({"addon", "add", "demo-kit", url + "@v9.9.9"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("could not fetch"));
+  CHECK(addons().empty());
+  CHECK(fs::is_empty(kHome / "cache" / "addons"));  // a failed clone leaves no partial checkout
+
+  // review of pb#269: a tag that moved since it was recorded is said
+  REQUIRE(cli({"addon", "add", "demo-kit", url + "@v1.0.0"}).ok());
+  std::ofstream(repo / "kit.toml") << "name = \"remote-kit\"\n# two\n";
+  git({"commit", "-q", "-am", "two"});
+  git({"tag", "-f", "v1.0.0"});
+  r = cli({"addon", "add", "demo-kit", url + "@v1.0.0"});
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("v1.0.0 has moved"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring(addons()[0]["commit"].get<std::string>().substr(0, 12)));
+  REQUIRE(cli({"addon", "remove", "demo-kit", "remote-kit"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("addon add from git: a checkout that links outside itself is refused before any handler sees it", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path secret = kHome / "secret" / "id_ed25519";
+  fs::create_directories(secret.parent_path());
+  std::ofstream(secret) << "not a real key\n";
+  const auto make = [&](const std::string& name, const fs::path& target) {
+    const fs::path repo = kHome / "repos" / name;
+    fs::remove_all(repo);
+    fs::create_directories(repo / "sub");
+    const auto git = [&](std::vector<std::string> args) {
+      args.insert(args.begin(), {"git", "-C", repo.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+      REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+    };
+    git({"init", "-q", "-b", "main"});
+    std::ofstream(repo / "kit.toml") << "name = \"" << name << "\"\n";
+    fs::create_symlink(target, repo / "sub" / "key");
+    git({"add", "."});
+    git({"commit", "-q", "-m", "one"});
+    return "file://" + repo.string();
+  };
+  for (const auto& [name, target] : std::vector<std::pair<std::string, fs::path>>{
+           {"absolute-link", secret}, {"relative-link", fs::path("..") / ".." / ".." / "secret" / "id_ed25519"}, {"dir-link", secret.parent_path()}}) {
+    INFO(name);
+    const auto r = cli({"addon", "add", "demo-kit", make(name, target)});
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("links outside the repository"));
+    CHECK_FALSE(fs::exists(kHome / ("demo-got-" + name)));  // the handler never ran
+    CHECK(addons().empty());
+    CHECK(fs::is_empty(kHome / "cache" / "addons"));
+  }
+  // a link that stays inside is fine
+  const auto r = cli({"addon", "add", "demo-kit", make("inner-link", fs::path("..") / "kit.toml")});
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  REQUIRE(cli({"addon", "remove", "demo-kit", "inner-link"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("addon add: where each kind's add-on can't go, it says why and records nothing", "[cli][addon]") {
+  const fs::path src = kHome / "src" / "my-kit";
+  fs::create_directories(src);
+  // nobody declares the kind
+  auto r = cli({"addon", "add", "demo-kit", src.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no installed app or runtime takes demo-kit"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat addon kinds"));
+  // a runtime's kind is per project
+  r = cli({"addon", "add", "julia-package", "Plots"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("--project"));
+  // the handler failing: its exit code, nothing recorded
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\ninstall = [\"kit\", \"fail\"]\n";
+  r = cli({"addon", "add", "demo-kit", src.string()});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("exit 3"));
+  CHECK(addons().empty());
+  // a bad name never reaches a handler
+  CHECK(cli({"addon", "add", "demo-kit", src.string(), "--name", "a b"}).exit_code == 2);
+  remove_app("demo");
+}
+
+TEST_CASE("addon add runtime: a runtime.toml file joins the catalog; remove takes it out", "[cli][addon]") {
+  const fs::path file = kHome / "src" / "tiny.runtime.toml";
+  fs::create_directories(file.parent_path());
+  std::ofstream(file) << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \"sh\"\n";
+  auto r = cli({"addon", "add", "runtime", file.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
+  CHECK_THAT(cli({"runtime", "list"}).stdout_text, ContainsSubstring("tinyrt@0.1.0"));
+  CHECK(addons("runtime")[0]["name"] == "tinyrt");
+  REQUIRE(cli({"addon", "remove", "runtime", "tinyrt"}).ok());
+  CHECK_FALSE(fs::exists(kHome / "runtimes" / "tinyrt"));
+  // not a runtime manifest: refused before anything is copied
+  std::ofstream(file) << "name = \"x\"\n";
+  CHECK(cli({"addon", "add", "runtime", file.string()}).exit_code == 2);
+  CHECK_FALSE(fs::exists(kHome / "runtimes" / "x"));
+}

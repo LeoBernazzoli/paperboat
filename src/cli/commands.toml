@@ -224,6 +224,34 @@ args = "--from <folder> --dry-run"
 desc = "Plan a Paperboat package's install: where each add-on goes"
 group = "Packages"
 
+[[command]]
+id = "addon.kinds"
+name = "addon kinds"
+desc = "The add-on kinds installed apps and runtimes take, and where each goes"
+group = "Packages"
+
+[[command]]
+id = "addon.add"
+name = "addon add"
+args = "<kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>] [--project <dir>]"
+desc = "Add one add-on, with no package: a toolkit, a runtime package, a library"
+group = "Packages"
+
+[[command]]
+id = "addon.list"
+name = "addon list"
+alias = ["addons"]
+args = "[<kind>] [--loose]"
+desc = "The add-ons packages and you added"
+group = "Packages"
+
+[[command]]
+id = "addon.remove"
+name = "addon remove"
+args = "<kind> <name> [--project <dir>]"
+desc = "Remove an add-on you added"
+group = "Packages"
+
 # ── Paperboat ──
 [[command]]
 id = "paperboat.update"

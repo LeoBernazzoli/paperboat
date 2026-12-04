@@ -60,8 +60,10 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
 
    - ``{ git, commit, tag? }``: a full 40-character commit (a tag can move). The repository is
      ``https://``, ``git://``, ``ssh://`` or ``user@host:path``. It is never a local path
-     (``file://``) and never a transport helper (``ext::``). No host, user or path may start with
-     ``-``, which ssh or git could read as an option;
+     (``file://``) and never a transport helper (``ext::``). Each part is spelled out: the user and the
+     host start with a letter or a digit, a host has only letters, digits, ``.`` and ``-``, a port only
+     digits, and an ``user@host:path`` path doesn't start with ``-``. So nothing ssh or git could read
+     as an option gets through;
    - ``{ url, sha256 }``: an https archive and its SHA-256;
    - ``{ path }``: inside the package, relative, never ``..``;
    - ``{ registry, version }``: the ecosystem's own registry (General, PyPI, the OpenModelica index) at
@@ -95,13 +97,74 @@ names a kind or an app, so a new app brings new kinds by shipping its own declar
   .. code-block:: toml
 
      [[handles]]
-     kind  = "toolkit"
-     label = "Simplicial toolkits"
+     kind    = "toolkit"
+     label   = "Simplicial toolkits"
+     scope   = "user"                     # user (every folder) or project (--project)
+     install = ["toolkit", "install", "{name}", "--path", "{dir}"]
+     remove  = ["toolkit", "uninstall", "{name}"]
+     list    = ["toolkit", "list", "--json"]
+     after   = "Restart the station to load its blocks"
+
+  The app's ``cli`` (from its ``commands.toml``) runs the ``install``, ``remove`` and ``list`` words,
+  with ``{name}`` and ``{dir}`` filled in. ``{dir}`` is always a folder: Paperboat fetches a git
+  source itself. ``list`` prints a JSON array of ``{name, version?, installed?, builtin?}``.
 
   An ``addons.toml`` of the wrong shape (no ``kind``, a kind with other characters than letters,
   digits, ``.``, ``_`` and ``-``, or ``handles`` not a list of tables) is skipped whole, with a warning.
   An app counts only while it is installed (its ``<PAPERBOAT_HOME>/apps/<app>.toml`` marker), and a
   runtime by its newest manifest.
+
+Adding one add-on: ``paperboat addon``
+--------------------------------------
+
+The low-level way, for developers and tinkerers. It adds one add-on of any declared kind, with no
+package, index or account:
+
+.. code-block:: text
+
+   paperboat addon kinds                                     # the kinds, who takes each, and the scope
+   paperboat addon add toolkit ~/src/my-toolkit              # a folder, given to the handler as it is
+   paperboat addon add toolkit https://github.com/me/tk.git@v0.2.0 --name tk
+   paperboat addon add julia-package Plots --project ~/work  # a runtime's kind: into one project
+   paperboat addon add runtime ~/ros2/runtime.toml           # a runtime manifest, into the catalog
+   paperboat addon list [<kind>] [--loose]
+   paperboat addon remove toolkit tk
+
+``<source>`` can be any of these:
+
+- a folder;
+- a git URL, with ``@<tag>`` for a tag;
+- a file (a ``runtime.toml``);
+- for a runtime's kind, a name with an optional ``@<version>``.
+
+The name comes from the folder or repository unless ``--name`` gives it.
+
+Paperboat clones a git source itself:
+
+- one commit deep, with no submodules and no credential prompt;
+- with git's ``ext`` transport off, and ``file://`` only when you typed it;
+- into ``<PAPERBOAT_HOME>/cache/addons/``.
+
+A checkout with a link that points outside it (``key -> ~/.ssh/id_ed25519``, or ``../../x``) is
+refused before any handler sees it, because a handler copying the checkout would carry what the link
+points at. Links that stay inside are fine. The checkout is handed to the handler and removed once it
+has installed, or when anything fails, a timed-out clone included. The commit is recorded. Adding the
+same ``url@tag`` again says so when the tag has moved since.
+
+The installed add-ons: ``<PAPERBOAT_HOME>/packages/installed.toml``
+   The one record of what packages and loose add-ons installed, and where. Each ``[[addon]]`` has
+   these fields:
+
+   - ``kind`` and ``name``;
+   - ``owner``: ``loose``, or the package it came with;
+   - ``by``: who installed it;
+   - ``source``;
+   - ``commit``, for a git source;
+   - ``project``, for a project's add-on;
+   - ``added``.
+
+   ``paperboat addon`` and ``paperboat package`` write it; don't edit it by hand. ``addon remove``
+   refuses an add-on that came with a package, and points to ``package remove``.
 
 Planning an install
 -------------------
