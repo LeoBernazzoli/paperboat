@@ -1497,6 +1497,8 @@ TEST_CASE("package install: a loose add-on it lists is adopted, not installed ag
   CHECK(slurp(log) == "kit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");  // once, by addon add
   CHECK(record("kit-a")["owner"] == "adopter");
   REQUIRE(cli({"package", "remove", "adopter"}).ok());
+  CHECK(record("kit-a")["owner"] == "loose");  // yours before the package: it stays (review of pb#273)
+  REQUIRE(cli({"addon", "remove", "demo-kit", "kit-a"}).ok());
   CHECK(addons().empty());
   remove_app("demo");
 }
@@ -1553,4 +1555,104 @@ TEST_CASE("package install: a runtime's add-on without --project is skipped, nev
   CHECK_THAT(r.stdout_text, ContainsSubstring("--project"));
   CHECK(addons().empty());
   REQUIRE(cli({"package", "remove", "julia-bits"}).ok());
+}
+
+TEST_CASE("an add-on waiting for its kind installs when an app that takes it is installed", "[cli][package-install]") {
+  // the app, as a checkout `app install --from` links: its cli logs what it is asked, its addons.toml declares demo-kit
+  const fs::path src = kHome / "demo-checkout", log = kHome / "demo.log", data = kHome / "data";
+  fs::create_directories(src / "bin");
+  fs::create_directories(data);
+  std::ofstream(src / "commands.toml") << "cli = \"bin/demo\"\n";
+  std::ofstream(src / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\nlabel = \"Demo kits\"\n"
+                                     << "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\nremove = [\"kit\", \"uninstall\", \"{name}\"]\n";
+  std::ofstream(src / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nexit 0\n";
+  fs::permissions(src / "bin" / "demo", fs::perms::owner_all);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"https://example.org/demo\"\nlaunch = \"bin/demo\"\n"
+                                       "port = 30499\nruntimes = []\ncommands = []\nopens = []\n";
+  fs::copy_file(fs::path(PAPERBOAT_BIN_DIR) / "kinds.toml", data / "kinds.toml", fs::copy_options::overwrite_existing);
+  fs::remove(log);
+
+  const fs::path dir = package_folder("waiter", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}, data).ok());
+  CHECK(record("kit-a")["state"] == "pending");
+  CHECK_FALSE(fs::exists(log));
+
+  const auto r = cli({"app", "install", "demo", "--from", src.string()}, data);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("waiting add-on"));
+  const auto rec = record("kit-a");
+  CHECK(rec["state"] == "installed");
+  CHECK(rec["owner"] == "waiter");
+  CHECK(rec["by"] == "app demo");
+  CHECK(packages_installed()[0]["pending"] == 0);
+
+  REQUIRE(cli({"package", "remove", "waiter"}, data).ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a"));
+  REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
+}
+
+// ── shared add-ons (review of pb#273, pb#274): one add-on, several packages; removed with its last owner, never yours ──
+
+TEST_CASE("an add-on you added before a package adopted it stays when the package goes", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("adopts-yours", kKit);
+  REQUIRE(cli({"addon", "add", "demo-kit", (dir / "kits" / "kit-a").string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  CHECK(record("kit-a")["owner"] == "adopts-yours");
+  REQUIRE(cli({"package", "remove", "adopts-yours"}).ok());
+  CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));  // still installed
+  CHECK(record("kit-a")["owner"] == "loose");
+  CHECK(record("kit-a")["owners"].empty());
+  REQUIRE(cli({"addon", "remove", "demo-kit", "kit-a"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("two packages share an add-on: installed once, removed with the last of them", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path one = package_folder("share-one", kKit), two = package_folder("share-two", kKit);
+  REQUIRE(cli({"package", "install", "--from", one.string()}).ok());
+  const auto plan = json::parse(cli({"package", "install", "--from", two.string(), "--dry-run", "--json"}).stdout_text);
+  CHECK(plan["addons"][0]["state"] == "share");
+  REQUIRE(cli({"package", "install", "--from", two.string()}).ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (one / "kits" / "kit-a").string() + "\n");  // once
+  CHECK(record("kit-a")["owners"] == json{"share-one", "share-two"});
+  REQUIRE(cli({"package", "remove", "share-one"}).ok());
+  CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));  // share-two still needs it
+  CHECK(record("kit-a")["owner"] == "share-two");
+  REQUIRE(cli({"package", "remove", "share-two"}).ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a"));
+  CHECK(addons().empty());
+  remove_app("demo");
+}
+
+TEST_CASE("two packages waiting for one add-on: it installs once when its kind arrives, and both own it", "[cli][package-install]") {
+  const fs::path src = kHome / "demo-checkout", log = kHome / "demo.log", data = kHome / "data";
+  fs::create_directories(src / "bin");
+  fs::create_directories(data);
+  std::ofstream(src / "commands.toml") << "cli = \"bin/demo\"\n";
+  std::ofstream(src / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\nlabel = \"Demo kits\"\n"
+                                     << "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\nremove = [\"kit\", \"uninstall\", \"{name}\"]\n";
+  std::ofstream(src / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nexit 0\n";
+  fs::permissions(src / "bin" / "demo", fs::perms::owner_all);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"https://example.org/demo\"\nlaunch = \"bin/demo\"\n"
+                                       "port = 30499\nruntimes = []\ncommands = []\nopens = []\n";
+  fs::copy_file(fs::path(PAPERBOAT_BIN_DIR) / "kinds.toml", data / "kinds.toml", fs::copy_options::overwrite_existing);
+  fs::remove(log);
+  const fs::path one = package_folder("wait-one", kKit), two = package_folder("wait-two", kKit);
+  REQUIRE(cli({"package", "install", "--from", one.string()}, data).ok());
+  REQUIRE(cli({"package", "install", "--from", two.string()}, data).ok());
+  REQUIRE(addons().size() == 1);  // one waiting record, both packages on it
+  CHECK(record("kit-a")["owners"] == json{"wait-one", "wait-two"});
+
+  REQUIRE(cli({"app", "install", "demo", "--from", src.string()}, data).ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (one / "kits" / "kit-a").string() + "\n");  // once
+  CHECK(record("kit-a")["state"] == "installed");
+  CHECK(record("kit-a")["owners"] == json{"wait-one", "wait-two"});
+  REQUIRE(cli({"package", "remove", "wait-two"}, data).ok());
+  CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));  // wait-one still needs it
+  REQUIRE(cli({"package", "remove", "wait-one"}, data).ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a"));
+  REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
 }
