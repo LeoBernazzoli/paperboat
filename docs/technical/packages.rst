@@ -60,8 +60,10 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
 
    - ``{ git, commit, tag? }``: a full 40-character commit (a tag can move). The repository is
      ``https://``, ``git://``, ``ssh://`` or ``user@host:path``. It is never a local path
-     (``file://``) and never a transport helper (``ext::``). No host, user or path may start with
-     ``-``, which ssh or git could read as an option;
+     (``file://``) and never a transport helper (``ext::``). Each part is spelled out: the user and the
+     host start with a letter or a digit, a host has only letters, digits, ``.`` and ``-``, a port only
+     digits, and an ``user@host:path`` path doesn't start with ``-``. So nothing ssh or git could read
+     as an option gets through;
    - ``{ url, sha256 }``: an https archive and its SHA-256;
    - ``{ path }``: inside the package, relative, never ``..``;
    - ``{ registry, version }``: the ecosystem's own registry (General, PyPI, the OpenModelica index) at
@@ -143,7 +145,11 @@ Paperboat clones a git source itself:
 - with git's ``ext`` transport off, and ``file://`` only when you typed it;
 - into ``<PAPERBOAT_HOME>/cache/addons/``.
 
-The checkout is handed to the handler and removed once it has installed. The commit is recorded.
+A checkout with a link that points outside it (``key -> ~/.ssh/id_ed25519``, or ``../../x``) is
+refused before any handler sees it, because a handler copying the checkout would carry what the link
+points at. Links that stay inside are fine. The checkout is handed to the handler and removed once it
+has installed, or when anything fails, a timed-out clone included. The commit is recorded. Adding the
+same ``url@tag`` again says so when the tag has moved since.
 
 The installed add-ons: ``<PAPERBOAT_HOME>/packages/installed.toml``
    The one record of what packages and loose add-ons installed, and where. Each ``[[addon]]`` has

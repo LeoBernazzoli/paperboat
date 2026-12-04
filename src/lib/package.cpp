@@ -66,7 +66,11 @@ const std::regex kSha256(R"([0-9a-f]{64})");
 const std::regex kArtifact(R"(sha256:[0-9a-f]{64})");
 // A repository a published package may name: never a local path (file://, a bare path) or a transport helper (ext::),
 // and never a host, user or path that starts with "-", which ssh or git could read as an option.
-const std::regex kRemote(R"((https|git)://[A-Za-z0-9][^\s]*|ssh://([A-Za-z0-9][^\s@/]*@)?[A-Za-z0-9][^\s]*|[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[^\s-][^\s]*)");
+// A URL's user, host and port are spelled out (a host is letters, digits, . and -; a port is digits), so nothing after
+// an @ or a : can be an option.
+const std::regex kRemote(
+    R"((https|git|ssh)://([A-Za-z0-9][A-Za-z0-9._~%-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?(/[^\s]*)?)"
+    R"(|[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[^\s-][^\s]*)");
 // A version pinned in a foreign registry, in its own scheme (PyPI 2024.2, 1.0rc1, 1!2.0; 4.0.0+maint.om): a digit, and
 // nothing a range or a word like "latest" is made of.
 const std::regex kForeignPin(R"([A-Za-z0-9][A-Za-z0-9._+!-]*)");

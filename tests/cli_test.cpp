@@ -1172,12 +1172,62 @@ TEST_CASE("addon add from git: cloned with the protocols that run code off, pinn
   REQUIRE(cli({"addon", "remove", "demo-kit", "remote-kit"}).ok());
 
   // what is never run: an option smuggled as a host, a transport helper, a tag that isn't there
-  for (const char* bad : {"ssh://-oProxyCommand=touch%20x/r", "ext::sh -c x", "-oProxyCommand=x@h:r"})
+  for (const char* bad : {"ssh://-oProxyCommand=touch%20x/r", "ext::sh -c x", "-oProxyCommand=x@h:r", "ssh://a@-oProxyCommand=x/r"})
     CHECK_THAT(cli({"addon", "add", "demo-kit", bad, "--name", "x"}).stderr_text, ContainsSubstring("isn't a folder, a file or a repository URL"));
   r = cli({"addon", "add", "demo-kit", url + "@v9.9.9"});
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, ContainsSubstring("could not fetch"));
   CHECK(addons().empty());
+  CHECK(fs::is_empty(kHome / "cache" / "addons"));  // a failed clone leaves no partial checkout
+
+  // review of pb#269: a tag that moved since it was recorded is said
+  REQUIRE(cli({"addon", "add", "demo-kit", url + "@v1.0.0"}).ok());
+  std::ofstream(repo / "kit.toml") << "name = \"remote-kit\"\n# two\n";
+  git({"commit", "-q", "-am", "two"});
+  git({"tag", "-f", "v1.0.0"});
+  r = cli({"addon", "add", "demo-kit", url + "@v1.0.0"});
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("v1.0.0 has moved"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring(addons()[0]["commit"].get<std::string>().substr(0, 12)));
+  REQUIRE(cli({"addon", "remove", "demo-kit", "remote-kit"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("addon add from git: a checkout that links outside itself is refused before any handler sees it", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path secret = kHome / "secret" / "id_ed25519";
+  fs::create_directories(secret.parent_path());
+  std::ofstream(secret) << "not a real key\n";
+  const auto make = [&](const std::string& name, const fs::path& target) {
+    const fs::path repo = kHome / "repos" / name;
+    fs::remove_all(repo);
+    fs::create_directories(repo / "sub");
+    const auto git = [&](std::vector<std::string> args) {
+      args.insert(args.begin(), {"git", "-C", repo.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+      REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+    };
+    git({"init", "-q", "-b", "main"});
+    std::ofstream(repo / "kit.toml") << "name = \"" << name << "\"\n";
+    fs::create_symlink(target, repo / "sub" / "key");
+    git({"add", "."});
+    git({"commit", "-q", "-m", "one"});
+    return "file://" + repo.string();
+  };
+  for (const auto& [name, target] : std::vector<std::pair<std::string, fs::path>>{
+           {"absolute-link", secret}, {"relative-link", fs::path("..") / ".." / ".." / "secret" / "id_ed25519"}, {"dir-link", secret.parent_path()}}) {
+    INFO(name);
+    const auto r = cli({"addon", "add", "demo-kit", make(name, target)});
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("links outside the repository"));
+    CHECK_FALSE(fs::exists(kHome / ("demo-got-" + name)));  // the handler never ran
+    CHECK(addons().empty());
+    CHECK(fs::is_empty(kHome / "cache" / "addons"));
+  }
+  // a link that stays inside is fine
+  const auto r = cli({"addon", "add", "demo-kit", make("inner-link", fs::path("..") / "kit.toml")});
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  REQUIRE(cli({"addon", "remove", "demo-kit", "inner-link"}).ok());
   remove_app("demo");
 }
 
