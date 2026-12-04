@@ -26,6 +26,8 @@ flowchart LR
 
 - `include/paperboat/manifest.hpp`, `src/lib/manifest.cpp`: `Manifest` (one runtime.toml),
   `parse_manifest`, version matching, `{placeholder}` expansion.
+- `version.hpp`, `src/lib/version.cpp`: `fits`, the one version rule for packages and add-ons (pb#253), the same as
+  `@paperboat/client`'s `version.ts` and Simplicial's .pss check; `tests/data/fits.json` is the table both pass.
 - `catalog.hpp`: `Catalog` (every manifest in the catalog folders; `resolve("julia@1.11")`).
 - `policy.hpp`: `Policy`, the only way to weaken isolation; `weakened()` lists what it gives up.
 - `backend.hpp`, `src/lib/backend_oci.cpp`, `backend_native.cpp`: `Backend` and its two
@@ -80,7 +82,7 @@ flowchart LR
   without it, for a page whose transport is a bridge); `client.ts` holds the state
   (commands from `help --json`, apps, sessions, runtimes, instances, events) and runs any command line as
   a job, then refreshes; `completion.ts` completes names, then argument values by the usage's
-  `<placeholder>`; `react.ts` the hooks. It names no command: the registry is the CLI's. `test/cli.test.ts`
+  `<placeholder>`; `version.ts` the version rule (`fits`, as `version.hpp`); `react.ts` the hooks. It names no command: the registry is the CLI's. `test/cli.test.ts`
   is the contract against the real binary.
 - `apps/cli/` (`@paperboat/cli`, Ink): the terminal UI, a view of the client. `paperboat` with no
   command on a terminal execs `node share/paperboat/cli/main.js` (a checkout's build:
