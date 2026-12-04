@@ -38,7 +38,8 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
    host     = ">=0.1.0"                  # the range of the declaring app's or runtime's version
 
 ``[package]``
-   ``name`` and ``version`` are required. The rest are optional.
+   ``name`` and ``version`` are required, and the rest are optional. ``version`` is strictly a version
+   (``1.2.3``, ``1.2.3-beta.1``), because it names folders.
 
 ``[dependencies]``
    Other packages, each with a range read by the version rule below. A package with no add-ons and
@@ -61,7 +62,7 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
    - ``{ url, sha256 }``: an https archive and its SHA-256;
    - ``{ path }``: inside the package, relative, never ``..``;
    - ``{ registry, version }``: the ecosystem's own registry (General, PyPI, the OpenModelica index) at
-     one version;
+     one version (never ``latest`` or a range);
    - ``{ store, artifact, platforms? }``: a paid artifact (see below).
 
 **Paid fields.** ``package.entitlement`` (``publisher/product``, one or a list), ``package.editions``,
@@ -71,7 +72,8 @@ packages are switched on (pb#262). A gated add-on (a store source or an edition)
 
 **What is refused.** Paperboat refuses an unknown key (a typo, or a newer format), an unpinned
 source, a path that leaves the package, a range the version rule can't read, a package that depends
-on itself, and an add-on listed twice. The error names the key: ``addon[1].source.commit: missing``.
+on itself, and an add-on listed twice. The error names the key (``addon[1].source.commit: missing``). For a TOML syntax error, it names the
+line and column.
 There is no key for scripts: installing an add-on runs only the installer of the app or runtime
 that declares its kind.
 
