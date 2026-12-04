@@ -2589,3 +2589,55 @@ TEST_CASE("an index that declares its key is trusted on first add; one that decl
   CHECK_THAT(r.stderr_text, ContainsSubstring("no key is recorded for it"));
   fs::remove(kHome / "indexes.toml");
 }
+
+TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a published version never changed (pb#256)", "[cli][index]") {
+  // a toolkit repository with a tag, and an index whose entry pins it
+  const fs::path tk = kHome / "repos" / "tk", idx = kHome / "check-index";
+  fs::remove_all(tk);
+  fs::remove_all(idx);
+  fs::create_directories(tk);
+  const auto git = [&](const fs::path& dir, std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", dir.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    const auto r = ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20));
+    REQUIRE(r.ok());
+    return r.stdout_text.substr(0, r.stdout_text.find_last_not_of('\n') + 1);
+  };
+  git(tk, {"init", "-q", "-b", "main"});
+  std::ofstream(tk / "toolkit.toml") << "name = \"tk\"\n";
+  git(tk, {"add", "-A"});
+  git(tk, {"commit", "-q", "-m", "one"});
+  git(tk, {"tag", "-a", "v1.0.0", "-m", "v1.0.0"});
+  const std::string commit = git(tk, {"rev-parse", "HEAD"});
+  const auto entry = [&](const std::string& pin) {
+    fs::create_directories(idx / "packages" / "tk");
+    std::ofstream(idx / "packages" / "tk" / "1.0.0.toml")
+        << "paperboat-package = 1\n[package]\nname = \"tk\"\nversion = \"1.0.0\"\n[[addon]]\nkind = \"toolkit\"\nname = \"tk\"\n"
+        << "source = { git = \"file://" << tk.string() << "\", tag = \"v1.0.0\", commit = \"" << pin << "\" }\n";
+  };
+  fs::create_directories(idx);
+  std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"check\"\n";
+  entry(commit);
+  const auto check = [&](std::vector<std::string> extra = {}) {
+    std::vector<std::string> argv = {"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string()};
+    argv.insert(argv.end(), extra.begin(), extra.end());
+    return ProcessRunner::run_sync(argv, {}, {{"GIT_ALLOW_PROTOCOL", "file"}}, std::chrono::seconds(60));
+  };
+  auto r = check();
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  entry("0123456789abcdef0123456789abcdef01234567");  // the tag isn't at that commit
+  r = check();
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("v1.0.0 is " + commit.substr(0, 12)));
+
+  // the index as a repository: a published version changed in a later commit is refused
+  entry(commit);
+  git(idx, {"init", "-q", "-b", "main"});
+  git(idx, {"add", "-A"});
+  git(idx, {"commit", "-q", "-m", "publish"});
+  std::ofstream(idx / "packages" / "tk" / "1.0.0.toml", std::ios::app) << "# changed\n";
+  git(idx, {"commit", "-q", "-am", "rewrite"});
+  r = check({"--base", "HEAD~1"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("packages/tk/1.0.0.toml is published"));
+}

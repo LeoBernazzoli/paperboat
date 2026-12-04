@@ -353,6 +353,10 @@ Every optional toolkit in ``toolkits.toml`` is a free package. ``scripts/index_f
 commit, its ``blocks`` as ``provides`` and its ``needs`` as dependencies. ``base`` is built into
 Simplicial and is not a package.
 
+An index's CI runs ``scripts/check_index.py <index> [--base <rev>]``: every pinned git source must
+still be what its tag points at, and with ``--base`` (a pull request's base) an entry that already
+existed there must be unchanged: a published version is never rewritten, a new version is added.
+
 ``package search <text>`` lists the newest version of every package whose name, label, description or
 ``provides`` has the text. ``package provides <kind> <symbol>`` lists the packages with an add-on of
 that kind providing it (the block ``kalman``, the module ``JulixOptim``), the newest version that
