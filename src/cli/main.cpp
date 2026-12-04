@@ -2254,15 +2254,17 @@ std::optional<std::uint64_t> stdout_bytes(const std::vector<std::string>& argv, 
 }
 
 // A .pbpkg into `dir`. Before anything is extracted (review of pb#275):
-// - names, from tar's listing: none absolute, none with .., none twice;
+// - names, from tar's listing: none absolute, none with .., none twice (compared normalised: tk//x and tk/./x are tk/x),
+//   at most 50,000 of them (PAPERBOAT_UNPACK_MAX_MEMBERS sets another number);
 // - kinds, from the first letter of each member's mode (--numeric-owner: no name from the archive is read as anything):
 //   files, folders and links only, never a fifo, a device or a hard link;
 // - size: every member's bytes streamed out of the archive and counted, never parsed from text and never kept, stopped
 //   past 2 GiB (PAPERBOAT_UNPACK_LIMIT lowers it); past 64 MiB never more than 1000 times its compressed size.
 // Then it is extracted, and no link may leave it. A .pbpkg is a gzip tarball of a package's folder (`package pack`).
 void unpack(const std::string& file, const fs::path& dir) {
-  std::uint64_t limit = std::uint64_t{2} << 30;
+  std::uint64_t limit = std::uint64_t{2} << 30, max_members = 50000;
   if (const char* l = std::getenv("PAPERBOAT_UNPACK_LIMIT"); l && *l) limit = std::strtoull(l, nullptr, 10);
+  if (const char* l = std::getenv("PAPERBOAT_UNPACK_MAX_MEMBERS"); l && *l) max_members = std::strtoull(l, nullptr, 10);
   const auto refuse = [&](const std::string& why) { throw Failure(file + " " + why + ": refused, nothing was installed", 2); };
   const auto lines = [&](std::vector<std::string> argv) {
     const auto r = ProcessRunner::run_sync(argv, {}, {}, std::chrono::minutes(2));
@@ -2274,13 +2276,14 @@ void unpack(const std::string& file, const fs::path& dir) {
   };
   const auto names = lines({"tar", "-tzf", file}), detail = lines({"tar", "-tvzf", file, "--numeric-owner"});
   if (names.size() != detail.size()) refuse("can't be read member by member");
+  if (names.size() > max_members) refuse("has more than " + std::to_string(max_members) + " members");
   std::set<std::string> seen;
   for (std::size_t i = 0; i < names.size(); ++i) {
     const std::string& n = names[i];
     const fs::path m(n);
     if (m.is_absolute() || n.starts_with('/') || std::ranges::any_of(m, [](const fs::path& part) { return part == ".."; }))
       refuse("has a member outside the package (" + n + ")");
-    std::string key = n.starts_with("./") ? n.substr(2) : n;
+    std::string key = m.lexically_normal().generic_string();  // tk//x, tk/./x and ./tk/x are all tk/x
     while (!key.empty() && key.back() == '/') key.pop_back();
     if (!key.empty() && key != "." && !seen.insert(key).second) refuse("has " + key + " twice");
     const char type = detail[i].empty() ? '?' : detail[i][0];

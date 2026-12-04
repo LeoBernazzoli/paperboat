@@ -74,7 +74,9 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
 **Paid fields.** ``package.entitlement`` (``publisher/product``, one or a list), ``package.editions``,
 an add-on's ``edition`` and ``store`` sources are read and checked now. They do nothing until paid
 packages are switched on (pb#262). A gated add-on (a store source or an edition) needs
-``package.entitlement``.
+``package.entitlement``. Paperboat and every app are free to use. paperboatlab sells paid packages and
+services; only paperboatlab sells packages, and anyone else publishes free packages only (the
+open-core charter, ``CHARTER.md``).
 
 **What is refused.** Paperboat refuses an unknown key (a typo, or a newer format), an unpinned
 source, a path that leaves the package, a range the version rule can't read, a package that depends
@@ -334,7 +336,8 @@ Nothing in the archive (an owner's or a group's name, say) can make it smaller t
 refuses:
 
 - a member that is absolute or contains ``..``;
-- a member listed twice;
+- a member listed twice, however its path is spelled (``tk//x`` and ``tk/./x`` are both ``tk/x``);
+- more than 50,000 members (``PAPERBOAT_UNPACK_MAX_MEMBERS`` sets another number);
 - a fifo, a device or a hard link (a package has only files, folders and links);
 - more than 2 GiB unpacked (``PAPERBOAT_UNPACK_LIMIT`` sets a lower limit);
 - past 64 MiB, more than 1000 times its compressed size.
