@@ -2154,3 +2154,90 @@ TEST_CASE("an update killed while the new version is half installed: its extra a
   CHECK(addons().empty());
   remove_app("demo");
 }
+
+// ── indexes (pb#256): where packages are found by name ──
+
+namespace {
+
+// An index folder: index.toml and packages/<name>/<version>.toml entries.
+fs::path index_folder(const std::string& name) {
+  const fs::path root = kHome / "indexes-src" / name;
+  fs::remove_all(root);
+  fs::create_directories(root / "packages");
+  std::ofstream(root / "index.toml") << "paperboat-index = 1\nname = \"" << name << "\"\ndescription = \"A test index\"\n";
+  return root;
+}
+void index_entry(const fs::path& root, const std::string& name, const std::string& version, const std::string& provides) {
+  fs::create_directories(root / "packages" / name);
+  std::ofstream(root / "packages" / name / (version + ".toml"))
+      << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << version << "\"\ndescription = \"Blocks for " << name << "\"\n"
+      << "[[addon]]\nkind = \"toolkit\"\nname = \"" << name << "\"\nprovides = [" << provides << "]\n"
+      << "source = { git = \"https://example.org/" << name << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
+}
+
+}  // namespace
+
+TEST_CASE("index add, list, remove; search and provides read every index", "[cli][index]") {
+  const fs::path lab = index_folder("lab");
+  index_entry(lab, "control", "0.2.0", "\"lqr\"");
+  index_entry(lab, "control", "0.3.0", "\"lqr\", \"kalman\"");
+  index_entry(lab, "optimization", "0.1.1", "\"qp\"");
+  auto r = cli({"index", "add", "lab", lab.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  auto j = json::parse(cli({"index", "list", "--json"}).stdout_text);
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["name"] == "lab");
+  CHECK(j[0]["packages"] == 2);
+  CHECK(cli({"index", "add", "lab", lab.string()}).exit_code == 2);  // a name once
+
+  j = json::parse(cli({"package", "search", "contr", "--json"}).stdout_text);
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["name"] == "control");
+  CHECK(j[0]["version"] == "0.3.0");  // the newest
+  CHECK(j[0]["index"] == "lab");
+  CHECK(json::parse(cli({"package", "search", "blocks for optim", "--json"}).stdout_text)[0]["name"] == "optimization");  // and descriptions
+  CHECK(json::parse(cli({"package", "search", "nothing-like-it", "--json"}).stdout_text).empty());
+  CHECK_THAT(cli({"package", "search", "control"}).stdout_text, ContainsSubstring("0.3.0"));
+
+  j = json::parse(cli({"package", "provides", "toolkit", "kalman", "--json"}).stdout_text);
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["name"] == "control");
+  CHECK(j[0]["version"] == "0.3.0");
+  CHECK(json::parse(cli({"package", "provides", "toolkit", "lqr", "--json"}).stdout_text).size() == 1);  // the newest that has it
+  CHECK(json::parse(cli({"package", "provides", "julia-package", "lqr", "--json"}).stdout_text).empty());  // another kind
+
+  REQUIRE(cli({"index", "remove", "lab"}).ok());
+  CHECK(json::parse(cli({"index", "list", "--json"}).stdout_text).empty());
+  CHECK(cli({"index", "remove", "lab"}).exit_code == 2);
+}
+
+TEST_CASE("index add refuses what isn't an index; a git index is cloned and updated", "[cli][index]") {
+  const fs::path bad = kHome / "not-an-index";
+  fs::create_directories(bad);
+  auto r = cli({"index", "add", "bad", bad.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("index.toml"));
+  CHECK(cli({"index", "add", "Bad Name", bad.string()}).exit_code == 2);
+
+  const fs::path remote = index_folder("remote");
+  index_entry(remote, "control", "0.3.0", "\"lqr\"");
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", remote.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "one"});
+  r = cli({"index", "add", "remote", "file://" + remote.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(cli({"package", "search", "control", "--json"}).stdout_text)[0]["version"] == "0.3.0");
+  index_entry(remote, "control", "0.4.0", "\"lqr\"");
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "two"});
+  REQUIRE(cli({"index", "update", "remote"}).ok());
+  CHECK(json::parse(cli({"package", "search", "control", "--json"}).stdout_text)[0]["version"] == "0.4.0");
+  REQUIRE(cli({"index", "remove", "remote"}).ok());
+  CHECK_FALSE(fs::exists(kHome / "cache" / "indexes" / "remote"));
+}

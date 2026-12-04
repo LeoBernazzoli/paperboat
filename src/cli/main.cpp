@@ -18,6 +18,7 @@
 #include "paperboat/control.hpp"
 #include "paperboat/manifest.hpp"
 #include "paperboat/fetch.hpp"
+#include "paperboat/index.hpp"
 #include "paperboat/package.hpp"
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
@@ -3104,6 +3105,224 @@ void install_waiting(Args& a) {
   }
 }
 
+// ── indexes (pb#256): where packages are found by name. The platform's list (indexes.toml beside apps.toml) and
+// yours (<home>/indexes.toml), read together; a folder is read where it is, a git repository is cloned into
+// <home>/cache/indexes/<name> and refreshed when it is an hour old (or by `index update`). Nothing here knows where
+// paperboatlab's own index lives: it is an entry in the platform's list. ──
+
+struct IndexSource {
+  std::string name, source;
+  bool platform = false;
+};
+
+fs::path user_indexes_file() { return paths::home() / "indexes.toml"; }
+
+std::vector<IndexSource> index_sources() {
+  std::vector<IndexSource> out;
+  const auto read = [&](const toml::table& t, bool platform) {
+    for (const auto& e : entries(t, "index"))
+      out.push_back({e["name"].value_or(std::string()), e["source"].value_or(std::string()), platform});
+  };
+  try {
+    read(load_toml("indexes.toml"), true);
+  } catch (const std::exception&) {  // a build without the platform's list: yours only
+  }
+  std::error_code ec;
+  if (fs::exists(user_indexes_file(), ec)) {
+    try {
+      read(toml::parse_file(user_indexes_file().string()), false);
+    } catch (const std::exception& e) {
+      throw Failure(user_indexes_file().string() + " can't be read (" + e.what() + "): fix or remove it", 1);
+    }
+  }
+  return out;
+}
+
+void save_user_indexes(const std::vector<IndexSource>& all) {
+  toml::array arr;
+  for (const auto& s : all)
+    if (!s.platform) arr.push_back(toml::table{{"name", s.name}, {"source", s.source}});
+  fs::create_directories(user_indexes_file().parent_path());
+  std::ofstream(user_indexes_file()) << "# Your Paperboat indexes (paperboat index add|remove). The platform's own are in its indexes.toml.\n\n"
+                                     << (arr.empty() ? toml::table{} : toml::table{{"index", arr}}) << "\n";
+}
+
+bool git_index(const std::string& source) {
+  std::error_code ec;
+  return !fs::exists(source, ec);
+}
+
+fs::path index_dir(const IndexSource& s) { return git_index(s.source) ? paths::home() / "cache" / "indexes" / s.name : fs::path(s.source); }
+
+// A git index cloned again when `force`, missing, or an hour old; offline, the copy there is used and said.
+void refresh_index(const IndexSource& s, bool force) {
+  if (!git_index(s.source)) return;
+  const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched";
+  std::error_code ec;
+  if (!force && fs::exists(stamp, ec) && fs::file_time_type::clock::now() - fs::last_write_time(stamp, ec) < std::chrono::hours(1)) return;
+  const fs::path fresh = dir.string() + ".fetching";
+  try {
+    fetch_git(s.source, "", fresh);
+    std::ofstream(fresh / ".paperboat-fetched") << "";
+    fs::remove_all(dir, ec);
+    fs::rename(fresh, dir);
+  } catch (const std::exception& e) {
+    fs::remove_all(fresh, ec);
+    if (!fs::exists(dir, ec)) throw;
+    std::cerr << "paperboat: index " << s.name << " couldn't be refreshed (" << e.what() << "): its last copy is used\n";
+  }
+}
+
+struct LoadedIndex {
+  IndexSource source;
+  Index index;
+};
+
+// Every index, read and checked; one that can't be is skipped and said, so one broken index never hides the others.
+std::vector<LoadedIndex> load_indexes() {
+  std::vector<LoadedIndex> out;
+  for (const auto& s : index_sources()) {
+    try {
+      refresh_index(s, false);
+      out.push_back({s, load_index(index_dir(s))});
+    } catch (const std::exception& e) {
+      std::cerr << "paperboat: skipping index " << s.name << ": " << e.what() << "\n";
+    }
+  }
+  return out;
+}
+
+int index_list(Args& a) {
+  json out = json::array();
+  for (const auto& s : index_sources()) {
+    json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}};
+    try {
+      refresh_index(s, false);
+      std::set<std::string> names;
+      for (const auto& e : load_index(index_dir(s)).entries) names.insert(e.name());
+      row["packages"] = names.size();
+    } catch (const std::exception& e) {
+      row["error"] = e.what();
+    }
+    out.push_back(row);
+  }
+  if (a.json_out) return print_json(out), 0;
+  if (out.empty()) return std::cout << "No indexes · paperboat index add <name> <folder|git url>\n", 0;
+  std::vector<std::vector<std::string>> rows;
+  for (const auto& r : out)
+    rows.push_back({r["name"], r["source"], r["packages"].is_null() ? "✗ " + r["error"].get<std::string>() : std::to_string(r["packages"].get<std::size_t>()),
+                    r["platform"].get<bool>() ? "the platform's" : "yours"});
+  print_table({"INDEX", "FROM", "PACKAGES", ""}, rows);
+  return 0;
+}
+
+int index_add(Args& a) {
+  const std::string name = need_arg(a, "index name"), source = a.arg(1);
+  static const std::regex kName(R"([a-z0-9][a-z0-9-]{0,63})");
+  if (!std::regex_match(name, kName)) throw Failure("'" + name + "' isn't an index name (a-z, 0-9 and -)", 2);
+  if (source.empty()) throw Failure("from where? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
+  auto all = index_sources();
+  if (std::ranges::any_of(all, [&](const IndexSource& s) { return s.name == name; })) throw Failure("there is an index " + name + " already", 2);
+  IndexSource s{name, source, false};
+  std::error_code ec;
+  if (fs::exists(source, ec)) s.source = fs::absolute(source).string();
+  else if (!valid_git_url(source) && !(source.starts_with("file:///") && source.find_first_of(" \t\n") == std::string::npos))
+    throw Failure("'" + source + "' isn't a folder or a repository URL", 2);
+  try {
+    refresh_index(s, true);
+    load_index(index_dir(s));
+  } catch (const std::exception& e) {
+    if (git_index(s.source)) fs::remove_all(index_dir(s), ec);
+    throw Failure("not an index: " + std::string(e.what()) + " (an index has index.toml and packages/<name>/<version>.toml)", 2);
+  }
+  all.push_back(s);
+  save_user_indexes(all);
+  if (a.json_out) return print_json({{"name", name}, {"source", s.source}}), 0;
+  std::cout << "added index " << name << "\n";
+  return 0;
+}
+
+int index_remove(Args& a) {
+  const std::string name = need_arg(a, "index name");
+  auto all = index_sources();
+  const auto it = std::ranges::find_if(all, [&](const IndexSource& s) { return s.name == name; });
+  if (it == all.end()) throw Failure("no index " + name + " · paperboat index list", 2);
+  if (it->platform) throw Failure(name + " is the platform's own index: it can't be removed", 2);
+  std::error_code ec;
+  if (git_index(it->source)) fs::remove_all(index_dir(*it), ec);
+  all.erase(it);
+  save_user_indexes(all);
+  if (a.json_out) return print_json({{"name", name}, {"removed", true}}), 0;
+  std::cout << "removed index " << name << "\n";
+  return 0;
+}
+
+int index_update(Args& a) {
+  for (const auto& s : index_sources())
+    if (a.arg(0).empty() || s.name == a.arg(0)) {
+      refresh_index(s, true);
+      load_index(index_dir(s));
+      if (!a.json_out) std::cout << "index " << s.name << (git_index(s.source) ? " is up to date\n" : " is a folder: read as it is\n");
+    }
+  if (a.json_out) print_json({{"updated", true}});
+  return 0;
+}
+
+std::string lower_text(std::string s) {
+  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
+// `package search <text>`: the newest version of every package whose name, label, description or provides has it.
+int package_index_search(Args& a) {
+  const std::string want = lower_text(need_arg(a, "text"));
+  json out = json::array();
+  for (const auto& li : load_indexes()) {
+    std::set<std::string> names;
+    for (const auto& e : li.index.entries) names.insert(e.name());
+    for (const auto& n : names) {
+      const PackageManifest* m = li.index.newest(n, "");
+      if (!m) continue;
+      std::string hay = m->name + " " + m->label + " " + m->description;
+      for (const auto& x : m->addons)
+        for (const auto& p : x.provides) hay += " " + p;
+      if (lower_text(hay).find(want) == std::string::npos) continue;
+      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"index", li.source.name}, {"paid", m->paid()}});
+    }
+  }
+  if (a.json_out) return print_json(out), 0;
+  if (out.empty()) return std::cout << "No package has '" << a.arg(0) << "' · paperboat index list\n", 0;
+  std::vector<std::vector<std::string>> rows;
+  for (const auto& r : out) rows.push_back({r["name"], r["version"], r["index"], r["description"]});
+  print_table({"PACKAGE", "VERSION", "INDEX", "DESCRIPTION"}, rows);
+  return 0;
+}
+
+// `package provides <kind> <symbol>`: which packages have an add-on of that kind providing it (the newest version that does).
+int package_provides(Args& a) {
+  const std::string kind = need_arg(a, "kind"), symbol = a.arg(1);
+  if (symbol.empty()) throw Failure("provides what? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
+  json out = json::array();
+  for (const auto& li : load_indexes()) {
+    std::set<std::string> seen;
+    for (auto e = li.index.entries.rbegin(); e != li.index.entries.rend(); ++e) {  // newest first, per package
+      if (seen.contains(e->name())) continue;
+      for (const auto& x : e->manifest.addons)
+        if (x.kind == kind && std::ranges::find(x.provides, symbol) != x.provides.end()) {
+          out.push_back({{"name", e->name()}, {"version", e->version()}, {"index", li.source.name}, {"addon", x.name}});
+          seen.insert(e->name());
+          break;
+        }
+    }
+  }
+  if (a.json_out) return print_json(out), 0;
+  if (out.empty()) return std::cout << "No package provides " << kind << " " << symbol << "\n", 0;
+  for (const auto& r : out)
+    std::cout << r["name"].get<std::string>() << " " << r["version"].get<std::string>() << " (" << r["index"].get<std::string>() << "): " << kind << " "
+              << r["addon"].get<std::string>() << " provides " << symbol << "\n";
+  return 0;
+}
+
 int package_info(Args& a) {
   if (a.has("--from")) return package_manifest_info(a);  // a Paperboat package; else Julia's General, until pb#254
   julia_only(need_arg(a, "runtime"));
@@ -3586,7 +3805,7 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},
       {"package.doctor", package_doctor}, {"package.new", package_new}, {"package.make", package_make}, {"package.update", package_update}, {"package.pack", package_pack},
-      {"package.folders", package_folders}, {"package.search", package_search}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},
+      {"package.folders", package_folders}, {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }}, {"package.provides", package_provides}, {"index.list", index_list}, {"index.add", index_add}, {"index.remove", index_remove}, {"index.update", index_update}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},
       {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon},
       {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};
   return h;

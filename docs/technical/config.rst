@@ -107,6 +107,13 @@ Every other kind is declared by whoever installs it: a runtime's ``[packages] ki
 app's ``<PAPERBOAT_HOME>/apps/<app>/addons.toml``. An app's ``[[handles]]`` adds ``install``,
 ``remove``, ``list``, ``after`` and ``make`` (:doc:`packages`).
 
+The indexes: ``indexes.toml``
+-----------------------------
+
+The indexes packages are found in out of the box (:doc:`packages`). It is installed beside
+``apps.toml``, and ``<PAPERBOAT_HOME>/indexes.toml`` adds yours (``paperboat index add``). Each
+``[[index]]`` has a ``name`` and a ``source``: a folder, or a git repository.
+
 A runtime: ``runtimes/<name>/runtime.toml``
 -------------------------------------------
 

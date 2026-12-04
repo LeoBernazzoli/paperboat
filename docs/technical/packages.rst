@@ -277,6 +277,55 @@ Before anything is installed:
 Then it drops the package's record. It refuses while another installed
 package needs it. ``addon remove`` refuses an add-on that came with a package and points here.
 
+Indexes: finding packages by name
+---------------------------------
+
+.. code-block:: text
+
+   paperboat index list
+   paperboat index add lab ~/lab-index                      # a folder
+   paperboat index add course https://git.example.org/course-index.git
+   paperboat index update [<name>]
+   paperboat index remove lab
+   paperboat package search control
+   paperboat package provides toolkit kalman
+
+An index is a folder, or a git repository, laid out like this:
+
+.. code-block:: text
+
+   index.toml                         paperboat-index = 1, name, description
+   packages/<name>/<version>.toml     that version's paperboat-package.toml
+
+Every entry is checked when the index is read:
+
+- its file is named after its name and version;
+- it reads as a manifest;
+- no source is a ``path``, because an entry has no folder of its own: sources are ``git``, ``url``,
+  ``registry`` or ``store``.
+
+One index that can't be read is skipped and said, never hiding the others.
+
+Two lists are read together:
+
+- the platform's, ``indexes.toml`` beside ``apps.toml``;
+- yours, ``<PAPERBOAT_HOME>/indexes.toml`` (``index add`` and ``index remove``).
+
+paperboatlab's own index is one entry in the platform's list once its home is decided (pb#256), and
+there is none by default until then. A folder is read where it is. A git repository is cloned into
+``<PAPERBOAT_HOME>/cache/indexes/<name>`` and fetched again when the copy is an hour old, or by
+``index update``. When that fails (offline), the last copy is used and said.
+
+``package search <text>`` lists the newest version of every package whose name, label, description or
+``provides`` has the text. ``package provides <kind> <symbol>`` lists the packages with an add-on of
+that kind providing it (the block ``kalman``, the module ``JulixOptim``), the newest version that
+does. ``package search julia <name>`` is still Julia's General registry.
+
+**Signing is in the format, not checked yet.** An index may declare ``[signing]`` in its
+``index.toml``. This Paperboat can't check signatures yet, so it refuses such an index rather than
+read it unchecked. Until then, an index is trusted as its git repository and the pinned sources (a
+commit, a SHA-256) in every entry.
+
 Updating a package
 ------------------
 

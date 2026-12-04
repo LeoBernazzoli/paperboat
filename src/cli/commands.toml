@@ -206,8 +206,8 @@ group = "Packages"
 [[command]]
 id = "package.search"
 name = "package search"
-args = "julia <name> [--refresh]"
-desc = "Search Julia's General registry"
+args = "<text> | julia <name> [--refresh]"
+desc = "Search the Paperboat indexes (or Julia's General registry)"
 group = "Packages"
 
 [[command]]
@@ -250,6 +250,41 @@ id = "package.pack"
 name = "package pack"
 args = "[<folder>] [--to <folder>]"
 desc = "Check a package and write it as one .pbpkg file to share"
+group = "Packages"
+
+[[command]]
+id = "package.provides"
+name = "package provides"
+args = "<kind> <symbol>"
+desc = "Which packages provide a block, a module or a library"
+group = "Packages"
+
+[[command]]
+id = "index.list"
+name = "index list"
+alias = ["indexes"]
+desc = "The indexes packages are found in"
+group = "Packages"
+
+[[command]]
+id = "index.add"
+name = "index add"
+args = "<name> <folder>|<git url>"
+desc = "Add an index: a folder or a git repository of packages"
+group = "Packages"
+
+[[command]]
+id = "index.remove"
+name = "index remove"
+args = "<name>"
+desc = "Remove an index you added"
+group = "Packages"
+
+[[command]]
+id = "index.update"
+name = "index update"
+args = "[<name>]"
+desc = "Fetch the indexes again"
 group = "Packages"
 
 [[command]]
