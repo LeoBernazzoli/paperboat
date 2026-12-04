@@ -28,6 +28,8 @@ flowchart LR
   `parse_manifest`, version matching, `{placeholder}` expansion.
 - `version.hpp`, `src/lib/version.cpp`: `fits`, the one version rule for packages and add-ons (pb#253), the same as
   `@paperboat/client`'s `version.ts` and Simplicial's .pss check; `tests/data/fits.json` is the table both pass.
+- `package.hpp`, `src/lib/package.cpp`: `PackageManifest` (one paperboat-package.toml), `parse_package`: add-ons by kind,
+  kinds opaque strings matched against what apps and runtimes declare; the paid fields read and checked, inert (pb#262).
 - `catalog.hpp`: `Catalog` (every manifest in the catalog folders; `resolve("julia@1.11")`).
 - `policy.hpp`: `Policy`, the only way to weaken isolation; `weakened()` lists what it gives up.
 - `backend.hpp`, `src/lib/backend_oci.cpp`, `backend_native.cpp`: `Backend` and its two
