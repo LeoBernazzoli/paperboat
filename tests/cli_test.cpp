@@ -1890,6 +1890,70 @@ TEST_CASE("package update: a .pbpkg doesn't update, and a version another packag
   remove_app("demo");
 }
 
+// ── package make (pb#255): a package from your own files; each installer says which files it takes ──
+
+TEST_CASE("package make: your files grouped by the kind that takes them, a manifest that installs", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path mine = kHome / "my-work", to = kHome / "made-pkgs";
+  fs::remove_all(to);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  std::ofstream(mine / "b.kit") << "two\n";
+  std::ofstream(mine / "tiny.runtime.toml") << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                                               "[native]\nrequires = \"sh\"\n";
+  auto r = cli({"package", "make", "mytools", (mine / "a.kit").string(), (mine / "b.kit").string(), (mine / "tiny.runtime.toml").string(),
+                "--to", to.string(), "--license", "MIT"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const fs::path pkg = to / "mytools";
+  CHECK(fs::exists(pkg / "demo-kit" / "a.kit"));
+  CHECK(fs::exists(pkg / "demo-kit" / "b.kit"));
+  CHECK(fs::exists(pkg / "runtimes" / "tiny.runtime.toml"));
+  CHECK(fs::exists(mine / "a.kit"));  // copied, never moved
+  const auto j = json::parse(cli({"package", "info", "--from", pkg.string(), "--json"}).stdout_text);
+  CHECK(j["version"] == "0.1.0");
+  CHECK(j["license"] == "MIT");
+  REQUIRE(j["addons"].size() == 2);
+  CHECK(j["addons"][0]["kind"] == "demo-kit");
+  CHECK(j["addons"][0]["name"] == "mytools");
+  CHECK(j["addons"][1]["kind"] == "runtime");
+  CHECK(j["addons"][1]["name"] == "tinyrt");
+
+  r = cli({"package", "install", "--from", pkg.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install mytools --path " + (pkg / "demo-kit").string()));
+  CHECK(fs::exists(kHome / "runtimes" / "tinyrt"));
+  REQUIRE(cli({"package", "remove", "mytools"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package make refuses what no installer takes, a file two take, and a folder that is there", "[cli][package-install]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path mine = kHome / "my-work2", to = kHome / "made-pkgs2";
+  fs::remove_all(to);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  std::ofstream(mine / "notes.xyz") << "?\n";
+  auto r = cli({"package", "make", "p", (mine / "notes.xyz").string(), "--to", to.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no installed app or runtime makes an add-on of notes.xyz"));
+  CHECK(cli({"package", "make", "p", "--to", to.string()}).exit_code == 2);  // no files
+  CHECK(cli({"package", "make", "p", mine.string(), "--to", to.string()}).exit_code == 2);  // a folder: name the files
+  // a second app that takes .kit files too
+  fake_app("other", "1.0.0", "other-kit");
+  std::ofstream(kHome / "apps" / "other" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  r = cli({"package", "make", "p", (mine / "a.kit").string(), "--to", to.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("both demo-kit and other-kit"));
+  remove_app("other");
+  REQUIRE(cli({"package", "make", "p", (mine / "a.kit").string(), "--to", to.string()}).ok());
+  CHECK(cli({"package", "make", "p", (mine / "a.kit").string(), "--to", to.string()}).exit_code == 2);  // never over one that is there
+  remove_app("demo");
+}
+
 // ── review of pb#278: pre-releases, an update cut short, restoring offline, project add-ons ──
 
 TEST_CASE("package update skips pre-release tags unless --pre", "[cli][package-install]") {
@@ -1974,6 +2038,39 @@ TEST_CASE("package update keeps a package's project add-ons in their project", "
   CHECK_THAT(plan_free.stdout_text + plan_free.stderr_text, ContainsSubstring(project.string()));
   CHECK_THAT(plan_free.stdout_text, !ContainsSubstring("\"skipped\""));
   fs::remove(kHome / "packages" / "installed.toml");
+}
+
+// ── review of pb#279: a licence never written raw, no half-made folder, the longest ending wins ──
+
+TEST_CASE("package make: a licence that isn't one is refused, two files of one name leave nothing, the longest ending wins", "[cli][package-install]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\", \".toml\"]\n";  // a broad .toml
+  const fs::path mine = kHome / "my-work3", to = kHome / "made-pkgs3";
+  fs::remove_all(to);
+  fs::create_directories(mine / "a");
+  fs::create_directories(mine / "b");
+  std::ofstream(mine / "a" / "x.kit") << "a\n";
+  std::ofstream(mine / "b" / "x.kit") << "b\n";
+  std::ofstream(mine / "tiny.runtime.toml") << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                                               "[native]\nrequires = \"sh\"\n";
+  // TOML written into the manifest through --license: refused, nothing made
+  auto r = cli({"package", "make", "p", (mine / "a" / "x.kit").string(), "--to", to.string(), "--license", "MIT\"\n[package]\nname = \"evil"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("isn't a licence"));
+  CHECK_FALSE(fs::exists(to / "p"));
+  // two files called x.kit for one kind: refused before anything is written
+  r = cli({"package", "make", "p", (mine / "a" / "x.kit").string(), (mine / "b" / "x.kit").string(), "--to", to.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("x.kit is named twice"));
+  CHECK_FALSE(fs::exists(to / "p"));
+  // .runtime.toml is the platform's runtime kind, not the app's broad .toml
+  r = cli({"package", "make", "p", (mine / "tiny.runtime.toml").string(), "--to", to.string(), "--license", "Apache-2.0 OR MIT"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const auto j = json::parse(cli({"package", "info", "--from", (to / "p").string(), "--json"}).stdout_text);
+  CHECK(j["addons"][0]["kind"] == "runtime");
+  CHECK(j["license"] == "Apache-2.0 OR MIT");
+  remove_app("demo");
 }
 
 TEST_CASE("a .pbpkg whose folders can't be entered still installs, and leaves nothing behind (review of pb#277)", "[cli][package-install]") {

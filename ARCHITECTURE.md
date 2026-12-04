@@ -166,7 +166,8 @@ flowchart LR
   `addon_add`, rolls back what it installed when one fails, and records the package (`[[package]]` in `installed.toml`)
   and its waiting add-ons, which `install_waiting` installs once `app install` (or `addon add runtime`) brings their
   kind; `package update` replaces one with its newer version, putting the old one back from the source `package install`
-  keeps in `<home>/packages/src/<name>/<version>` if the new one fails; `package new` and `package pack` start and pack one (a `.pbpkg` is a gzip tarball, `unpack` checking its
+  keeps in `<home>/packages/src/<name>/<version>` if the new one fails; `package make` makes one from your files (each to the kind whose `make` endings match), `package new` and `package pack`
+  start and pack one (a `.pbpkg` is a gzip tarball, `unpack` checking its
   member names before it extracts); `fetch.hpp` (`fetch_git`, `refuse_links_out`) is the git fetch both use, a pin checked.
 - `apps.toml`, `toolkits.toml`: the app and toolkit registries (Malachite, Julix; the five
   `simplicial-toolkit-*` repos), installed to `share/paperboat/`; `$PAPERBOAT_DATA_DIR` is searched

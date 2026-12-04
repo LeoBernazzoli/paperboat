@@ -98,12 +98,14 @@ Installed beside ``apps.toml``. One ``[[handles]]`` each, with these keys:
 
 - ``kind`` and ``label``;
 - ``scope``: ``user``;
+- ``make``: the file name endings ``package make`` turns into this kind's add-ons
+  (``.runtime.toml``);
 - ``via``: how the platform installs it. ``app`` links a folder, as ``app install --from`` does.
   ``runtime`` copies a ``runtime.toml`` into ``<PAPERBOAT_HOME>/runtimes/<name>/``.
 
 Every other kind is declared by whoever installs it: a runtime's ``[packages] kind``, or an installed
 app's ``<PAPERBOAT_HOME>/apps/<app>/addons.toml``. An app's ``[[handles]]`` adds ``install``,
-``remove``, ``list`` and ``after`` (:doc:`packages`).
+``remove``, ``list``, ``after`` and ``make`` (:doc:`packages`).
 
 A runtime: ``runtimes/<name>/runtime.toml``
 -------------------------------------------
