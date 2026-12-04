@@ -2075,6 +2075,7 @@ std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::str
 
 // The record against what each handler says it installed. --fix adopts what is installed but not recorded (as loose)
 // and drops records with nothing behind them; what it can't fix (a kind two apps declare, a file it skipped) it says.
+std::string rewritten(const std::string& source, const std::string& name, const std::string& version);
 int package_doctor(Args& a) {
   std::vector<std::pair<std::string, std::string>> skipped;
   const auto kinds = declared_kinds(&skipped);
@@ -2085,6 +2086,10 @@ int package_doctor(Args& a) {
   const auto problem = [&](const std::string& what, const std::string& how) { problems.push_back({{"what", what}, {"fix", how}}); };
   for (const auto& u : cut_short)
     if (!u.value("fixed", false)) problems.push_back(u);
+  for (const auto& r : load_all().packages)
+    if (const std::string why = rewritten(r["source"].value_or(std::string()), r["name"].value_or(std::string()), r["version"].value_or(std::string()));
+        !why.empty())
+      problem(why, "it keeps working as installed; the index's owner should publish a new version instead of rewriting one");
   std::set<std::string> unknown;  // whose addons.toml was skipped: their kinds are unknown for now, never gone
   for (const auto& [by, why] : skipped) {
     unknown.insert(by);
@@ -2533,22 +2538,38 @@ bool git_index(const std::string& source) {
 
 fs::path index_dir(const IndexSource& s) { return git_index(s.source) ? paths::home() / "cache" / "indexes" / s.name : fs::path(s.source); }
 
-// A git index cloned again when `force`, missing, or an hour old; offline, the copy there is used and said.
-void refresh_index(const IndexSource& s, bool force) {
-  if (!git_index(s.source)) return;
-  const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched";
+// A git index cloned again when `force`, missing, or an hour old. When the fetch fails (offline), the copy there is
+// used and said with its time, and the network isn't tried again for 10 minutes (review of pb#282); false then.
+bool refresh_index(const IndexSource& s, bool force) {
+  if (!git_index(s.source)) return true;
+  const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed";
   std::error_code ec;
-  if (!force && fs::exists(stamp, ec) && fs::file_time_type::clock::now() - fs::last_write_time(stamp, ec) < std::chrono::hours(1)) return;
+  const auto age = [&](const fs::path& f) { return fs::file_time_type::clock::now() - fs::last_write_time(f, ec); };
+  const auto text = [](const fs::path& f) {
+    std::ifstream in(f);
+    std::string t;
+    std::getline(in, t);
+    return t.empty() ? std::string("an earlier fetch") : t;
+  };
+  if (!force && fs::exists(stamp, ec) && age(stamp) < std::chrono::hours(1)) return true;
+  if (!force && fs::exists(failed, ec) && age(failed) < std::chrono::minutes(10)) {
+    std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (not tried again until 10 minutes after "
+              << text(failed) << ")\n";
+    return false;
+  }
   const fs::path fresh = dir.string() + ".fetching";
   try {
     fetch_git(s.source, "", fresh);
-    std::ofstream(fresh / ".paperboat-fetched") << "";
+    std::ofstream(fresh / ".paperboat-fetched") << now_utc() << "\n";
     fs::remove_all(dir, ec);
     fs::rename(fresh, dir);
+    return true;
   } catch (const std::exception& e) {
     fs::remove_all(fresh, ec);
     if (!fs::exists(dir, ec)) throw;
-    std::cerr << "paperboat: index " << s.name << " couldn't be refreshed (" << e.what() << "): its last copy is used\n";
+    std::ofstream(failed) << now_utc() << "\n";
+    std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (" << e.what() << ")\n";
+    return false;
   }
 }
 
@@ -2563,7 +2584,9 @@ std::vector<LoadedIndex> load_indexes() {
   for (const auto& s : index_sources()) {
     try {
       refresh_index(s, false);
-      out.push_back({s, load_index(index_dir(s))});
+      Index i = load_index(index_dir(s));
+      for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
+      out.push_back({s, std::move(i)});
     } catch (const std::exception& e) {
       std::cerr << "paperboat: skipping index " << s.name << ": " << e.what() << "\n";
     }
@@ -2876,18 +2899,16 @@ struct FoundPackage {
   fs::path entry;
 };
 
+// The newest version of `name` in `range` across every index; the list's order only breaks a tie (review of pb#283).
 std::optional<FoundPackage> find_in_indexes(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& range,
                                             bool pre = false) {
-  for (const auto& li : indexes) {
-    const PackageManifest* best = nullptr;
-    const IndexEntry* entry = nullptr;
+  std::optional<FoundPackage> best;
+  for (const auto& li : indexes)
     for (const auto& e : li.index.entries)
       if (e.name() == name && fits(e.version(), range) && (pre || range.find('-') != std::string::npos || e.version().find('-') == std::string::npos) &&
-          (!best || compare_versions(e.version(), best->version) > 0))
-        best = &e.manifest, entry = &e;
-    if (best) return FoundPackage{li.source.name, *best, entry->file};
-  }
-  return std::nullopt;
+          (!best || compare_versions(e.version(), best->manifest.version) > 0))
+        best = FoundPackage{li.source.name, e.manifest, e.file};
+  return best;
 }
 
 fs::path stage_entry(const FoundPackage& f) {
@@ -2901,13 +2922,65 @@ fs::path stage_entry(const FoundPackage& f) {
 
 std::string index_source(const FoundPackage& f) { return "index:" + f.index + " " + f.manifest.name + "@" + f.manifest.version; }
 
-// `package install <name>[@<range>]`: the newest version in the range from the indexes, every dependency not installed
-// yet installed first from the indexes too (and removed again if the package then fails), recorded as from its index so
-// `package update` looks there.
-int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes) {
-  const auto [name, range] = spec(spec_text);
+// What each index entry was when it was first installed here (<home>/packages/index-seen.toml): the pins an installed
+// version keeps. An index that rewrote one since (a force-push) is said, and never silently taken (review of pb#282).
+fs::path seen_file() { return paths::home() / "packages" / "index-seen.toml"; }
+
+std::string seen_hash(const std::string& index, const std::string& name, const std::string& version) {
+  std::error_code ec;
+  if (!fs::exists(seen_file(), ec)) return "";
+  try {
+    return toml::parse_file(seen_file().string())[index + " " + name + "@" + version].value_or(std::string());
+  } catch (const std::exception&) {
+    return "";
+  }
+}
+
+void remember_seen(const std::string& index, const std::string& name, const std::string& version, const std::string& hash) {
+  toml::table t;
+  std::error_code ec;
+  if (fs::exists(seen_file(), ec)) try {
+      t = toml::parse_file(seen_file().string());
+    } catch (const std::exception&) {
+    }
+  t.insert_or_assign(index + " " + name + "@" + version, hash);
+  fs::create_directories(seen_file().parent_path());
+  std::ofstream(seen_file()) << "# What each index entry was when it was installed here: the pins it keeps (pb#256).\n" << t << "\n";
+}
+
+// The entry of an installed version as its index has it now, if that index still says it: "" else.
+std::string rewritten(const std::string& source, const std::string& name, const std::string& version) {
+  if (!source.starts_with("index:")) return "";
+  const std::string idx = source.substr(6, source.find(' ') - 6), was = seen_hash(idx, name, version);
+  if (was.empty()) return "";
+  for (const auto& s : index_sources())
+    if (s.name == idx) {
+      const fs::path entry = index_dir(s) / "packages" / name / (version + ".toml");
+      std::error_code ec;
+      if (!fs::is_regular_file(entry, ec) || fs::is_symlink(entry, ec)) return "";
+      if (update::sha256_file(entry) != was)
+        return "index " + idx + " rewrote " + name + " " + version + " since it was installed here: the installed one keeps its pins";
+    }
+  return "";
+}
+
+// Every package `name` needs that isn't installed yet, dependencies first (each once: a diamond is one node), chosen
+// from the indexes before anything is installed. An installed one must fit, and so must one already in the plan.
+void plan_from_index(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& range, bool pre, const State& s,
+                     std::vector<FoundPackage>& order, std::vector<std::string>& chain) {
+  if (const auto have = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
+      have != s.packages.end()) {
+    if (!fits((*have)["version"].value_or(std::string()), range))
+      throw Failure(chain.back() + " needs " + name + " " + range + ", and " + (*have)["version"].value_or(std::string()) + " is installed", 2);
+    return;
+  }
+  if (const auto planned = std::ranges::find_if(order, [&](const FoundPackage& f) { return f.manifest.name == name; }); planned != order.end()) {
+    if (!fits(planned->manifest.version, range))
+      throw Failure((chain.empty() ? name : chain.back()) + " needs " + name + " " + range + ", and the plan has " + planned->manifest.version, 2);
+    return;
+  }
   if (std::ranges::find(chain, name) != chain.end()) throw Failure("the dependencies go round in a circle: " + name + " needs itself", 2);
-  const auto found = find_in_indexes(indexes, name, range, a.has("--pre"));
+  const auto found = find_in_indexes(indexes, name, range, pre);
   if (!found) {
     const bool any = std::ranges::any_of(indexes, [&](const LoadedIndex& li) {
       return std::ranges::any_of(li.index.entries, [&](const IndexEntry& e) { return e.name() == name; });
@@ -2916,56 +2989,69 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
                       : "no package " + name + " in the indexes · paperboat package search, paperboat index list",
                   2);
   }
-  const PackageManifest& m = found->manifest;
-  const State s = load_all();
-  std::vector<std::string> installed_for_it;
   chain.push_back(name);
-  for (const auto& [dep, dep_range] : m.dependencies) {
-    const auto have = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == dep; });
-    if (have != s.packages.end()) {
-      if (!fits((*have)["version"].value_or(std::string()), dep_range))
-        throw Failure(name + " " + m.version + " needs " + dep + " " + dep_range + ", and " + (*have)["version"].value_or(std::string()) + " is installed", 2);
-      continue;
-    }
-    Args sub = a;
-    sub.pos = {dep + "@" + dep_range};
-    sub.json_out = false;
-    {
-      StdoutToStderr quiet;
-      install_from_index(sub, dep + "@" + dep_range, chain, indexes);
-    }
-    installed_for_it.push_back(dep);
-  }
+  for (const auto& [dep, dep_range] : found->manifest.dependencies) plan_from_index(indexes, dep, dep_range, pre, s, order, chain);
   chain.pop_back();
-  Cleanup stage;
-  stage.p = stage_entry(*found);
-  Args sub = a;
-  sub.pos.clear();
-  sub.opt["--from"] = stage.p.string();
-  try {
-    package_install(sub);
-  } catch (const std::exception& e) {
-    std::string undone;
-    for (auto d = installed_for_it.rbegin(); d != installed_for_it.rend(); ++d) {
-      try {
+  order.push_back(*found);
+}
+
+// `package install <name>[@<range>]`: the plan first (every dependency not installed, each once, dependencies first),
+// then each installed in that order; if one fails, every package this command installed is removed again.
+int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes) {
+  const auto [name, range] = spec(spec_text);
+  const State s = load_all();
+  if (std::ranges::any_of(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; }))
+    throw Failure(name + " is installed · paperboat package update " + name, 2);
+  std::vector<FoundPackage> order;
+  plan_from_index(indexes, name, range, a.has("--pre"), s, order, chain);
+  for (const auto& f : order)  // an entry rewritten since it was installed here is never taken silently
+    if (const std::string was = seen_hash(f.index, f.manifest.name, f.manifest.version);
+        !was.empty() && was != update::sha256_file(f.entry) && !a.has("--accept-rewrite"))
+      throw Failure("index " + f.index + " rewrote " + f.manifest.name + " " + f.manifest.version +
+                        " since it was installed here (its pins changed): refused, nothing was installed · --accept-rewrite takes the new one",
+                    2);
+  std::vector<std::string> done;
+  for (const auto& f : order) {
+    Cleanup stage;
+    stage.p = stage_entry(f);
+    Args sub = a;
+    sub.pos.clear();
+    sub.opt["--from"] = stage.p.string();
+    sub.json_out = sub.json_out && f.manifest.name == name;
+    try {
+      if (f.manifest.name == name) {
+        package_install(sub);
+      } else {
         StdoutToStderr quiet;
-        remove_package(a, *d, false);
-        std::error_code ec;
-        fs::remove_all(paths::home() / "packages" / "src" / *d, ec);
-        undone += (undone.empty() ? "" : ", ") + *d;
-      } catch (const std::exception&) {
+        package_install(sub);
       }
+    } catch (const std::exception& e) {
+      std::string undone;
+      for (auto d = done.rbegin(); d != done.rend(); ++d) {
+        try {
+          StdoutToStderr quiet;
+          remove_package(a, *d, false);
+          std::error_code ec;
+          fs::remove_all(paths::home() / "packages" / "src" / *d, ec);
+          undone += (undone.empty() ? "" : ", ") + *d;
+        } catch (const std::exception&) {
+        }
+      }
+      const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
+      throw Failure(std::string(e.what()) + (undone.empty() ? "" : "\n" + undone + ", installed for it, removed again"), code == 0 ? 1 : code);
     }
-    const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
-    throw Failure(std::string(e.what()) + (undone.empty() ? "" : "\n" + undone + ", installed for it, is removed again"), code == 0 ? 1 : code);
+    const std::string hash = update::sha256_file(f.entry);
+    State now = load_all();
+    for (auto& r : now.packages)
+      if (r["name"].value_or(std::string()) == f.manifest.name) {
+        r.insert_or_assign("source", index_source(f));
+        r.insert_or_assign("entry_sha256", hash);
+        r.erase("commit");
+      }
+    save_all(now);
+    remember_seen(f.index, f.manifest.name, f.manifest.version, hash);
+    done.push_back(f.manifest.name);
   }
-  State now = load_all();
-  for (auto& r : now.packages)
-    if (r["name"].value_or(std::string()) == name) {
-      r.insert_or_assign("source", index_source(*found));
-      r.erase("commit");
-    }
-  save_all(now);
   return 0;
 }
 
@@ -3059,16 +3145,25 @@ json heal_updates(Args& a, bool fix) {
         {
           StdoutToStderr quiet;
           if (!have.empty()) remove_package(a, name, false);  // finish the removal it was in the middle of
-          // what a transaction cut short left loose and nobody owns (a new version's add-on half in): taken out again
+          // what a transaction cut short left loose and nobody owns is taken out again, whatever it is: a new version's
+          // add-on half in, or the old one's half removed (its handler killed part-way). The restore then installs the
+          // old version's afresh, never taking one back as it was left (review of pb#278).
           for (const auto& r : load_all().addons)
-            if (r["pending_owner"].value_or(std::string()) == name && owners_of(r).empty() &&
-                std::ranges::none_of(old.addons, [&](const Addon& x) { return x.kind == r["kind"].value_or(std::string()) && x.name == r["name"].value_or(std::string()); })) {
+            if (r["pending_owner"].value_or(std::string()) == name && owners_of(r).empty()) {
+              const std::string kind = r["kind"].value_or(std::string()), addon = r["name"].value_or(std::string()), w = r["project"].value_or(std::string());
               Args sub = a;
-              sub.pos = {r["kind"].value_or(std::string()), r["name"].value_or(std::string())};
+              sub.pos = {kind, addon};
               sub.opt = {};
-              if (const std::string w = r["project"].value_or(std::string()); !w.empty()) sub.opt["--project"] = w;
+              if (!w.empty()) sub.opt["--project"] = w;
               sub.json_out = false;
-              addon_remove(sub);
+              try {
+                addon_remove(sub);
+              } catch (const std::exception& x) {  // its handler can't finish removing it: the record goes, the reinstall writes over it
+                std::cerr << "paperboat: " << kind << " " << addon << " couldn't be removed (" << x.what() << "); it is installed again over it\n";
+                State m = load_all();
+                std::erase_if(m.addons, [&](const toml::table& t) { return same_addon(t, kind, addon, w); });
+                save_all(m);
+              }
             }
         }
         restore_package(a, name, from, j["source"].value_or(std::string()), j["commit"].value_or(std::string()), project);
@@ -3130,6 +3225,7 @@ int package_update(Args& a) {
       continue;
     }
     std::optional<FoundPackage> from_index;
+    if (const std::string why = rewritten(source, name, version); !why.empty()) std::cerr << "paperboat: " << why << "\n";
     if (source.starts_with("index:")) {  // "index:<index> <name>@<version>": the newest there
       const std::string idx = source.substr(6, source.find(' ') - 6);
       auto indexes = load_indexes();
@@ -3221,8 +3317,12 @@ int package_update(Args& a) {
     if (from_index) {  // recorded as from its index, as installing by name does
       State now = load_all();
       for (auto& r : now.packages)
-        if (r["name"].value_or(std::string()) == name) r.insert_or_assign("source", index_source(*from_index)), r.erase("commit");
+        if (r["name"].value_or(std::string()) == name) {
+          r.insert_or_assign("source", index_source(*from_index)), r.erase("commit");
+          r.insert_or_assign("entry_sha256", update::sha256_file(from_index->entry));
+        }
       save_all(now);
+      remember_seen(from_index->index, name, next->version, update::sha256_file(from_index->entry));
     }
     in_update = false;
     fs::remove(update_journal(name), ec);
@@ -3325,9 +3425,12 @@ int index_list(Args& a) {
     json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}};
     try {
       refresh_index(s, false);
-      std::set<std::string> names;
-      for (const auto& e : load_index(index_dir(s)).entries) names.insert(e.name());
-      row["packages"] = names.size();
+      load_index(index_dir(s), "\x01");  // its index.toml only: no package is named so
+      std::size_t n = 0;
+      std::error_code dec;
+      for (const auto& d : fs::directory_iterator(index_dir(s) / "packages", dec))
+        if (!d.is_symlink(dec) && d.is_directory(dec)) ++n;
+      row["packages"] = n;
     } catch (const std::exception& e) {
       row["error"] = e.what();
     }
@@ -3385,14 +3488,16 @@ int index_remove(Args& a) {
 }
 
 int index_update(Args& a) {
+  bool all_fetched = true;
   for (const auto& s : index_sources())
     if (a.arg(0).empty() || s.name == a.arg(0)) {
-      refresh_index(s, true);
-      load_index(index_dir(s));
-      if (!a.json_out) std::cout << "index " << s.name << (git_index(s.source) ? " is up to date\n" : " is a folder: read as it is\n");
+      const bool fetched = refresh_index(s, true);
+      all_fetched = all_fetched && fetched;
+      load_index(index_dir(s), "\x01");
+      if (!a.json_out && fetched) std::cout << "index " << s.name << (git_index(s.source) ? " is up to date\n" : " is a folder: read as it is\n");
     }
-  if (a.json_out) print_json({{"updated", true}});
-  return 0;
+  if (a.json_out) print_json({{"updated", all_fetched}});
+  return all_fetched ? 0 : 1;  // an update asked for that couldn't fetch says so in its exit code
 }
 
 std::string lower_text(std::string s) {
