@@ -29,12 +29,13 @@ namespace {
 
 const fs::path kHome = fs::temp_directory_path() / ("pb-cli-test-" + std::to_string(std::random_device{}()));
 
-ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std::vector<std::pair<std::string, std::string>> env = {}) {
+ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std::vector<std::pair<std::string, std::string>> env = {},
+                  const fs::path& cwd = {}) {
   args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
   env.insert(env.end(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()},
                           {"PAPERBOAT_LAUNCHER_SOCKET", ""}});  // never a running Launcher's (a test's own, given first, wins)
   if (!data.empty()) env.emplace_back("PAPERBOAT_DATA_DIR", data.string());
-  return ProcessRunner::run_sync(args, {}, env, std::chrono::seconds(30));
+  return ProcessRunner::run_sync(args, cwd, env, std::chrono::seconds(30));
 }
 
 }  // namespace
@@ -1598,6 +1599,77 @@ TEST_CASE("an add-on waiting for its kind installs when an app that takes it is 
   REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
 }
 
+// ── making packages (pb#255): `package new` and `package pack` ──
+
+TEST_CASE("package new: a manifest to start from, that reads", "[cli][package-install]") {
+  const fs::path to = kHome / "made";
+  fs::remove_all(to);
+  auto r = cli({"package", "new", "mytools", "--to", to.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  REQUIRE(fs::exists(to / "mytools" / "paperboat-package.toml"));
+  const auto j = json::parse(cli({"package", "info", "--from", (to / "mytools").string(), "--json"}).stdout_text);
+  CHECK(j["name"] == "mytools");
+  CHECK(j["version"] == "0.1.0");
+  CHECK(cli({"package", "new", "mytools", "--to", to.string()}).exit_code == 2);  // never over one that is there
+  CHECK(cli({"package", "new", "My Tools", "--to", to.string()}).exit_code == 2);
+}
+
+TEST_CASE("package pack: one file to share; it installs like the folder; never a version twice", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("packed", kKit), out = kHome / "out";
+  fs::remove_all(out);
+  auto r = cli({"package", "pack", dir.string(), "--to", out.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const fs::path file = out / "packed-1.0.0.pbpkg";
+  REQUIRE(fs::exists(file));
+  const auto list = ProcessRunner::run_sync({"tar", "-tzf", file.string()}, {}, {}, std::chrono::seconds(20));
+  CHECK_THAT(list.stdout_text, ContainsSubstring("paperboat-package.toml"));
+  CHECK_THAT(list.stdout_text, ContainsSubstring("kits/kit-a/kit.toml"));
+  r = cli({"package", "pack", dir.string(), "--to", out.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("is packed already"));
+
+  r = cli({"package", "install", "--from", file.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-a --path "));
+  CHECK(packages_installed()[0]["source"] == file.string());
+  CHECK(fs::is_empty(kHome / "cache" / "packages"));
+  REQUIRE(cli({"package", "remove", "packed"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package pack refuses what can't install; a .pbpkg that reaches out is refused", "[cli][package-install]") {
+  const fs::path out = kHome / "out";
+  // a path source that isn't there
+  const fs::path missing = package_folder("missing", "[[addon]]\nkind = \"demo-kit\"\nname = \"x\"\nsource = { path = \"kits/nope\" }\n");
+  auto r = cli({"package", "pack", missing.string(), "--to", out.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("kits/nope"));
+  // a folder that links out
+  const fs::path linked = package_folder("linked", kKit);
+  fs::create_symlink(kHome / "secret", linked / "kits" / "kit-a" / "key");
+  r = cli({"package", "pack", linked.string(), "--to", out.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("links outside"));
+  // an archive with a member that climbs out, made by hand (tar itself strips a leading ../ when it packs)
+  const fs::path evil = kHome / "evil.pbpkg";
+  const std::string make =
+      "import io, sys, tarfile\n"
+      "t = tarfile.open(sys.argv[1], 'w:gz')\n"
+      "for name, body in (('paperboat-package.toml', b'paperboat-package = 1\\n[package]\\nname = \"evil\"\\nversion = \"1.0.0\"\\n'),"
+      " ('../escape.txt', b'out\\n')):\n"
+      "    i = tarfile.TarInfo(name); i.size = len(body); t.addfile(i, io.BytesIO(body))\n"
+      "t.close()\n";
+  REQUIRE(ProcessRunner::run_sync({"python3", "-c", make, evil.string()}, {}, {}, std::chrono::seconds(20)).ok());
+  r = cli({"package", "install", "--from", evil.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("outside"));
+  CHECK(packages_installed().empty());
+}
+
 // ── shared add-ons (review of pb#273, pb#274): one add-on, several packages; removed with its last owner, never yours ──
 
 TEST_CASE("an add-on you added before a package adopted it stays when the package goes", "[cli][package-install]") {
@@ -1660,4 +1732,55 @@ TEST_CASE("two packages waiting for one add-on: it installs once when its kind a
   REQUIRE(cli({"package", "remove", "wait-one"}, data).ok());
   CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a"));
   REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
+}
+
+// ── review of pb#275: pack from inside its folder; what an archive may hold ──
+
+TEST_CASE("package pack with its defaults, run inside the package's folder", "[cli][package-install]") {
+  const fs::path dir = package_folder("here", kKit);
+  auto r = cli({"package", "pack"}, {}, {}, dir);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const fs::path file = dir / "here-1.0.0.pbpkg";
+  REQUIRE(fs::exists(file));
+  // the next version, packed in the same folder, never carries the last one's archive
+  std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"here\"\nversion = \"1.0.1\"\n" << kKit;
+  REQUIRE(cli({"package", "pack"}, {}, {}, dir).ok());
+  const auto list = ProcessRunner::run_sync({"tar", "-tzf", (dir / "here-1.0.1.pbpkg").string()}, {}, {}, std::chrono::seconds(20));
+  CHECK_THAT(list.stdout_text, ContainsSubstring("kits/kit-a/kit.toml"));
+  CHECK_THAT(list.stdout_text, !ContainsSubstring(".pbpkg"));
+}
+
+TEST_CASE("a .pbpkg is refused when it is too big, has a member twice, a fifo or a device, or isn't one", "[cli][package-install]") {
+  const auto make = [&](const std::string& name, const std::string& members) {
+    fs::create_directories(kHome);  // tests run in a random order, and some remove the home
+    const fs::path f = kHome / (name + ".pbpkg");
+    const std::string py =
+        "import io, sys, tarfile\n"
+        "t = tarfile.open(sys.argv[1], 'w:gz')\n"
+        "def add(name, body=b'', type=tarfile.REGTYPE, owner=''):\n"
+        "    i = tarfile.TarInfo(name); i.type = type; i.size = len(body) if type == tarfile.REGTYPE else 0\n"
+        "    if owner: i.uname = owner; i.gname = owner\n"
+        "    t.addfile(i, io.BytesIO(body) if type == tarfile.REGTYPE else None)\n"
+        "add('paperboat-package.toml', b'paperboat-package = 1\\n[package]\\nname = \"x\"\\nversion = \"1.0.0\"\\n')\n" +
+        members + "t.close()\n";
+    REQUIRE(ProcessRunner::run_sync({"python3", "-c", py, f.string()}, {}, {}, std::chrono::seconds(20)).ok());
+    return f.string();
+  };
+  const auto refused = [&](const std::string& file, const std::string& says, std::vector<std::pair<std::string, std::string>> env = {}) {
+    const auto r = cli({"package", "install", "--from", file}, {}, env);
+    INFO(file << ": " << r.stderr_text);
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring(says));
+    CHECK(packages_installed().empty());
+  };
+  refused(make("twice", "add('a.txt', b'1')\nadd('a.txt', b'2')\n"), "a.txt twice");
+  refused(make("fifo", "add('pipe', type=tarfile.FIFOTYPE)\n"), "a fifo");
+  refused(make("device", "add('dev', type=tarfile.CHRTYPE)\n"), "a device");
+  refused(make("big", "add('big.bin', b'0' * 5000)\n"), "bigger than", {{"PAPERBOAT_UNPACK_LIMIT", "4096"}});
+  // review of pb#275: owner and group names come from the archive, so a size read from tar's listing can be lied about
+  refused(make("liar", "add('big.bin', b'0' * 5000, owner='0 1 2')\n"), "bigger than", {{"PAPERBOAT_UNPACK_LIMIT", "4096"}});
+  const fs::path junk = kHome / "junk.pbpkg";
+  std::ofstream(junk) << "not a tarball\n";
+  refused(junk.string(), "isn't a package archive");
 }

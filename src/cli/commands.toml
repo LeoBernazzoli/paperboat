@@ -220,8 +220,22 @@ group = "Packages"
 [[command]]
 id = "package.install"
 name = "package install"
-args = "--from <folder>|<git url>[@<tag>] [--project <dir>] [--dry-run]"
+args = "--from <folder>|<file.pbpkg>|<git url>[@<tag>] [--project <dir>] [--dry-run]"
 desc = "Install a Paperboat package: each add-on where its kind goes"
+group = "Packages"
+
+[[command]]
+id = "package.new"
+name = "package new"
+args = "<name> [--to <folder>]"
+desc = "Start a Paperboat package: a folder with its manifest"
+group = "Packages"
+
+[[command]]
+id = "package.pack"
+name = "package pack"
+args = "[<folder>] [--to <folder>]"
+desc = "Check a package and write it as one .pbpkg file to share"
 group = "Packages"
 
 [[command]]

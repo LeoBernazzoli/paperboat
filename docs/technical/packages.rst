@@ -206,7 +206,8 @@ Installing a package
    paperboat package list
    paperboat package remove optimization
 
-``--from`` takes a folder or a git repository, with ``@<tag>`` for a tag. Paperboat clones a
+``--from`` takes a folder, a ``.pbpkg`` file (see below), or a git repository, with ``@<tag>`` for
+a tag. Paperboat clones a
 repository as it clones an add-on's, refuses one that links outside itself, records its commit,
 and removes the checkout once the add-ons are in.
 
@@ -273,6 +274,45 @@ Before anything is installed:
 
 Then it drops the package's record. It refuses while another installed
 package needs it. ``addon remove`` refuses an add-on that came with a package and points here.
+
+Making a package: ``package new`` and ``package pack``
+------------------------------------------------------
+
+.. code-block:: text
+
+   paperboat package new mytools [--to ~/src]          # ~/src/mytools/paperboat-package.toml to start from
+   paperboat package install --from ~/src/mytools       # try it
+   paperboat package pack ~/src/mytools [--to ~/out]   # ~/out/mytools-0.1.0.pbpkg, one file to share
+   paperboat package install --from mytools-0.1.0.pbpkg
+
+``package new`` writes a manifest at version ``0.1.0``, with a commented ``[[addon]]`` to fill in.
+It never writes over a folder that is already there.
+
+``package pack`` checks the package before it writes anything:
+
+- the manifest reads;
+- every ``path`` source is in the folder;
+- no link leaves the folder.
+
+It then writes ``<name>-<version>.pbpkg``, a gzip tarball of the folder without ``.git`` and without
+any ``.pbpkg`` in it. The archive is written outside the folder first, so ``package pack`` with its
+defaults works from inside the package's folder. A version is packed once, so a change is a new
+version (``package.version``).
+
+``package install --from <file>.pbpkg`` checks the archive before anything is unpacked. Names and
+kinds come from tar's own listing. The size is counted, never read: every member's bytes are streamed
+out of the archive and counted as they pass, without being kept, and the count stops at the limit.
+Nothing in the archive (an owner's or a group's name, say) can make it smaller than it is. It
+refuses:
+
+- a member that is absolute or contains ``..``;
+- a member listed twice;
+- a fifo, a device or a hard link (a package has only files, folders and links);
+- more than 2 GiB unpacked (``PAPERBOAT_UNPACK_LIMIT`` sets a lower limit);
+- past 64 MiB, more than 1000 times its compressed size.
+
+It then unpacks into ``<PAPERBOAT_HOME>/cache/packages/``, refuses links out, and installs as it
+would from the folder. A file tar can't read says ``isn't a package archive``, with tar's own words.
 
 The version rule
 ----------------
