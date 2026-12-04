@@ -327,6 +327,11 @@ there is none by default until then. A folder is read where it is. A git reposit
 The package is recorded as from its index (``index:<index> <name>@<version>``), and ``package update``
 looks there for a newer version.
 
+Every optional toolkit in ``toolkits.toml`` is a free package. ``scripts/index_from_toolkits.py
+<toolkits.toml> <folder>`` writes one entry per pinned release tag: a ``toolkit`` add-on at that
+commit, its ``blocks`` as ``provides`` and its ``needs`` as dependencies. ``base`` is built into
+Simplicial and is not a package.
+
 ``package search <text>`` lists the newest version of every package whose name, label, description or
 ``provides`` has the text. ``package provides <kind> <symbol>`` lists the packages with an add-on of
 that kind providing it (the block ``kalman``, the module ``JulixOptim``), the newest version that
