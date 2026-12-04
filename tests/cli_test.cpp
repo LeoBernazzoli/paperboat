@@ -1748,6 +1748,7 @@ TEST_CASE("package pack with its defaults, run inside the package's folder", "[c
 
 TEST_CASE("a .pbpkg is refused when it is too big, has a member twice, a fifo or a device, or isn't one", "[cli][package-install]") {
   const auto make = [&](const std::string& name, const std::string& members) {
+    fs::create_directories(kHome);  // tests run in a random order, and some remove the home
     const fs::path f = kHome / (name + ".pbpkg");
     const std::string py =
         "import io, sys, tarfile\n"
