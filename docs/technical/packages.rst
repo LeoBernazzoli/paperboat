@@ -38,7 +38,8 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
    host     = ">=0.1.0"                  # the range of the declaring app's or runtime's version
 
 ``[package]``
-   ``name`` and ``version`` are required. The rest are optional.
+   ``name`` and ``version`` are required, and the rest are optional. ``version`` is strictly a version
+   (``1.2.3``, ``1.2.3-beta.1``), because it names folders.
 
 ``[dependencies]``
    Other packages, each with a range read by the version rule below. A package with no add-ons and
@@ -61,7 +62,7 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
    - ``{ url, sha256 }``: an https archive and its SHA-256;
    - ``{ path }``: inside the package, relative, never ``..``;
    - ``{ registry, version }``: the ecosystem's own registry (General, PyPI, the OpenModelica index) at
-     one version;
+     one version (never ``latest`` or a range);
    - ``{ store, artifact, platforms? }``: a paid artifact (see below).
 
 **Paid fields.** ``package.entitlement`` (``publisher/product``, one or a list), ``package.editions``,
@@ -71,7 +72,8 @@ packages are switched on (pb#262). A gated add-on (a store source or an edition)
 
 **What is refused.** Paperboat refuses an unknown key (a typo, or a newer format), an unpinned
 source, a path that leaves the package, a range the version rule can't read, a package that depends
-on itself, and an add-on listed twice. The error names the key: ``addon[1].source.commit: missing``.
+on itself, and an add-on listed twice. The error names the key (``addon[1].source.commit: missing``). For a TOML syntax error, it names the
+line and column.
 There is no key for scripts: installing an add-on runs only the installer of the app or runtime
 that declares its kind.
 
@@ -140,12 +142,16 @@ Range                   Fits
 ``<1.2.3``              older than 1.2.3
 ``1.2.3``               exactly 1.2.3 (``=1.2.3`` too)
 ``*``                   any version
-``>=0.2.0, <0.5.0``     every part joined by commas fits
+``>=0.2.0 <0.5.0``      every part fits; spaces or commas separate them (``>=0.2.0, <0.5.0``)
 (none)                  any version
 ======================  ====================================================================
 
-- A version is read by its first three numbers. A leading ``v`` (a tag) and anything after the
-  numbers (``0.1.0-beta.19``) are ignored.
+- A version in a range is three numbers, each up to nine digits, with an optional leading ``v`` and
+  an optional ``-`` or ``+`` suffix (``1.0.0-beta.2``, ``1.0.0+build.7``). The suffix is read and
+  ignored. Only spaces and tabs separate the parts. A newline, a no-break space, a sign (``-1.0.0``)
+  or any other text makes the range one the rule can't read.
+- A version being tested is read by its first three numbers. A leading ``v`` (a tag) and anything
+  after the numbers (``0.1.0-beta.19``) are ignored.
 - A version that isn't one (``dev``, a checkout, no version at all) fits every range.
-- A range the rule can't read (``latest``, ``~1.2.3``, an empty part) fits nothing, so an install
+- A range the rule can't read (``latest``, ``~1.2.3``, ``1.0.0abc``, an empty part) fits nothing, so an install
   that asks for one fails and says why rather than guessing.

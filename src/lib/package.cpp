@@ -96,7 +96,8 @@ AddonSource read_source(const Reader& r, const toml::table& t, const std::string
   } else if (s.type == "registry") {
     r.only(t, at, {"registry", "version"});
     s.registry = r.str(t, at, "registry", true), s.version = r.str(t, at, "version", true);
-    if (s.registry.empty() || s.version.empty()) r.fail(at + (s.registry.empty() ? "registry" : "version"), "empty");
+    if (s.registry.empty()) r.fail(at + "registry", "empty");
+    if (!valid_version(s.version)) r.fail(at + "version", "'" + s.version + "' isn't one version (1.2.3): a registry source is pinned too");
   } else {
     r.only(t, at, {"store", "artifact", "platforms"});
     s.store = r.str(t, at, "store", true), s.artifact = r.str(t, at, "artifact", true);
@@ -115,7 +116,9 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   try {
     t = toml::parse(text, source.string());
   } catch (const toml::parse_error& e) {
-    throw PackageError(source.string() + ": " + std::string(e.description()));
+    const auto& at = e.source().begin;
+    throw PackageError(source.string() + ": line " + std::to_string(at.line) + ", column " + std::to_string(at.column) + ": " +
+                       std::string(e.description()));
   }
   r.only(t, "", {"paperboat-package", "package", "dependencies", "addon"});
 
@@ -123,8 +126,9 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   const auto* format = t.get("paperboat-package");
   if (!format) r.fail("paperboat-package", "missing (the format version: paperboat-package = 1)");
   if (!format->is_integer()) r.fail("paperboat-package", "must be a number");
-  p.format = static_cast<int>(*format->value<int64_t>());
-  if (p.format != 1) r.fail("paperboat-package", "format " + std::to_string(p.format) + " isn't known to this paperboat: update it");
+  const int64_t f = *format->value<int64_t>();
+  if (f != 1) r.fail("paperboat-package", "format " + std::to_string(f) + " isn't known to this paperboat: update it");
+  p.format = 1;
 
   const auto* pkg = t["package"].as_table();
   if (!pkg) r.fail("package", "missing");
@@ -132,7 +136,7 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   r.only(*pkg, at, {"name", "version", "label", "description", "license", "publisher", "repo", "paperboat", "entitlement", "editions"});
   p.name = r.str(*pkg, at, "name", true), p.version = r.str(*pkg, at, "version", true);
   r.match(p.name, kPackageName, at + "name", "a package name (a-z, 0-9 and -)");
-  if (!valid_version(p.version)) r.fail(at + "version", "'" + p.version + "' isn't a version (1.2.3)");
+  if (!valid_version(p.version)) r.fail(at + "version", "'" + p.version + "' isn't a version (1.2.3, 1.2.3-beta.1)");
   p.label = r.str(*pkg, at, "label", false), p.description = r.str(*pkg, at, "description", false);
   p.license = r.str(*pkg, at, "license", false), p.publisher = r.str(*pkg, at, "publisher", false);
   p.repo = r.str(*pkg, at, "repo", false), p.paperboat = r.str(*pkg, at, "paperboat", false);

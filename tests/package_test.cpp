@@ -92,6 +92,16 @@ TEST_CASE("package: what it refuses, and says why", "[package]") {
   fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { path = \"/etc\" }"), "addon[0].source.path");
   fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { path = \"a\", url = \"https://example.org/x\" }"), "only one of");
   fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { registry = \"General\" }"), "addon[0].source.version: missing");
+  // review of pb#265: a registry source is pinned to one version, never "latest" or a range
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { registry = \"General\", version = \"latest\" }"), "addon[0].source.version");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { registry = \"General\", version = \"^1.0.0\" }"), "addon[0].source.version");
+  // a package's version names folders (<home>/packages/src/<name>/<version>): strictly a version, nothing else
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0/../../etc\"\n", "package.version");
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0 \"\n", "package.version");
+  // a format number that overflows an int is not 1
+  fails("paperboat-package = 4294967297\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n", "format 4294967297");
+  // a TOML error says where
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \n", "line 4");
   fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { git = \"https://example.org/x.git\", commit = \"0123456789abcdef0123456789abcdef01234567\", branch = \"main\" }"),
         "addon[0].source.branch: unknown");
   fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nhost = \"soon\"\n" + kGit), "addon[0].host");
