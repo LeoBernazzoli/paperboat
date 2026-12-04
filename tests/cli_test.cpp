@@ -2034,3 +2034,26 @@ TEST_CASE("an update killed while the old version is half removed is finished an
   CHECK(addons().empty());  // b went with the package: it was never yours
   remove_app("demo");
 }
+
+TEST_CASE("an update killed while the new version is half installed: its extra add-on goes, the old version is back (review of pb#278, K1)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"a"}])";
+  const auto kit = [](const char* n) { return std::string("[[addon]]\nkind = \"demo-kit\"\nname = \"") + n + "\"\nsource = { path = \"kits/kit-a\" }\n"; };
+  const fs::path dir = package_folder("rk1", kit("a"));
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  set_version(dir, "rk1", "1.1.0", kit("d") + kit("a"));  // 1.1.0 adds d, installed first
+  const auto killed = cli({"package", "update", "rk1"}, {}, {{"PAPERBOAT_TEST_DIE_AFTER", "install-one"}});
+  CHECK(killed.exit_code != 0);
+  CHECK(record("d")["owner"] == "loose");  // d is in, nobody's yet
+  const auto r = cli({"package", "list", "--json"});
+  INFO(r.stderr_text);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("rk1 1.0.0 is back"));
+  CHECK(record("d").is_null());  // taken out again: the old version never had it
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall d"));
+  CHECK(record("a")["owner"] == "rk1");
+  CHECK(record("a")["yours"].is_null());
+  CHECK(json::parse(r.stdout_text)[0]["version"] == "1.0.0");
+  REQUIRE(cli({"package", "remove", "rk1"}).ok());
+  CHECK(addons().empty());
+  remove_app("demo");
+}
