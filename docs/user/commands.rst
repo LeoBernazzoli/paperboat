@@ -161,6 +161,14 @@ Packages
      - A Paperboat package's add-ons, or a package in Julia's General registry
    * - ``package install --from <folder> --dry-run``
      - Plan a Paperboat package's install: where each add-on goes (:doc:`../technical/packages`)
+   * - ``addon kinds``
+     - The add-on kinds installed apps and runtimes take, and where each goes
+   * - ``addon add <kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>] [--project <dir>]``
+     - Add one add-on, with no package: a toolkit, a runtime package, a library
+   * - ``addon list [<kind>] [--loose]``
+     - The add-ons packages and you added
+   * - ``addon remove <kind> <name> [--project <dir>]``
+     - Remove an add-on you added
 
 Paperboat
 """""""""

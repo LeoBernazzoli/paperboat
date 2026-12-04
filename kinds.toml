@@ -5,11 +5,18 @@
 #
 #   kind   what a package's [[addon]] says
 #   label  how the plan and the Launcher name where it goes
+#   scope  user: one install for every folder
+#   via    the platform's own install: app (a folder, linked as `app install --from` does) or runtime (a runtime.toml,
+#          copied into <PAPERBOAT_HOME>/runtimes/<name>/ where the catalog finds it)
 
 [[handles]]
 kind  = "app"
 label = "Paperboat apps"
+scope = "user"
+via   = "app"
 
 [[handles]]
 kind  = "runtime"
 label = "Paperboat runtimes"
+scope = "user"
+via   = "runtime"

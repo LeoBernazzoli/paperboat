@@ -158,7 +158,9 @@ flowchart LR
   the Launcher (an update from the terminal) offers the same restart.
 - `kinds.toml`: the add-on kinds the platform installs itself (`app`, `runtime`); a runtime declares its own in
   `[packages] kind`, an installed app in `<home>/apps/<app>/addons.toml`. `package install --dry-run` (`package_plan`
-  in `src/cli/main.cpp`) sends each add-on of a package to the one that declares its kind (pb#253).
+  in `src/cli/main.cpp`) sends each add-on of a package to the one that declares its kind (pb#253); `paperboat addon`
+  adds one loose add-on through the same handlers, fetching a git source itself (`fetch_git`), and records every
+  add-on in `<home>/packages/installed.toml` (`load_state`, `save_state`; pb#254).
 - `apps.toml`, `toolkits.toml`: the app and toolkit registries (Malachite, Julix; the five
   `simplicial-toolkit-*` repos), installed to `share/paperboat/`; `$PAPERBOAT_DATA_DIR` is searched
   first (tests, a private registry).

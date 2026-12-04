@@ -207,6 +207,8 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   return p;
 }
 
+bool valid_git_url(std::string_view url) { return std::regex_match(url.begin(), url.end(), kRemote); }
+
 bool valid_addon_name(std::string_view name) { return std::regex_match(name.begin(), name.end(), kAddonName); }
 
 PackageManifest load_package(const fs::path& file) {

@@ -95,13 +95,70 @@ names a kind or an app, so a new app brings new kinds by shipping its own declar
   .. code-block:: toml
 
      [[handles]]
-     kind  = "toolkit"
-     label = "Simplicial toolkits"
+     kind    = "toolkit"
+     label   = "Simplicial toolkits"
+     scope   = "user"                     # user (every folder) or project (--project)
+     install = ["toolkit", "install", "{name}", "--path", "{dir}"]
+     remove  = ["toolkit", "uninstall", "{name}"]
+     list    = ["toolkit", "list", "--json"]
+     after   = "Restart the station to load its blocks"
+
+  The app's ``cli`` (from its ``commands.toml``) runs the ``install``, ``remove`` and ``list`` words,
+  with ``{name}`` and ``{dir}`` filled in. ``{dir}`` is always a folder: Paperboat fetches a git
+  source itself. ``list`` prints a JSON array of ``{name, version?, installed?, builtin?}``.
 
   An ``addons.toml`` of the wrong shape (no ``kind``, a kind with other characters than letters,
   digits, ``.``, ``_`` and ``-``, or ``handles`` not a list of tables) is skipped whole, with a warning.
   An app counts only while it is installed (its ``<PAPERBOAT_HOME>/apps/<app>.toml`` marker), and a
   runtime by its newest manifest.
+
+Adding one add-on: ``paperboat addon``
+--------------------------------------
+
+The low-level way, for developers and tinkerers. It adds one add-on of any declared kind, with no
+package, index or account:
+
+.. code-block:: text
+
+   paperboat addon kinds                                     # the kinds, who takes each, and the scope
+   paperboat addon add toolkit ~/src/my-toolkit              # a folder, given to the handler as it is
+   paperboat addon add toolkit https://github.com/me/tk.git@v0.2.0 --name tk
+   paperboat addon add julia-package Plots --project ~/work  # a runtime's kind: into one project
+   paperboat addon add runtime ~/ros2/runtime.toml           # a runtime manifest, into the catalog
+   paperboat addon list [<kind>] [--loose]
+   paperboat addon remove toolkit tk
+
+``<source>`` can be any of these:
+
+- a folder;
+- a git URL, with ``@<tag>`` for a tag;
+- a file (a ``runtime.toml``);
+- for a runtime's kind, a name with an optional ``@<version>``.
+
+The name comes from the folder or repository unless ``--name`` gives it.
+
+Paperboat clones a git source itself:
+
+- one commit deep, with no submodules and no credential prompt;
+- with git's ``ext`` transport off, and ``file://`` only when you typed it;
+- into ``<PAPERBOAT_HOME>/cache/addons/``.
+
+The checkout is handed to the handler and removed once it has installed. The commit is recorded.
+
+The installed add-ons: ``<PAPERBOAT_HOME>/packages/installed.toml``
+   The one record of what packages and loose add-ons installed, and where. Each ``[[addon]]`` has
+   these fields:
+
+   - ``kind`` and ``name``;
+   - ``owner``: ``loose``, or the package it came with;
+   - ``by``: who installed it;
+   - ``source``;
+   - ``commit``, for a git source;
+   - ``project``, for a project's add-on;
+   - ``added``.
+
+   ``paperboat addon`` and ``paperboat package`` write it; don't edit it by hand. ``addon remove``
+   refuses an add-on that came with a package, and points to ``package remove``.
 
 Planning an install
 -------------------

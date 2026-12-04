@@ -59,6 +59,10 @@ PackageManifest load_package(const std::filesystem::path& file);
 
 nlohmann::json to_json(const PackageManifest& p);
 
+// Whether `url` is a repository a published package may name: https, git, ssh or user@host:path; never a local path,
+// a transport helper, or a host, user or path starting with "-" (pb#254).
+bool valid_git_url(std::string_view url);
+
 // Whether `name` is a safe kind or add-on name (letters, digits, . _ -; never anything a shell reads).
 bool valid_addon_name(std::string_view name);
 
