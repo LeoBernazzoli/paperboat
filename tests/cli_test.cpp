@@ -1788,3 +1788,27 @@ TEST_CASE("a .pbpkg is refused when it is too big, has a member twice, a fifo or
   std::ofstream(junk) << "not a tarball\n";
   refused(junk.string(), "isn't a package archive");
 }
+
+TEST_CASE("a .pbpkg whose folders can't be entered still installs, and leaves nothing behind (review of pb#277)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  fs::create_directories(kHome);
+  const fs::path f = kHome / "closed.pbpkg";
+  const std::string py =
+      "import io, sys, tarfile\n"
+      "t = tarfile.open(sys.argv[1], 'w:gz')\n"
+      "def add(name, body=b'', d=False):\n"
+      "    i = tarfile.TarInfo(name); i.type = tarfile.DIRTYPE if d else tarfile.REGTYPE; i.mode = 0o644\n"
+      "    i.size = 0 if d else len(body); t.addfile(i, None if d else io.BytesIO(body))\n"
+      "add('paperboat-package.toml', b'paperboat-package = 1\\n[package]\\nname = \"closed\"\\nversion = \"1.0.0\"\\n"
+      "[[addon]]\\nkind = \"demo-kit\"\\nname = \"kit-a\"\\nsource = { path = \"kits/kit-a\" }\\n')\n"
+      "add('kits', d=True)\nadd('kits/kit-a', d=True)\nadd('kits/kit-a/kit.toml', b'name = \"kit-a\"\\n')\n"
+      "t.close()\n";
+  REQUIRE(ProcessRunner::run_sync({"python3", "-c", py, f.string()}, {}, {}, std::chrono::seconds(20)).ok());
+  const auto r = cli({"package", "install", "--from", f.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-a"));
+  CHECK(fs::is_empty(kHome / "cache" / "packages"));  // the unpacked copy is gone, nothing left that can't be removed
+  REQUIRE(cli({"package", "remove", "closed"}).ok());
+  remove_app("demo");
+}
