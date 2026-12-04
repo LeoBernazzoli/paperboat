@@ -847,7 +847,10 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
   CHECK(!fs::exists(installed));
   fs::remove(said);
 
-  // installed: the files go, the result names them; no paperboatd runs for this home
+  // installed: the files go, the result names them; no paperboatd runs for this home. One an earlier test left (or a
+  // slow one still stopping, as on macOS) would answer and be named, so the home has none first.
+  cli({"daemon", "stop"});
+  REQUIRE(cli({"daemon", "status"}).exit_code == 1);
   const auto ok = update({"--install", "--yes", "--json"});
   REQUIRE(ok.ok());
   {  // dnf installed root's checked copies, never the cache's files
@@ -1279,7 +1282,9 @@ TEST_CASE("addon add runtime: a runtime.toml file joins the catalog; remove take
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
-  CHECK_THAT(cli({"runtime", "list"}).stdout_text, ContainsSubstring("tinyrt@0.1.0"));
+  // `runtime list` starts paperboatd (native only, never a container engine here), and the test stops it again
+  CHECK_THAT(cli({"runtime", "list"}, {}, {{"PAPERBOAT_BACKENDS", "native"}}).stdout_text, ContainsSubstring("tinyrt@0.1.0"));
+  CHECK(cli({"daemon", "stop"}).ok());
   CHECK(addons("runtime")[0]["name"] == "tinyrt");
   REQUIRE(cli({"addon", "remove", "runtime", "tinyrt"}).ok());
   CHECK_FALSE(fs::exists(kHome / "runtimes" / "tinyrt"));
