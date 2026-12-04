@@ -2324,6 +2324,45 @@ TEST_CASE("package install <name>: a dependency it installed is removed again wh
   remove_app("demo");
 }
 
+TEST_CASE("every toolkit in toolkits.toml becomes a free package in an index (pb#256)", "[cli][index]") {
+  const fs::path out = kHome / "generated-index";
+  fs::remove_all(out);
+  const auto gen = ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/index_from_toolkits.py",
+                                            std::string(PAPERBOAT_SOURCE_DIR) + "/toolkits.toml", out.string(), "--name", "generated"},
+                                           {}, {}, std::chrono::seconds(30));
+  INFO(gen.stderr_text);
+  REQUIRE(gen.ok());
+  const toml::table reg = toml::parse_file(std::string(PAPERBOAT_SOURCE_DIR) + "/toolkits.toml");
+  int pinned = 0;
+  for (const auto& node : *reg["toolkits"].as_array()) {
+    const auto& t = *node.as_table();
+    if (t["kind"].value_or(std::string()) == "base") continue;  // built into Simplicial, never a package
+    const std::string name = t["name"].value_or(std::string());
+    if (const auto* commits = t["commits"].as_table())
+      for (const auto& [tag, commit] : *commits) {
+        ++pinned;
+        const fs::path entry = out / "packages" / name / (std::string(tag.str()).substr(1) + ".toml");
+        INFO(entry.string());
+        CHECK(fs::exists(entry));
+      }
+  }
+  CHECK(pinned > 5);
+  CHECK_FALSE(fs::exists(out / "packages" / "base"));
+  REQUIRE(cli({"index", "add", "generated", out.string()}).ok());  // every entry reads and checks
+  auto j = json::parse(cli({"package", "search", "control", "--json"}).stdout_text);
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["version"] == "0.3.0");
+  CHECK(j[0]["paid"] == false);
+  j = json::parse(cli({"package", "provides", "toolkit", "kalman", "--json"}).stdout_text);
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["name"] == "control");
+  const toml::table control = toml::parse_file((out / "packages" / "control" / "0.3.0.toml").string());
+  CHECK(control["dependencies"]["optimization"].value_or(std::string()) == "*");  // toolkits.toml's needs
+  CHECK(control["addon"][0]["source"]["commit"].value_or(std::string()) == "2683bf8346f6ea38716ce2775d3378432722e779");
+  CHECK(control["addon"][0]["source"]["tag"].value_or(std::string()) == "v0.3.0");
+  REQUIRE(cli({"index", "remove", "generated"}).ok());
+}
+
 TEST_CASE("an index offline: the cache is used and said, an explicit update fails, and the network isn't tried on every command (review of pb#282)", "[cli][index]") {
   const fs::path remote = index_folder("faraway");
   index_entry(remote, "control", "0.3.0", "\"lqr\"");

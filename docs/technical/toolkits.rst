@@ -38,3 +38,7 @@ To have it listed (``toolkit install <name>``, the Launcher's Toolkits page, its
    pinned tag (the check names the tags not pinned yet).
 2. Give the repository ``engine/toolkit/<name>/docs/index.rst``: the site builds a page per block
    from the catalog, with each block's ``doc.rst`` as its prose.
+
+Each pinned release is also a free Paperboat package, ``paperboat package install <name>``
+(:doc:`packages`). ``scripts/index_from_toolkits.py`` writes the index entries from
+``toolkits.toml``, so a toolkit is registered in one place.
