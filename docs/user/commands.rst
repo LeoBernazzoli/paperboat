@@ -157,8 +157,10 @@ Packages
      - The folders that have packages
    * - ``package search julia <name> [--refresh]``
      - Search Julia's General registry
-   * - ``package info julia <package> [--refresh]``
-     - A package in Julia's General registry
+   * - ``package info --from <folder> | julia <package> [--refresh]``
+     - A Paperboat package's add-ons, or a package in Julia's General registry
+   * - ``package install --from <folder> --dry-run``
+     - Plan a Paperboat package's install: where each add-on goes (:doc:`../technical/packages`)
 
 Paperboat
 """""""""

@@ -77,6 +77,55 @@ line and column.
 There is no key for scripts: installing an add-on runs only the installer of the app or runtime
 that declares its kind.
 
+Kinds: who installs what
+------------------------
+
+An add-on's ``kind`` goes to the one installed app or runtime that declares it. Nothing in Paperboat
+names a kind or an app, so a new app brings new kinds by shipping its own declaration:
+
+- the platform's ``kinds.toml``: ``app`` and ``runtime`` (:doc:`config`);
+- a runtime's ``[packages] kind``: ``julia-package`` (julia), ``python-package`` (python),
+  ``modelica-library`` (omc);
+- an installed app's ``<PAPERBOAT_HOME>/apps/<app>/addons.toml``:
+
+  .. code-block:: toml
+
+     [[handles]]
+     kind  = "toolkit"
+     label = "Simplicial toolkits"
+
+  An ``addons.toml`` of the wrong shape (no ``kind``, a kind with other characters than letters,
+  digits, ``.``, ``_`` and ``-``, or ``handles`` not a list of tables) is skipped with a warning.
+
+Planning an install
+-------------------
+
+Installing comes with pb#255. For now, ``paperboat package info --from <folder>`` shows a package's
+add-ons, and ``paperboat package install --from <folder> --dry-run`` plans its install. Each add-on
+gets one of these states:
+
+``install``
+   It goes to the app or runtime that declares its kind.
+``pending``
+   No installed app or runtime takes its kind. It waits, and installs when one arrives.
+``incompatible``
+   The declaring app's or runtime's version is outside the add-on's ``host`` range.
+``conflict``
+   Two installed things declare the kind, and one must go.
+``unlicensed``
+   A paid add-on. Paid packages aren't switched on yet (pb#262).
+
+The plan fails (exit code 1) when the package needs another Paperboat (``package.paperboat``), or when a
+required add-on is incompatible or in conflict. A pending or unlicensed add-on never stops the rest.
+``--json`` gives the plan as the Launcher reads it.
+
+.. code-block:: text
+
+   $ paperboat package install --from ./optimization --dry-run
+   optimization 0.2.0: the plan (a dry run: nothing is installed)
+     julia-package     JulixOptim        install       → julia 1.11.9 runtime
+     toolkit           optimization      pending       waits for an app or runtime that takes toolkit
+
 The version rule
 ----------------
 

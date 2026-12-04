@@ -213,8 +213,15 @@ group = "Packages"
 [[command]]
 id = "package.info"
 name = "package info"
-args = "julia <package> [--refresh]"
-desc = "A package in Julia's General registry"
+args = "--from <folder> | julia <package> [--refresh]"
+desc = "A Paperboat package's add-ons, or a package in Julia's General registry"
+group = "Packages"
+
+[[command]]
+id = "package.install"
+name = "package install"
+args = "--from <folder> --dry-run"
+desc = "Plan a Paperboat package's install: where each add-on goes"
 group = "Packages"
 
 # ── Paperboat ──
