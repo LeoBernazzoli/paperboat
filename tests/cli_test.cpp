@@ -2028,6 +2028,9 @@ TEST_CASE("an update killed while the old version is half removed is finished an
     CHECK(record(n)["owners"] == json{"rk2"});
   }
   CHECK_THAT(slurp(log), ContainsSubstring("kit install c"));                             // c is installed again
+  // b was in the middle of its removal when the kill came: finished, then installed fresh, never taken back half-removed
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall b\n"));
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install b"));
   CHECK_FALSE(fs::exists(kHome / "packages" / "updating" / "rk2.toml"));                 // only once it is whole
   CHECK(json::parse(cli({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
   REQUIRE(cli({"package", "remove", "rk2"}).ok());

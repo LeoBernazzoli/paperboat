@@ -2779,16 +2779,25 @@ json heal_updates(Args& a, bool fix) {
         {
           StdoutToStderr quiet;
           if (!have.empty()) remove_package(a, name, false);  // finish the removal it was in the middle of
-          // what a transaction cut short left loose and nobody owns (a new version's add-on half in): taken out again
+          // what a transaction cut short left loose and nobody owns is taken out again, whatever it is: a new version's
+          // add-on half in, or the old one's half removed (its handler killed part-way). The restore then installs the
+          // old version's afresh, never taking one back as it was left (review of pb#278).
           for (const auto& r : load_all().addons)
-            if (r["pending_owner"].value_or(std::string()) == name && owners_of(r).empty() &&
-                std::ranges::none_of(old.addons, [&](const Addon& x) { return x.kind == r["kind"].value_or(std::string()) && x.name == r["name"].value_or(std::string()); })) {
+            if (r["pending_owner"].value_or(std::string()) == name && owners_of(r).empty()) {
+              const std::string kind = r["kind"].value_or(std::string()), addon = r["name"].value_or(std::string()), w = r["project"].value_or(std::string());
               Args sub = a;
-              sub.pos = {r["kind"].value_or(std::string()), r["name"].value_or(std::string())};
+              sub.pos = {kind, addon};
               sub.opt = {};
-              if (const std::string w = r["project"].value_or(std::string()); !w.empty()) sub.opt["--project"] = w;
+              if (!w.empty()) sub.opt["--project"] = w;
               sub.json_out = false;
-              addon_remove(sub);
+              try {
+                addon_remove(sub);
+              } catch (const std::exception& x) {  // its handler can't finish removing it: the record goes, the reinstall writes over it
+                std::cerr << "paperboat: " << kind << " " << addon << " couldn't be removed (" << x.what() << "); it is installed again over it\n";
+                State m = load_all();
+                std::erase_if(m.addons, [&](const toml::table& t) { return same_addon(t, kind, addon, w); });
+                save_all(m);
+              }
             }
         }
         restore_package(a, name, from, j["source"].value_or(std::string()), j["commit"].value_or(std::string()), project);

@@ -312,10 +312,10 @@ one).
 - Otherwise the old version is put back whole:
 
   - a removal it was in the middle of is finished;
-  - an add-on of the new version that was half in, and that the old one never had, is taken out
-    again;
-  - the old version is installed from its kept source. It takes back the add-ons that were made loose
-    for the moment, which are never counted as yours, and reinstalls the ones that went.
+  - every add-on the cut-short update had made loose is taken out again: one of the new version that
+    was half in, or one of the old version that was half removed (its installer killed part-way);
+  - the old version is installed from its kept source, so every add-on it has is installed afresh,
+    never taken back as it was left.
 
 The journal is only removed once every add-on of the old version is the package's again. Until then,
 each ``package`` command tries again, and ``package doctor`` reports it.
