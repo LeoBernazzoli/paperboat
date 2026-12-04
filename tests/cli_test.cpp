@@ -2244,3 +2244,36 @@ TEST_CASE("index add refuses what isn't an index; a git index is cloned and upda
   REQUIRE(cli({"index", "remove", "remote"}).ok());
   CHECK_FALSE(fs::exists(kHome / "cache" / "indexes" / "remote"));
 }
+
+TEST_CASE("an index offline: the cache is used and said, an explicit update fails, and the network isn't tried on every command (review of pb#282)", "[cli][index]") {
+  const fs::path remote = index_folder("faraway");
+  index_entry(remote, "control", "0.3.0", "\"lqr\"");
+  std::ofstream(remote / "packages" / "control" / "0.9.0.toml") << "not toml [";  // one bad entry: skipped and said, never hiding the rest
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", remote.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "one"});
+  REQUIRE(cli({"index", "add", "faraway", "file://" + remote.string()}).ok());
+  auto r = cli({"package", "search", "control", "--json"});
+  CHECK(json::parse(r.stdout_text)[0]["version"] == "0.3.0");
+  CHECK_THAT(r.stderr_text, ContainsSubstring("control/0.9.0.toml doesn't read"));
+
+  fs::remove_all(remote);  // the network is gone
+  r = cli({"index", "update", "faraway"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("offline: using the cache from"));
+  // the cache is an hour old: the next command tries once, then backs off instead of trying on every command
+  const fs::path cache = kHome / "cache" / "indexes" / "faraway";
+  fs::last_write_time(cache / ".paperboat-fetched", fs::file_time_type::clock::now() - std::chrono::hours(2));
+  fs::remove(cache / ".paperboat-failed");
+  r = cli({"package", "search", "control", "--json"});
+  CHECK(json::parse(r.stdout_text)[0]["version"] == "0.3.0");
+  CHECK_THAT(r.stderr_text, ContainsSubstring("offline: using the cache from"));
+  r = cli({"package", "search", "control", "--json"});
+  CHECK(json::parse(r.stdout_text)[0]["version"] == "0.3.0");
+  CHECK_THAT(r.stderr_text, ContainsSubstring("not tried again until"));
+  REQUIRE(cli({"index", "remove", "faraway"}).ok());
+}

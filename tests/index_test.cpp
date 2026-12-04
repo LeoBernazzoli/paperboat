@@ -62,18 +62,6 @@ TEST_CASE("an index refuses what isn't one", "[index]") {
     CHECK_THROWS_WITH(load_index(t.root), ContainsSubstring("format 2"));
   }
   {
-    TempIndex t;
-    t.package("control", "0.3.0");
-    t.put("packages/control/0.4.0.toml", "paperboat-package = 1\n[package]\nname = \"control\"\nversion = \"0.5.0\"\n");
-    CHECK_THROWS_WITH(load_index(t.root), ContainsSubstring("0.4.0.toml says control 0.5.0"));
-  }
-  {
-    TempIndex t;
-    t.put("packages/x/1.0.0.toml", "paperboat-package = 1\n[package]\nname = \"x\"\nversion = \"1.0.0\"\n"
-                                   "[[addon]]\nkind = \"toolkit\"\nname = \"x\"\nsource = { path = \"x\" }\n");
-    CHECK_THROWS_WITH(load_index(t.root), ContainsSubstring("a path source"));  // an entry has no folder of its own
-  }
-  {
     TempIndex t;  // signing is reserved in the format; until it is checked, a signed index is never read unchecked
     t.put("index.toml", "paperboat-index = 1\nname = \"lab\"\n[signing]\nkey = \"ed25519:abc\"\n");
     CHECK_THROWS_WITH(load_index(t.root), ContainsSubstring("signed"));
@@ -83,4 +71,64 @@ TEST_CASE("an index refuses what isn't one", "[index]") {
     t.put("index.toml", "paperboat-index = 1\nname = \"Not A Name\"\n");
     CHECK_THROWS_WITH(load_index(t.root), ContainsSubstring("name"));
   }
+}
+
+TEST_CASE("a bad entry is skipped and said, the rest of the index is kept (review of pb#282)", "[index]") {
+  TempIndex t;
+  t.package("control", "0.3.0");
+  t.put("packages/control/0.4.0.toml", "paperboat-package = 1\n[package]\nname = \"control\"\nversion = \"0.5.0\"\n");  // says another version
+  t.put("packages/x/1.0.0.toml", "paperboat-package = 1\n[package]\nname = \"x\"\nversion = \"1.0.0\"\n"
+                                 "[[addon]]\nkind = \"toolkit\"\nname = \"x\"\nsource = { path = \"x\" }\n");  // a path
+  t.put("packages/y/1.0.0.toml", "not toml at all [");
+  const Index i = load_index(t.root);
+  REQUIRE(i.entries.size() == 1);
+  CHECK(i.entries[0].name() == "control");
+  REQUIRE(i.warnings.size() == 3);
+  std::string all;
+  for (const auto& w : i.warnings) all += w + "\n";
+  CHECK_THAT(all, ContainsSubstring("0.4.0.toml says control 0.5.0"));
+  CHECK_THAT(all, ContainsSubstring("a path source"));
+  CHECK_THAT(all, ContainsSubstring("y/1.0.0.toml"));
+}
+
+TEST_CASE("links in an index are never followed (review of pb#282)", "[index]") {
+  TempIndex t;
+  t.package("control", "0.3.0");
+  t.put("../secret.toml", "paperboat-package = 1\n[package]\nname = \"leak\"\nversion = \"1.0.0\"\n");
+  fs::create_directories(t.root / "packages" / "leak");
+  fs::create_symlink(t.root.parent_path() / "secret.toml", t.root / "packages" / "leak" / "1.0.0.toml");  // an entry that is a link
+  fs::create_symlink(t.root.parent_path(), t.root / "packages" / "linked");                              // a package folder that is one
+  const Index i = load_index(t.root);
+  REQUIRE(i.entries.size() == 1);
+  CHECK(i.entries[0].name() == "control");
+  std::string all;
+  for (const auto& w : i.warnings) all += w + "\n";
+  CHECK_THAT(all, ContainsSubstring("leak/1.0.0.toml is a link"));
+  CHECK_THAT(all, ContainsSubstring("packages/linked is a link"));
+  fs::remove(t.root.parent_path() / "secret.toml");
+  // index.toml or packages/ itself a link: the whole index is refused
+  TempIndex u;
+  fs::rename(u.root / "index.toml", u.root / "real.toml");
+  fs::create_symlink(u.root / "real.toml", u.root / "index.toml");
+  CHECK_THROWS_WITH(load_index(u.root), ContainsSubstring("is a link"));
+}
+
+TEST_CASE("an index's size is capped, and one package's folder can be read alone (review of pb#282)", "[index]") {
+  TempIndex t;
+  t.package("control", "0.3.0");
+  t.package("optimization", "0.1.1");
+  t.put("packages/huge/1.0.0.toml", std::string(5000, '#'));
+  IndexLimits small;
+  small.entry_bytes = 4096;
+  Index i = load_index(t.root, "", small);
+  CHECK(i.entries.size() == 2);
+  std::string all;
+  for (const auto& w : i.warnings) all += w + "\n";
+  CHECK_THAT(all, ContainsSubstring("huge/1.0.0.toml is bigger than 4096 bytes"));
+  small.index_bytes = 1;  // past the whole index's cap, nothing more is read
+  i = load_index(t.root, "", small);
+  CHECK(i.entries.size() < 2);
+  i = load_index(t.root, "optimization");  // only packages/optimization/
+  REQUIRE(i.entries.size() == 1);
+  CHECK(i.entries[0].name() == "optimization");
 }

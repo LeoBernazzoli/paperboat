@@ -22,11 +22,14 @@ const PackageManifest* Index::newest(const std::string& package, const std::stri
   return best;
 }
 
-Index load_index(const fs::path& root) {
+Index load_index(const fs::path& root, const std::string& only, const IndexLimits& limits) {
   static const std::regex kName(R"([a-z0-9][a-z0-9-]{0,63})");
   Index i;
   i.root = root;
   const fs::path head = root / "index.toml";
+  std::error_code ec;
+  for (const fs::path& p : {head, root / "packages"})
+    if (fs::is_symlink(p, ec)) throw IndexError(p.string() + " is a link: an index is never read through one");
   toml::table t;
   try {
     t = toml::parse_file(head.string());
@@ -41,22 +44,51 @@ Index load_index(const fs::path& root) {
   if (!std::regex_match(i.name, kName)) throw IndexError(head.string() + ": name: '" + i.name + "' isn't an index name (a-z, 0-9 and -)");
   if (t.contains("signing"))  // reserved: a signed index is checked once signatures are (pb#256), never read unchecked before
     throw IndexError(head.string() + ": this index is signed, and this paperboat can't check signatures yet: update it");
-  std::error_code ec;
+  std::uintmax_t read = 0;
+  bool full = false;
+  const auto skip = [&](const fs::path& f, const std::string& why) {
+    i.warnings.push_back((fs::path("packages") / f.parent_path().filename() / f.filename()).generic_string() + " " + why);
+  };
   for (const auto& dir : fs::directory_iterator(root / "packages", ec)) {
-    if (!dir.is_directory()) continue;
+    if (full) break;
+    if (dir.is_symlink(ec)) {
+      i.warnings.push_back("packages/" + dir.path().filename().string() + " is a link: skipped (links are never followed)");
+      continue;
+    }
+    if (!dir.is_directory(ec) || (!only.empty() && dir.path().filename() != only)) continue;
     for (const auto& f : fs::directory_iterator(dir.path(), ec)) {
       if (f.path().extension() != ".toml") continue;
+      if (f.is_symlink(ec)) {
+        skip(f.path(), "is a link: skipped (links are never followed)");
+        continue;
+      }
+      if (!f.is_regular_file(ec)) continue;
+      const auto size = f.file_size(ec);
+      if (size > limits.entry_bytes) {
+        skip(f.path(), "is bigger than " + std::to_string(limits.entry_bytes) + " bytes: skipped");
+        continue;
+      }
+      if (read + size > limits.index_bytes) {
+        i.warnings.push_back("the index is bigger than " + std::to_string(limits.index_bytes) + " bytes: the rest isn't read");
+        full = true;
+        break;
+      }
+      read += size;
       PackageManifest m;
       try {
         m = load_package(f.path());
       } catch (const PackageError& e) {
-        throw IndexError(e.what());
+        skip(f.path(), std::string("doesn't read (") + e.what() + "): skipped");
+        continue;
       }
-      const std::string rel = (fs::path(dir.path().filename()) / f.path().filename()).generic_string();
-      if (m.name != dir.path().filename().string() || m.version != f.path().stem().string())
-        throw IndexError(f.path().string() + ": " + rel + " says " + m.name + " " + m.version + ": the file is packages/<name>/<version>.toml");
-      for (const auto& a : m.addons)
-        if (a.source.type == "path") throw IndexError(f.path().string() + ": " + a.kind + " " + a.name + " has a path source, and an index entry has no folder");
+      if (m.name != dir.path().filename().string() || m.version != f.path().stem().string()) {
+        skip(f.path(), "says " + m.name + " " + m.version + ": skipped, the file is packages/<name>/<version>.toml");
+        continue;
+      }
+      if (std::ranges::any_of(m.addons, [](const Addon& a) { return a.source.type == "path"; })) {
+        skip(f.path(), "has a path source, and an index entry has no folder: skipped");
+        continue;
+      }
       i.entries.push_back({std::move(m), f.path()});
     }
   }

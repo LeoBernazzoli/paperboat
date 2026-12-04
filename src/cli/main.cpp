@@ -3163,22 +3163,38 @@ bool git_index(const std::string& source) {
 
 fs::path index_dir(const IndexSource& s) { return git_index(s.source) ? paths::home() / "cache" / "indexes" / s.name : fs::path(s.source); }
 
-// A git index cloned again when `force`, missing, or an hour old; offline, the copy there is used and said.
-void refresh_index(const IndexSource& s, bool force) {
-  if (!git_index(s.source)) return;
-  const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched";
+// A git index cloned again when `force`, missing, or an hour old. When the fetch fails (offline), the copy there is
+// used and said with its time, and the network isn't tried again for 10 minutes (review of pb#282); false then.
+bool refresh_index(const IndexSource& s, bool force) {
+  if (!git_index(s.source)) return true;
+  const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed";
   std::error_code ec;
-  if (!force && fs::exists(stamp, ec) && fs::file_time_type::clock::now() - fs::last_write_time(stamp, ec) < std::chrono::hours(1)) return;
+  const auto age = [&](const fs::path& f) { return fs::file_time_type::clock::now() - fs::last_write_time(f, ec); };
+  const auto text = [](const fs::path& f) {
+    std::ifstream in(f);
+    std::string t;
+    std::getline(in, t);
+    return t.empty() ? std::string("an earlier fetch") : t;
+  };
+  if (!force && fs::exists(stamp, ec) && age(stamp) < std::chrono::hours(1)) return true;
+  if (!force && fs::exists(failed, ec) && age(failed) < std::chrono::minutes(10)) {
+    std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (not tried again until 10 minutes after "
+              << text(failed) << ")\n";
+    return false;
+  }
   const fs::path fresh = dir.string() + ".fetching";
   try {
     fetch_git(s.source, "", fresh);
-    std::ofstream(fresh / ".paperboat-fetched") << "";
+    std::ofstream(fresh / ".paperboat-fetched") << now_utc() << "\n";
     fs::remove_all(dir, ec);
     fs::rename(fresh, dir);
+    return true;
   } catch (const std::exception& e) {
     fs::remove_all(fresh, ec);
     if (!fs::exists(dir, ec)) throw;
-    std::cerr << "paperboat: index " << s.name << " couldn't be refreshed (" << e.what() << "): its last copy is used\n";
+    std::ofstream(failed) << now_utc() << "\n";
+    std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (" << e.what() << ")\n";
+    return false;
   }
 }
 
@@ -3193,7 +3209,9 @@ std::vector<LoadedIndex> load_indexes() {
   for (const auto& s : index_sources()) {
     try {
       refresh_index(s, false);
-      out.push_back({s, load_index(index_dir(s))});
+      Index i = load_index(index_dir(s));
+      for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
+      out.push_back({s, std::move(i)});
     } catch (const std::exception& e) {
       std::cerr << "paperboat: skipping index " << s.name << ": " << e.what() << "\n";
     }
@@ -3207,9 +3225,12 @@ int index_list(Args& a) {
     json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}};
     try {
       refresh_index(s, false);
-      std::set<std::string> names;
-      for (const auto& e : load_index(index_dir(s)).entries) names.insert(e.name());
-      row["packages"] = names.size();
+      load_index(index_dir(s), "\x01");  // its index.toml only: no package is named so
+      std::size_t n = 0;
+      std::error_code dec;
+      for (const auto& d : fs::directory_iterator(index_dir(s) / "packages", dec))
+        if (!d.is_symlink(dec) && d.is_directory(dec)) ++n;
+      row["packages"] = n;
     } catch (const std::exception& e) {
       row["error"] = e.what();
     }
@@ -3267,14 +3288,16 @@ int index_remove(Args& a) {
 }
 
 int index_update(Args& a) {
+  bool all_fetched = true;
   for (const auto& s : index_sources())
     if (a.arg(0).empty() || s.name == a.arg(0)) {
-      refresh_index(s, true);
-      load_index(index_dir(s));
-      if (!a.json_out) std::cout << "index " << s.name << (git_index(s.source) ? " is up to date\n" : " is a folder: read as it is\n");
+      const bool fetched = refresh_index(s, true);
+      all_fetched = all_fetched && fetched;
+      load_index(index_dir(s), "\x01");
+      if (!a.json_out && fetched) std::cout << "index " << s.name << (git_index(s.source) ? " is up to date\n" : " is a folder: read as it is\n");
     }
-  if (a.json_out) print_json({{"updated", true}});
-  return 0;
+  if (a.json_out) print_json({{"updated", all_fetched}});
+  return all_fetched ? 0 : 1;  // an update asked for that couldn't fetch says so in its exit code
 }
 
 std::string lower_text(std::string s) {
