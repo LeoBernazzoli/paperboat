@@ -1775,6 +1775,10 @@ TEST_CASE("a .pbpkg is refused when it is too big, has a member twice, a fifo or
     CHECK(packages_installed().empty());
   };
   refused(make("twice", "add('a.txt', b'1')\nadd('a.txt', b'2')\n"), "a.txt twice");
+  // review of pb#275: one path spelled two ways is still twice; and a cap on how many members there are
+  refused(make("twice-slashes", "add('tk/x.txt', b'1')\nadd('tk//x.txt', b'2')\n"), "tk/x.txt twice");
+  refused(make("twice-dot", "add('tk/x.txt', b'1')\nadd('tk/./x.txt', b'2')\n"), "tk/x.txt twice");
+  refused(make("many", "for i in range(10): add('f%d.txt' % i, b'x')\n"), "more than 5 members", {{"PAPERBOAT_UNPACK_MAX_MEMBERS", "5"}});
   refused(make("fifo", "add('pipe', type=tarfile.FIFOTYPE)\n"), "a fifo");
   refused(make("device", "add('dev', type=tarfile.CHRTYPE)\n"), "a device");
   refused(make("big", "add('big.bin', b'0' * 5000)\n"), "bigger than", {{"PAPERBOAT_UNPACK_LIMIT", "4096"}});
