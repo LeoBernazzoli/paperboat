@@ -1885,3 +1885,67 @@ TEST_CASE("package update: a .pbpkg doesn't update, and a version another packag
   REQUIRE(cli({"package", "remove", "upfile"}).ok());
   remove_app("demo");
 }
+
+// ── package make (pb#255): a package from your own files; each installer says which files it takes ──
+
+TEST_CASE("package make: your files grouped by the kind that takes them, a manifest that installs", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path mine = kHome / "my-work", to = kHome / "made-pkgs";
+  fs::remove_all(to);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  std::ofstream(mine / "b.kit") << "two\n";
+  std::ofstream(mine / "tiny.runtime.toml") << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                                               "[native]\nrequires = \"sh\"\n";
+  auto r = cli({"package", "make", "mytools", (mine / "a.kit").string(), (mine / "b.kit").string(), (mine / "tiny.runtime.toml").string(),
+                "--to", to.string(), "--license", "MIT"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const fs::path pkg = to / "mytools";
+  CHECK(fs::exists(pkg / "demo-kit" / "a.kit"));
+  CHECK(fs::exists(pkg / "demo-kit" / "b.kit"));
+  CHECK(fs::exists(pkg / "runtimes" / "tiny.runtime.toml"));
+  CHECK(fs::exists(mine / "a.kit"));  // copied, never moved
+  const auto j = json::parse(cli({"package", "info", "--from", pkg.string(), "--json"}).stdout_text);
+  CHECK(j["version"] == "0.1.0");
+  CHECK(j["license"] == "MIT");
+  REQUIRE(j["addons"].size() == 2);
+  CHECK(j["addons"][0]["kind"] == "demo-kit");
+  CHECK(j["addons"][0]["name"] == "mytools");
+  CHECK(j["addons"][1]["kind"] == "runtime");
+  CHECK(j["addons"][1]["name"] == "tinyrt");
+
+  r = cli({"package", "install", "--from", pkg.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install mytools --path " + (pkg / "demo-kit").string()));
+  CHECK(fs::exists(kHome / "runtimes" / "tinyrt"));
+  REQUIRE(cli({"package", "remove", "mytools"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package make refuses what no installer takes, a file two take, and a folder that is there", "[cli][package-install]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path mine = kHome / "my-work2", to = kHome / "made-pkgs2";
+  fs::remove_all(to);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  std::ofstream(mine / "notes.xyz") << "?\n";
+  auto r = cli({"package", "make", "p", (mine / "notes.xyz").string(), "--to", to.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no installed app or runtime makes an add-on of notes.xyz"));
+  CHECK(cli({"package", "make", "p", "--to", to.string()}).exit_code == 2);  // no files
+  CHECK(cli({"package", "make", "p", mine.string(), "--to", to.string()}).exit_code == 2);  // a folder: name the files
+  // a second app that takes .kit files too
+  fake_app("other", "1.0.0", "other-kit");
+  std::ofstream(kHome / "apps" / "other" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  r = cli({"package", "make", "p", (mine / "a.kit").string(), "--to", to.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("both demo-kit and other-kit"));
+  remove_app("other");
+  REQUIRE(cli({"package", "make", "p", (mine / "a.kit").string(), "--to", to.string()}).ok());
+  CHECK(cli({"package", "make", "p", (mine / "a.kit").string(), "--to", to.string()}).exit_code == 2);  // never over one that is there
+  remove_app("demo");
+}

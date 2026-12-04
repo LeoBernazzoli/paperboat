@@ -313,6 +313,29 @@ Making a package: ``package new`` and ``package pack``
    paperboat package pack ~/src/mytools [--to ~/out]   # ~/out/mytools-0.1.0.pbpkg, one file to share
    paperboat package install --from mytools-0.1.0.pbpkg
 
+``package make`` makes a package from your own files (a user package):
+
+.. code-block:: text
+
+   paperboat package make mytools a.kit b.kit tiny.runtime.toml [--to ~/src] [--license MIT]
+
+Each file goes to the kind whose installer takes files ending that way. An app says so with
+``make = [".kit"]`` in its ``addons.toml``, and the platform's ``kinds.toml`` gives ``runtime``
+``.runtime.toml``, so Paperboat itself knows no file types. The files of one kind become one add-on,
+a folder named after the kind (``mytools/demo-kit/a.kit``). A runtime manifest is an add-on of its
+own, named after its runtime.
+
+``make`` copies the files and never moves them. It writes the manifest at ``0.1.0``, with
+``--license`` if given. It refuses:
+
+- a file no installed app or runtime takes;
+- a file two kinds take;
+- a folder (name its files);
+- a package folder that is already there.
+
+An installer that needs its files laid out differently (a Julia package's ``src/``) does that when it
+installs the add-on.
+
 ``package new`` writes a manifest at version ``0.1.0``, with a commented ``[[addon]]`` to fill in.
 It never writes over a folder that is already there.
 

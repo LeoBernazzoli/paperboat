@@ -148,7 +148,7 @@ struct Args {
   std::string arg(std::size_t i) const { return i < pos.size() ? pos[i] : ""; }
 };
 
-const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to"};
+const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to"};
 
 // The longest registered name (or alias) the words start with; the rest are its arguments.
 Args parse(int argc, char** argv) {
@@ -1596,6 +1596,7 @@ struct KindHandler {
   std::string via;             // the platform's own (kinds.toml): app or runtime
   fs::path cli;                // an app's kind: the program its install, remove and list run
   std::vector<std::string> install, remove, list;
+  std::vector<std::string> make;  // the file name endings `package make` turns into this kind's add-ons (".kit")
 };
 
 std::vector<std::string> argv_of(const toml::table& h, const char* key) {
@@ -1635,7 +1636,7 @@ std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::
       k.after = h["after"].value_or(std::string());
       k.via = h["via"].value_or(std::string());
       if (!k.via.empty() && (!platform || (k.via != "app" && k.via != "runtime"))) throw std::runtime_error("via is the platform's own: app or runtime");
-      k.cli = cli, k.install = argv_of(h, "install"), k.remove = argv_of(h, "remove"), k.list = argv_of(h, "list");
+      k.cli = cli, k.install = argv_of(h, "install"), k.remove = argv_of(h, "remove"), k.list = argv_of(h, "list"), k.make = argv_of(h, "make");
       file.push_back(std::move(k));
     }
     for (auto& h : file) add(std::move(h));
@@ -2329,6 +2330,74 @@ int package_new(Args& a) {
 
 // `package pack [<folder>] [--to <folder>]`: the package checked (its manifest, every path source there, no link out)
 // and written as <name>-<version>.pbpkg. A version is packed once: a change is a new version.
+// `package make <name> <file>… [--to <folder>] [--license <spdx>]` (a user package, RFC §6.5): each file goes to the
+// kind whose installer says it takes files ending so (`make` in its addons.toml, or the platform's kinds.toml). Files of
+// one kind become one add-on, a folder named after the kind; a runtime manifest is an add-on of its own. The files are
+// copied, never moved, into <folder>/<name>/ with a manifest at 0.1.0.
+int package_make(Args& a) {
+  const std::string name = need_arg(a, "package name");
+  const std::vector<std::string> files(a.pos.begin() + 1, a.pos.end());
+  if (files.empty()) throw Failure("which files? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
+  const auto kinds = declared_kinds();
+  std::map<std::string, std::vector<fs::path>> by_kind;
+  std::error_code ec;
+  for (const auto& f : files) {
+    if (fs::is_directory(f, ec)) throw Failure(f + " is a folder: name the files in it", 2);
+    if (!fs::is_regular_file(f, ec)) throw Failure("no file " + f, 2);
+    const std::string base = fs::path(f).filename().string();
+    std::set<std::string> takers;
+    for (const auto& k : kinds)
+      for (const auto& end : k.make)
+        if (!end.empty() && base.ends_with(end)) takers.insert(k.kind);
+    if (takers.empty()) throw Failure("no installed app or runtime makes an add-on of " + base + " · paperboat addon kinds", 2);
+    if (takers.size() > 1) throw Failure(base + " is taken by both " + *takers.begin() + " and " + *std::next(takers.begin()) + ": make it with one of them only", 2);
+    by_kind[*takers.begin()].push_back(fs::absolute(f));
+  }
+  const fs::path dir = fs::absolute(a.get("--to", ".")) / name;
+  std::string text = "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
+                     "# page). Try it with `paperboat package install --from " + dir.string() + "`; share it with `paperboat package pack`.\n"
+                     "paperboat-package = 1\n\n[package]\nname        = \"" + name + "\"\nversion     = \"0.1.0\"\n";
+  text += a.has("--license") ? "license     = \"" + a.get("--license") + "\"\n" : "# license   = \"MIT\"\n";
+  std::vector<std::pair<fs::path, fs::path>> copies;  // from, to (inside the package)
+  for (const auto& [kind, paths] : by_kind) {
+    const KindHandler& h = the_handler(kinds, kind);
+    if (h.via == "runtime") {  // each manifest its own add-on, named as it names its runtime
+      for (const auto& f : paths) {
+        Manifest m;
+        try {
+          m = load_manifest(f);
+        } catch (const ManifestError& e) {
+          throw Failure(std::string("not a runtime: ") + e.what(), 2);
+        }
+        const fs::path rel = fs::path("runtimes") / f.filename();
+        text += "\n[[addon]]\nkind   = \"" + kind + "\"\nname   = \"" + m.name + "\"\nsource = { path = \"" + rel.generic_string() + "\" }\n";
+        copies.emplace_back(f, rel);
+      }
+      continue;
+    }
+    text += "\n[[addon]]\nkind   = \"" + kind + "\"\nname   = \"" + name + "\"\nsource = { path = \"" + kind + "\" }\n";
+    for (const auto& f : paths) copies.emplace_back(f, fs::path(kind) / f.filename());
+  }
+  try {
+    parse_package(text);
+  } catch (const PackageError& e) {
+    throw Failure(std::string("can't make that package: ") + e.what(), 2);
+  }
+  if (fs::exists(dir, ec)) throw Failure(dir.string() + " is there already", 2);
+  for (const auto& [from, to] : copies) {
+    if (fs::exists(dir / to, ec)) throw Failure(to.filename().string() + " is named twice", 2);
+    fs::create_directories((dir / to).parent_path());
+    fs::copy_file(from, dir / to);
+  }
+  std::ofstream(dir / "paperboat-package.toml") << text;
+  if (a.json_out) return print_json({{"name", name}, {"folder", dir.string()}, {"files", copies.size()}}), 0;
+  std::cout << "made " << dir.string() << ": ";
+  bool first = true;
+  for (const auto& [kind, paths] : by_kind) std::cout << (first ? "" : ", ") << kind << " (" << paths.size() << (paths.size() == 1 ? " file)" : " files)"), first = false;
+  std::cout << "\n";
+  return 0;
+}
+
 int package_pack(Args& a) {
   const fs::path dir = fs::absolute(a.arg(0).empty() ? "." : a.arg(0));
   const PackageManifest p = package_from(dir.string());
@@ -3310,7 +3379,7 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune},
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},
-      {"package.doctor", package_doctor}, {"package.new", package_new}, {"package.update", package_update}, {"package.pack", package_pack},
+      {"package.doctor", package_doctor}, {"package.new", package_new}, {"package.make", package_make}, {"package.update", package_update}, {"package.pack", package_pack},
       {"package.folders", package_folders}, {"package.search", package_search}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},
       {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon},
       {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};

@@ -239,6 +239,13 @@ desc = "Start a Paperboat package: a folder with its manifest"
 group = "Packages"
 
 [[command]]
+id = "package.make"
+name = "package make"
+args = "<name> <file>… [--to <folder>] [--license <spdx>]"
+desc = "Make a package from your own files: each to the kind that takes it"
+group = "Packages"
+
+[[command]]
 id = "package.pack"
 name = "package pack"
 args = "[<folder>] [--to <folder>]"
