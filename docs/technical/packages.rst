@@ -25,12 +25,16 @@ Range                   Fits
 ``<1.2.3``              older than 1.2.3
 ``1.2.3``               exactly 1.2.3 (``=1.2.3`` too)
 ``*``                   any version
-``>=0.2.0, <0.5.0``     every part joined by commas fits
+``>=0.2.0 <0.5.0``      every part fits; spaces or commas separate them (``>=0.2.0, <0.5.0``)
 (none)                  any version
 ======================  ====================================================================
 
-- A version is read by its first three numbers. A leading ``v`` (a tag) and anything after the
-  numbers (``0.1.0-beta.19``) are ignored.
+- A version in a range is three numbers, each up to nine digits, with an optional leading ``v`` and
+  an optional ``-`` or ``+`` suffix (``1.0.0-beta.2``, ``1.0.0+build.7``). The suffix is read and
+  ignored. Only spaces and tabs separate the parts. A newline, a no-break space, a sign (``-1.0.0``)
+  or any other text makes the range one the rule can't read.
+- A version being tested is read by its first three numbers. A leading ``v`` (a tag) and anything
+  after the numbers (``0.1.0-beta.19``) are ignored.
 - A version that isn't one (``dev``, a checkout, no version at all) fits every range.
-- A range the rule can't read (``latest``, ``~1.2.3``, an empty part) fits nothing, so an install
+- A range the rule can't read (``latest``, ``~1.2.3``, ``1.0.0abc``, an empty part) fits nothing, so an install
   that asks for one fails and says why rather than guessing.

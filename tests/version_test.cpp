@@ -17,10 +17,19 @@ TEST_CASE("fits: every case of the shared table", "[version]") {
   }
 }
 
+TEST_CASE("valid_version: a whole version, strictly (a package's own, a pinned registry version)", "[version]") {
+  for (const char* v : {"1.2.3", "v1.2.3", "0.1.0-beta.19", "1.0.0+build.7", "999999999.0.0"}) CHECK(paperboat::valid_version(v));
+  for (const char* v : {"", "latest", "1.2", "1.2.3.4", "1.0.0/../../etc", "1.0.0 ", " 1.0.0", "-1.0.0", "1.0.0-", "1000000000.0.0",
+                        "1.0.0\n", "^1.0.0", "1.0.0,"})
+    CHECK_FALSE(paperboat::valid_version(v));
+}
+
 TEST_CASE("valid_range: what fits() can read", "[version]") {
   CHECK(paperboat::valid_range(""));
   CHECK(paperboat::valid_range("^0.3.1"));
   CHECK(paperboat::valid_range(">=0.2.0, <0.5.0"));
   CHECK_FALSE(paperboat::valid_range("latest"));
   CHECK_FALSE(paperboat::valid_range(">=0.2.0,"));
+  CHECK(paperboat::valid_range(">=1.0.0 <2.0.0"));
+  CHECK_FALSE(paperboat::valid_range(">=1.0.0 junk"));
 }
