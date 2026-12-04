@@ -86,4 +86,6 @@ bool fits(std::string_view version, std::string_view range) {
 
 bool valid_range(std::string_view range) { return read_range(range).has_value(); }
 
+bool valid_version(std::string_view version) { return read_version(version).has_value(); }
+
 }  // namespace paperboat

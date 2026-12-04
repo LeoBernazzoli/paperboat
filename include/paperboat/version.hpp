@@ -15,4 +15,7 @@ bool fits(std::string_view version, std::string_view range);
 // Whether fits() can read `range` (the empty range is any version).
 bool valid_range(std::string_view range);
 
+// Whether `version` is one: three numbers, optionally a leading v and a suffix (1.2.3, v1.2.3, 0.1.0-beta.19).
+bool valid_version(std::string_view version);
+
 }  // namespace paperboat

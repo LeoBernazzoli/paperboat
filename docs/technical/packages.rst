@@ -6,6 +6,75 @@ A Paperboat package is the one thing you install: a folder or repository with a
 Simplicial toolkit, a Julia package, a Modelica library, …). The design is pb#252. This page grows with
 each phase, and describes only what has shipped.
 
+The package manifest
+--------------------
+
+``paperboat-package.toml`` sits at the root of the package's folder or repository. Two worked
+examples are in ``tests/data/packages/``. ``optimization`` adds a Julia package and a Simplicial
+toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
+
+.. code-block:: toml
+
+   paperboat-package = 1                 # the format version
+
+   [package]
+   name        = "optimization"          # a-z, 0-9 and -, unique in an index
+   version     = "0.2.0"                 # a published version never changes
+   label       = "Optimization"
+   description = "Solver blocks for Simplicial and JulixOptim for Julia"
+   license     = "GPL-3.0-only"          # SPDX
+   publisher   = "paperboatlab"
+   repo        = "https://github.com/paperboatlab/paperboat-package-optimization"
+   paperboat   = ">=0.3.0"               # the Paperboat it needs
+
+   [dependencies]                        # other packages, by range
+   # control = "^0.3.0"
+
+   [[addon]]
+   kind     = "toolkit"                  # whichever installed app or runtime declares it installs it
+   name     = "optimization"
+   source   = { git = "https://github.com/paperboatlab/simplicial-toolkit-optimization.git", tag = "v0.1.1", commit = "4fb48b07af4a0797471ce548675a433bfa3111fd" }
+   provides = ["lp", "nlp", "qp"]        # block types, modules, libraries: what files can ask for
+   host     = ">=0.1.0"                  # the range of the declaring app's or runtime's version
+
+``[package]``
+   ``name`` and ``version`` are required. The rest are optional.
+
+``[dependencies]``
+   Other packages, each with a range read by the version rule below. A package with no add-ons and
+   only dependencies is a bundle.
+
+``[[addon]]``
+   ``kind``, ``name`` and ``source`` are required.
+
+   - ``kind`` is matched against the kinds installed apps and runtimes declare, so a new app brings
+     new kinds without a change to Paperboat.
+   - ``provides``: what the add-on provides (block types, modules, libraries).
+   - ``host``: a version range over the app or runtime that declares the kind.
+   - ``optional = true``: the add-on may fail without failing the package.
+   - An add-on is unique by kind and name within a package.
+
+``source``
+   Always pinned, in exactly one of five forms:
+
+   - ``{ git, commit, tag? }``: a full 40-character commit (a tag can move);
+   - ``{ url, sha256 }``: an https archive and its SHA-256;
+   - ``{ path }``: inside the package, relative, never ``..``;
+   - ``{ registry, version }``: the ecosystem's own registry (General, PyPI, the OpenModelica index) at
+     one version;
+   - ``{ store, artifact, platforms? }``: a paid artifact (see below).
+
+**Paid fields.** ``package.entitlement`` (``publisher/product``, one or a list), ``package.editions``,
+an add-on's ``edition`` and ``store`` sources are read and checked now. They do nothing until paid
+packages are switched on (pb#262). A gated add-on (a store source or an edition) needs
+``package.entitlement``.
+
+**What is refused.** Paperboat refuses an unknown key (a typo, or a newer format), an unpinned
+source, a path that leaves the package, a range the version rule can't read, a package that depends
+on itself, and an add-on listed twice. The error names the key: ``addon[1].source.commit: missing``.
+There is no key for scripts: installing an add-on runs only the installer of the app or runtime
+that declares its kind.
+
 The version rule
 ----------------
 
