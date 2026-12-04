@@ -150,9 +150,9 @@ Packages
    * - ``package list <runtime> --project <dir>``
      - A project's packages
    * - ``package add <runtime> <package>[@<version>] --project <dir>``
-     - Add a package to a project (Julia: or a git URL)
+     - Add a package to a project (Julia: or a git URL); the new form is ``addon add``
    * - ``package remove <runtime> <package> --project <dir>``
-     - Remove a package from a project
+     - Remove a package from a project; the new form is ``addon remove``
    * - ``package folders [<runtime>]``
      - The folders that have packages
    * - ``package search julia <name> [--refresh]``
@@ -161,6 +161,8 @@ Packages
      - A Paperboat package's add-ons, or a package in Julia's General registry
    * - ``package install --from <folder> --dry-run``
      - Plan a Paperboat package's install: where each add-on goes (:doc:`../technical/packages`)
+   * - ``package doctor [--fix]``
+     - Check that every add-on is where its record says; ``--fix`` makes them agree
    * - ``addon kinds``
      - The add-on kinds installed apps and runtimes take, and where each goes
    * - ``addon add <kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>] [--project <dir>]``

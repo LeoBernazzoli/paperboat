@@ -1072,6 +1072,7 @@ fs::path handler_app(const std::string& kind) {
   // install copies the folder, so the test can see that what it was given was the source
   std::ofstream(app / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\n"
                                       << "[ \"$2\" = install ] && cp -r \"$5\" '" << (kHome / "demo-got").string() << "-'\"$3\"\n"
+                                      << "[ \"$2\" = list ] && cat '" << (kHome / "demo-list.json").string() << "'\n"
                                       << "[ \"$2\" = fail ] && exit 3\nexit 0\n";
   fs::permissions(app / "bin" / "demo", fs::perms::owner_all);
   fs::remove(log);
@@ -1271,4 +1272,123 @@ TEST_CASE("addon add runtime: a runtime.toml file joins the catalog; remove take
   std::ofstream(file) << "name = \"x\"\n";
   CHECK(cli({"addon", "add", "runtime", file.string()}).exit_code == 2);
   CHECK_FALSE(fs::exists(kHome / "runtimes" / "x"));
+}
+
+// ── doctor and the old words (pb#254) ──
+
+TEST_CASE("package doctor: the record against what each handler says is installed; --fix makes them agree", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "kept";
+  fs::create_directories(src);
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string()}).ok());  // recorded: kept
+  // the app says: kept and found are installed; its built-in one and one not installed don't count
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"kept","installed":true},{"name":"found","version":"0.2.0"},)"
+                                             R"({"name":"base","builtin":true,"installed":true},{"name":"other","installed":false}])";
+  auto r = cli({"package", "doctor", "--json"});
+  CHECK(r.exit_code == 1);
+  auto j = json::parse(r.stdout_text);
+  REQUIRE(j["problems"].size() == 1);
+  CHECK_THAT(j["problems"][0]["what"].get<std::string>(), ContainsSubstring("demo-kit found is installed but not recorded"));
+  CHECK_THAT(j["problems"][0]["fix"].get<std::string>(), ContainsSubstring("--fix"));
+
+  // the app no longer has kept: recorded but not installed
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"found","version":"0.2.0"}])";
+  j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  CHECK(j["problems"].size() == 2);
+
+  r = cli({"package", "doctor", "--fix"});
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("adopted demo-kit found"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("dropped demo-kit kept"));
+  const auto rows = addons();
+  REQUIRE(rows.size() == 1);
+  CHECK(rows[0]["name"] == "found");
+  CHECK(rows[0]["owner"] == "loose");
+  r = cli({"package", "doctor"});
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Nothing to fix"));
+  REQUIRE(cli({"addon", "remove", "demo-kit", "found"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package doctor: kinds two apps declare, a bad addons.toml, a record nothing takes, a runtime folder", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "kept";
+  fs::create_directories(src);
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"kept"}])";
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string()}).ok());
+  fake_app("other", "1.0.0", "demo-kit");  // a second app declaring the same kind
+  fake_app("broken", "1.0.0", "x");
+  std::ofstream(kHome / "apps" / "broken" / "addons.toml") << "handles = ['x']\n";
+  const fs::path rt = kHome / "runtimes" / "handmade";
+  fs::create_directories(rt);
+  std::ofstream(rt / "runtime.toml") << "name = \"handmade\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n[native]\nrequires = \"sh\"\n";
+  auto j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  std::string all;
+  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + "\n";
+  CHECK_THAT(all, ContainsSubstring("demo-kit is declared by both app demo and app other"));
+  CHECK_THAT(all, ContainsSubstring("broken"));
+  CHECK_THAT(all, ContainsSubstring("runtime handmade is installed but not recorded"));
+  remove_app("other");
+  remove_app("broken");
+  // the app that took the kind is gone: its record has nothing behind it
+  remove_app("demo");
+  j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  all.clear();
+  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + "\n";
+  CHECK_THAT(all, ContainsSubstring("nothing takes demo-kit"));
+  REQUIRE(cli({"package", "doctor", "--fix"}).ok());
+  CHECK(addons("demo-kit").empty());
+  CHECK(addons("runtime")[0]["name"] == "handmade");  // adopted, never deleted
+  CHECK(fs::exists(rt / "runtime.toml"));
+  REQUIRE(cli({"addon", "remove", "runtime", "handmade"}).ok());
+}
+
+TEST_CASE("the old words still work and print the new form", "[cli][addon]") {
+  const auto r = cli({"package", "add", "julia", "Plots", "--project", (kHome / "no-such-project").string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat addon add julia-package Plots --project"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no project folder"));
+  const auto rm = cli({"package", "remove", "julia", "Plots", "--project", (kHome / "no-such-project").string()});
+  CHECK_THAT(rm.stderr_text, ContainsSubstring("paperboat addon remove julia-package Plots --project"));
+}
+
+TEST_CASE("package doctor --fix never drops what a skipped addons.toml or a package stands behind (review of pb#270)", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "kept";
+  fs::create_directories(src);
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"kept"}])";
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string()}).ok());
+  // a record a package brought (packages install from P3; written by hand here)
+  std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)
+      << "\n[[addon]]\nkind = 'demo-kit'\nname = 'from-package'\nowner = 'optimization'\nby = 'app demo'\nsource = 'https://example.org/x.git@v1'\n"
+         "commit = '0123456789abcdef0123456789abcdef01234567'\n";
+  const auto before = addons();
+  REQUIRE(before.size() == 2);
+  // the app's addons.toml goes bad: its kinds are unknown for now, never gone
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml") << "handles = ['x']\n";
+  auto r = cli({"package", "doctor", "--fix", "--json"});
+  CHECK(r.exit_code == 1);
+  auto j = json::parse(r.stdout_text);
+  CHECK(j["fixed"].empty());
+  std::string all;
+  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + "\n";
+  CHECK_THAT(all, ContainsSubstring("skipping"));
+  CHECK_THAT(all, ContainsSubstring("demo-kit kept is left as it is"));
+  CHECK(addons() == before);  // owner, source and commit as they were
+
+  // the handler is back, and doesn't list the package's add-on: reported, never dropped
+  handler_app("demo-kit");
+  j = json::parse(cli({"package", "doctor", "--fix", "--json"}).stdout_text);
+  all.clear();
+  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + "\n";
+  CHECK_THAT(all, ContainsSubstring("demo-kit from-package came with package optimization but is not installed"));
+  CHECK(addons().size() == 2);
+  // with its app gone altogether, the package's record still stays; the loose one goes
+  remove_app("demo");
+  REQUIRE(cli({"package", "doctor", "--fix"}).exit_code == 1);
+  const auto left = addons();
+  REQUIRE(left.size() == 1);
+  CHECK(left[0]["owner"] == "optimization");
+  fs::remove(kHome / "packages" / "installed.toml");
 }
