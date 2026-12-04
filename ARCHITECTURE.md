@@ -156,6 +156,9 @@ flowchart LR
   older, then `relaunch` (Electron's `app.relaunch()` + `app.quit()`), after a dialog naming what it ends (running
   instances; the apps' windows) with Restart now, When none run, Cancel. Back on the window, a CLI on disk newer than
   the Launcher (an update from the terminal) offers the same restart.
+- `kinds.toml`: the add-on kinds the platform installs itself (`app`, `runtime`); a runtime declares its own in
+  `[packages] kind`, an installed app in `<home>/apps/<app>/addons.toml`. `package install --dry-run` (`package_plan`
+  in `src/cli/main.cpp`) sends each add-on of a package to the one that declares its kind (pb#253).
 - `apps.toml`, `toolkits.toml`: the app and toolkit registries (Malachite, Julix; the five
   `simplicial-toolkit-*` repos), installed to `share/paperboat/`; `$PAPERBOAT_DATA_DIR` is searched
   first (tests, a private registry).

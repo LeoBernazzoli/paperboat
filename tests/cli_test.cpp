@@ -936,3 +936,102 @@ TEST_CASE("removing the package runs the CLI with each user's runtime dir", "[cl
   for (int i : {2, 3}) CHECK_THAT(lines[i], ContainsSubstring("-u other -- env HOME=" + home.string() + " /usr/bin/paperboat"));
   fs::remove_all(kHome);
 }
+
+// ── packages (pb#253): `package info --from` and `package install --from --dry-run` read a package and plan it ──
+
+namespace {
+
+const std::string kPackages = std::string(PAPERBOAT_SOURCE_DIR) + "/tests/data/packages/";
+
+// An installed app that declares the kinds it installs, as an app's release would ship its addons.toml.
+void fake_app(const std::string& name, const std::string& version, const std::string& kind) {
+  fs::create_directories(kHome / "apps" / name);
+  std::ofstream(kHome / "apps" / (name + ".toml")) << "version = \"" << version << "\"\nfrom = \"\"\n";
+  std::ofstream(kHome / "apps" / name / "addons.toml") << "[[handles]]\nkind = \"" << kind << "\"\nlabel = \"" << name << " toolkits\"\n";
+}
+void remove_app(const std::string& name) {
+  fs::remove_all(kHome / "apps" / name);
+  fs::remove(kHome / "apps" / (name + ".toml"));
+}
+const json& addon(const json& plan, const std::string& name) {
+  for (const auto& a : plan["addons"])
+    if (a["name"] == name) return a;
+  throw std::runtime_error("no add-on " + name + " in the plan");
+}
+
+}  // namespace
+
+TEST_CASE("package info --from reads a package's manifest", "[cli][package]") {
+  const auto r = cli({"package", "info", "--from", kPackages + "optimization", "--json"});
+  REQUIRE(r.ok());
+  const auto j = json::parse(r.stdout_text);
+  CHECK(j["name"] == "optimization");
+  CHECK(j["addons"].size() == 2);
+  CHECK(j["paid"] == false);
+  const auto text = cli({"package", "info", "--from", kPackages + "optimization"});
+  CHECK_THAT(text.stdout_text, ContainsSubstring("optimization 0.2.0"));
+  CHECK_THAT(text.stdout_text, ContainsSubstring("toolkit"));
+  CHECK_THAT(text.stdout_text, ContainsSubstring("JulixOptim"));
+}
+
+TEST_CASE("package install --dry-run: each add-on goes to whoever declares its kind, or waits", "[cli][package]") {
+  // no app takes toolkits: that add-on waits; the julia runtime declares julia-package in its runtime.toml
+  auto j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
+  CHECK(j["ok"] == true);
+  CHECK(j["dry_run"] == true);
+  CHECK(addon(j, "JulixOptim")["state"] == "install");
+  CHECK(addon(j, "JulixOptim")["handler"]["by"] == "runtime julia");
+  CHECK(addon(j, "optimization")["state"] == "pending");
+  CHECK(addon(j, "optimization")["handler"].is_null());
+
+  // an installed app that declares toolkits takes it, within the add-on's host range
+  fake_app("demo", "0.1.6", "toolkit");
+  j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
+  CHECK(addon(j, "optimization")["state"] == "install");
+  CHECK(addon(j, "optimization")["handler"]["by"] == "app demo");
+  const auto text = cli({"package", "install", "--from", kPackages + "optimization", "--dry-run"});
+  CHECK(text.ok());
+  CHECK_THAT(text.stdout_text, ContainsSubstring("nothing is installed"));
+  CHECK_THAT(text.stdout_text, ContainsSubstring("demo toolkits"));
+
+  // too old for the add-on's host range: incompatible
+  fake_app("demo", "0.0.9", "toolkit");
+  j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
+  CHECK(addon(j, "optimization")["state"] == "incompatible");
+
+  // two installed apps declaring one kind: a conflict, never both
+  fake_app("demo", "0.1.6", "toolkit");
+  fake_app("other", "1.0.0", "toolkit");
+  j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
+  CHECK(addon(j, "optimization")["state"] == "conflict");
+  remove_app("other");
+  remove_app("demo");
+}
+
+TEST_CASE("package install --dry-run: the platform's kinds, paid add-ons and Paperboat's own range", "[cli][package]") {
+  const auto r = cli({"package", "install", "--from", kPackages + "patio", "--dry-run", "--json"});
+  const auto j = json::parse(r.stdout_text);
+  CHECK(addon(j, "patio")["handler"]["by"] == "paperboat");     // app: kinds.toml
+  CHECK(addon(j, "ros2")["handler"]["by"] == "paperboat");      // runtime: kinds.toml
+  CHECK(addon(j, "PatioROS")["handler"]["by"] == "runtime omc");  // modelica-library: omc's runtime.toml
+  CHECK(addon(j, "ros2-pro")["state"] == "unlicensed");         // paid packages aren't switched on (pb#262)
+  CHECK(j["dependencies"][0]["name"] == "optimization");
+  // patio needs Paperboat >=0.4.0: the plan says so and fails
+  CHECK(j["ok"] == false);
+  CHECK_THAT(j["problems"][0].get<std::string>(), ContainsSubstring(">=0.4.0"));
+  CHECK(r.exit_code == 1);
+}
+
+TEST_CASE("package install: only --dry-run in this version; a bad manifest names its key", "[cli][package]") {
+  const auto r = cli({"package", "install", "--from", kPackages + "optimization"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("--dry-run"));
+  const fs::path bad = kHome / "bad-package";
+  fs::create_directories(bad);
+  std::ofstream(bad / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"b\"\nversion = \"1.0.0\"\n"
+                                                    "[[addon]]\nkind = \"toolkit\"\nname = \"x\"\nsource = { git = \"https://example.org/x.git\" }\n";
+  const auto b = cli({"package", "info", "--from", bad.string()});
+  CHECK(b.exit_code == 2);
+  CHECK_THAT(b.stderr_text, ContainsSubstring("addon[0].source.commit: missing"));
+  CHECK_THAT(cli({"package", "info", "--from", (kHome / "nowhere").string()}).stderr_text, ContainsSubstring("no paperboat-package.toml"));
+}

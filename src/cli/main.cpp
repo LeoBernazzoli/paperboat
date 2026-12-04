@@ -17,8 +17,10 @@
 #include "paperboat/catalog.hpp"
 #include "paperboat/control.hpp"
 #include "paperboat/manifest.hpp"
+#include "paperboat/package.hpp"
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
+#include "paperboat/version.hpp"
 #include "update.hpp"
 
 #include <nlohmann/json.hpp>
@@ -1568,7 +1570,120 @@ json fetch_julia_package(const std::string& name, const std::string& uuid, const
   return out;
 }
 
+// ── Paperboat packages (pb#252; P1 pb#253): a package's manifest, and the plan of its install. Each add-on goes to
+// the one installed thing that declares its kind: the platform's kinds.toml, a runtime's [packages] kind, an installed
+// app's addons.toml. Nothing here names a kind or an app. Installing comes with pb#255: this only plans (--dry-run). ──
+
+struct KindHandler {
+  std::string kind, label, by, version;
+};
+
+std::vector<KindHandler> declared_kinds() {
+  std::vector<KindHandler> out;
+  const auto add = [&](KindHandler h) {
+    if (std::ranges::none_of(out, [&](const KindHandler& o) { return o.kind == h.kind && o.by == h.by; })) out.push_back(std::move(h));
+  };
+  const auto handles = [&](const toml::table& t, const std::string& by, const std::string& version, const std::string& label) {
+    for (const auto& h : entries(t, "handles"))
+      if (const std::string kind = h["kind"].value_or(std::string()); !kind.empty()) add({kind, h["label"].value_or(label), by, version});
+  };
+  handles(load_toml("kinds.toml"), "paperboat", PAPERBOAT_VERSION, "Paperboat");
+  const Catalog catalog = default_catalog();
+  for (const Manifest& m : catalog.all())  // one entry per runtime: its first manifest (the catalog's order)
+    if (m.packages && !m.packages->kind.empty()) add({m.packages->kind, m.name + " " + m.version + " runtime", "runtime " + m.name, m.version});
+  std::error_code ec;
+  for (const auto& d : fs::directory_iterator(paths::home() / "apps", ec)) {
+    const fs::path file = d.path() / "addons.toml";
+    if (!fs::is_regular_file(file, ec)) continue;
+    const std::string app = d.path().filename().string();
+    const json i = installed(app);
+    try {
+      handles(toml::parse_file(file.string()), "app " + app, i.is_null() ? "" : i["version"].get<std::string>(), app);
+    } catch (const std::exception& e) {
+      std::cerr << "paperboat: skipping " << file.string() << ": " << e.what() << "\n";
+    }
+  }
+  return out;
+}
+
+PackageManifest package_from(const std::string& from) {
+  const fs::path file = fs::path(from).filename() == "paperboat-package.toml" ? fs::path(from) : fs::path(from) / "paperboat-package.toml";
+  std::error_code ec;
+  if (!fs::is_regular_file(file, ec)) throw Failure("no paperboat-package.toml in " + from, 2);
+  try {
+    return load_package(file);
+  } catch (const PackageError& e) {
+    throw Failure(e.what(), 2);
+  }
+}
+
+// What installing would do, add-on by add-on: install (to its handler), pending (no installed app or runtime takes its
+// kind: it waits), incompatible (the handler's version is out of the add-on's host range), conflict (two declare the
+// kind) or unlicensed (a paid add-on: not switched on until pb#262). `ok`: nothing stops the rest from installing.
+json package_plan(const PackageManifest& p) {
+  const auto kinds = declared_kinds();
+  json addons = json::array(), problems = json::array(), deps = json::array();
+  if (!fits(PAPERBOAT_VERSION, p.paperboat)) problems.push_back(p.name + " needs Paperboat " + p.paperboat + "; this is " + PAPERBOAT_VERSION);
+  for (const Addon& a : p.addons) {
+    std::vector<const KindHandler*> by;
+    for (const auto& k : kinds)
+      if (k.kind == a.kind) by.push_back(&k);
+    json x = {{"kind", a.kind}, {"name", a.name}, {"source", a.source.type}, {"optional", a.optional}, {"handler", nullptr}};
+    if (by.size() == 1) x["handler"] = {{"by", by[0]->by}, {"label", by[0]->label}, {"version", by[0]->version}};
+    std::string state, why;
+    if (a.source.type == "store" || !a.edition.empty()) state = "unlicensed", why = "a paid add-on: paid packages aren't switched on yet (pb#262)";
+    else if (by.size() > 1) state = "conflict", why = a.kind + " is declared by both " + by[0]->by + " and " + by[1]->by + ": one of them must go";
+    else if (by.empty()) state = "pending", why = "waits for an app or runtime that takes " + a.kind;
+    else if (!fits(by[0]->version, a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
+    else state = "install", why = "→ " + by[0]->label;
+    if (!a.optional && (state == "conflict" || state == "incompatible")) problems.push_back(a.kind + " " + a.name + ": " + why);
+    x["state"] = state, x["why"] = why;
+    addons.push_back(std::move(x));
+  }
+  for (const auto& [name, range] : p.dependencies) deps.push_back({{"name", name}, {"range", range}});
+  return {{"dry_run", true}, {"ok", problems.empty()}, {"package", to_json(p)}, {"addons", addons}, {"dependencies", deps}, {"problems", problems}};
+}
+
+int package_manifest_info(Args& a) {
+  const PackageManifest p = package_from(a.get("--from"));
+  if (a.json_out) return print_json(to_json(p)), 0;
+  std::cout << p.name << " " << p.version << (p.label.empty() ? "" : "  " + p.label) << "\n";
+  if (!p.description.empty()) std::cout << p.description << "\n";
+  std::cout << "licence " << (p.license.empty() ? "(none)" : p.license) << (p.publisher.empty() ? "" : " · publisher " + p.publisher)
+            << (p.paperboat.empty() ? "" : " · Paperboat " + p.paperboat) << "\n";
+  std::cout << (p.addons.empty() ? "no add-ons" : "add-ons:") << "\n";
+  for (const Addon& x : p.addons) {
+    const auto& s = x.source;
+    const std::string where = s.type == "git" ? "git " + (s.tag.empty() ? s.commit.substr(0, 7) : s.tag) : s.type == "url" ? "archive" : s.type == "path" ? s.path
+                              : s.type == "registry" ? s.registry + " " + s.version : "store";
+    std::cout << "  " << std::left << std::setw(18) << x.kind << std::setw(18) << x.name << where << (x.optional ? " · optional" : "")
+              << (x.edition.empty() ? "" : " · " + x.edition + " edition") << "\n";
+  }
+  for (const auto& [name, range] : p.dependencies) std::cout << "needs " << name << " " << range << "\n";
+  if (p.paid()) std::cout << "paid: " << p.entitlement[0] << " (not switched on yet, pb#262)\n";
+  std::cout << "\nplan it: paperboat package install --from " << a.get("--from") << " --dry-run\n";
+  return 0;
+}
+
+int package_install(Args& a) {
+  if (!a.has("--from")) throw Failure("which package? paperboat package install --from <folder> --dry-run (the index comes with pb#256)", 2);
+  if (!a.has("--dry-run")) throw Failure("this paperboat only plans an install: add --dry-run (installing comes with pb#255)", 2);
+  const PackageManifest p = package_from(a.get("--from"));
+  const json plan = package_plan(p);
+  const int code = plan["ok"].get<bool>() ? 0 : 1;
+  if (a.json_out) return print_json(plan), code;
+  std::cout << p.name << " " << p.version << ": the plan (a dry run: nothing is installed)\n";
+  for (const auto& x : plan["addons"])
+    std::cout << "  " << std::left << std::setw(18) << x["kind"].get<std::string>() << std::setw(18) << x["name"].get<std::string>()
+              << std::setw(14) << x["state"].get<std::string>() << x["why"].get<std::string>() << "\n";
+  for (const auto& d : plan["dependencies"])
+    std::cout << "needs " << d["name"].get<std::string>() << " " << d["range"].get<std::string>() << " (resolved when packages install, pb#255)\n";
+  for (const auto& pr : plan["problems"]) std::cerr << "problem: " << pr.get<std::string>() << "\n";
+  return code;
+}
+
 int package_info(Args& a) {
+  if (a.has("--from")) return package_manifest_info(a);  // a Paperboat package; else Julia's General, until pb#254
   julia_only(need_arg(a, "runtime"));
   const std::string want = a.arg(1);
   if (want.empty()) throw Failure("which package? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
@@ -2048,7 +2163,7 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune},
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return packages(a, "list"); }},
       {"package.add", [](Args& a) { return packages(a, "add"); }}, {"package.remove", [](Args& a) { return packages(a, "remove"); }},
-      {"package.folders", package_folders}, {"package.search", package_search}, {"package.info", package_info},
+      {"package.folders", package_folders}, {"package.search", package_search}, {"package.info", package_info}, {"package.install", package_install},
       {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon},
       {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};
   return h;
