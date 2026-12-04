@@ -325,14 +325,25 @@ was fetched ("offline: using the cache from …"), and the network isn't tried a
 
 ``package install <name>[@<range>]`` installs from the indexes:
 
-- the newest version in the range (the version rule), from the first index in the list that has one;
+- the newest version in the range (the version rule), across every index; when two indexes have the
+  same version, the first in the list wins;
 - pre-releases only with ``--pre``, or a range that names one;
-- every dependency that isn't installed yet, installed first from the indexes too;
-- if the package then fails, those dependencies are removed again;
-- an installed dependency must fit its range, or the install stops before anything is installed.
+- the whole plan first: every dependency that isn't installed yet, and theirs, each once (a diamond is
+  one node), chosen before anything is installed. An installed dependency, or one already in the
+  plan, must fit every range that asks for it, or nothing is installed;
+- then each in order, dependencies first. If one fails, every package this command installed is
+  removed again.
 
 The package is recorded as from its index (``index:<index> <name>@<version>``), and ``package update``
 looks there for a newer version.
+
+The entry each version was installed from is remembered (``<PAPERBOAT_HOME>/packages/index-seen.toml``,
+its SHA-256). An index that rewrites a version after it was installed (a force-push that changes its
+pins) never silently changes what is installed:
+
+- the installed one keeps its pins;
+- ``package update`` and ``package doctor`` say so;
+- installing that version again is refused unless ``--accept-rewrite`` is given.
 
 ``package search <text>`` lists the newest version of every package whose name, label, description or
 ``provides`` has the text. ``package provides <kind> <symbol>`` lists the packages with an add-on of

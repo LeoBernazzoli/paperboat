@@ -157,7 +157,7 @@ Packages
      - The folders that have packages
    * - ``package info --from <folder> | julia <package> [--refresh]``
      - A Paperboat package's add-ons, or a package in Julia's General registry
-   * - ``package install <name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--project <dir>] [--dry-run] [--pre]``
+   * - ``package install <name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--project <dir>] [--dry-run] [--pre] [--accept-rewrite]``
      - Install a Paperboat package: each add-on where its kind goes (:doc:`../technical/packages`)
    * - ``package update [<package>…] [--pre] [--dry-run] [--project <dir>]``
      - Update packages to the newer version where each came from
