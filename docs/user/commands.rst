@@ -159,8 +159,12 @@ Packages
      - Search Julia's General registry
    * - ``package info --from <folder> | julia <package> [--refresh]``
      - A Paperboat package's add-ons, or a package in Julia's General registry
-   * - ``package install --from <folder>|<git url>[@<tag>] [--project <dir>] [--dry-run]``
+   * - ``package install --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--project <dir>] [--dry-run]``
      - Install a Paperboat package: each add-on where its kind goes (:doc:`../technical/packages`)
+   * - ``package new <name> [--to <folder>]``
+     - Start a Paperboat package: a folder with its manifest
+   * - ``package pack [<folder>] [--to <folder>]``
+     - Check a package and write it as one ``.pbpkg`` file to share
    * - ``package doctor [--fix]``
      - Check that every add-on is where its record says; ``--fix`` makes them agree
    * - ``addon kinds``

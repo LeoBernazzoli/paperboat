@@ -206,7 +206,8 @@ Installing a package
    paperboat package list
    paperboat package remove optimization
 
-``--from`` takes a folder or a git repository, with ``@<tag>`` for a tag. Paperboat clones a
+``--from`` takes a folder, a ``.pbpkg`` file (see below), or a git repository, with ``@<tag>`` for
+a tag. Paperboat clones a
 repository as it clones an add-on's, refuses one that links outside itself, records its commit,
 and removes the checkout once the add-ons are in.
 
@@ -259,6 +260,32 @@ Before anything is installed:
 ``package remove <package>`` removes the package's add-ons through their handlers, last first, then
 drops its records. Its waiting add-ons only lose their records. It refuses while another installed
 package needs it. ``addon remove`` refuses an add-on that came with a package and points here.
+
+Making a package: ``package new`` and ``package pack``
+------------------------------------------------------
+
+.. code-block:: text
+
+   paperboat package new mytools [--to ~/src]          # ~/src/mytools/paperboat-package.toml to start from
+   paperboat package install --from ~/src/mytools       # try it
+   paperboat package pack ~/src/mytools [--to ~/out]   # ~/out/mytools-0.1.0.pbpkg, one file to share
+   paperboat package install --from mytools-0.1.0.pbpkg
+
+``package new`` writes a manifest at version ``0.1.0``, with a commented ``[[addon]]`` to fill in.
+It never writes over a folder that is already there.
+
+``package pack`` checks the package before it writes anything:
+
+- the manifest reads;
+- every ``path`` source is in the folder;
+- no link leaves the folder.
+
+It then writes ``<name>-<version>.pbpkg``, a gzip tarball of the folder without ``.git``. A version
+is packed once, so a change is a new version (``package.version``).
+
+``package install --from <file>.pbpkg`` checks the archive's member names first. A member that is
+absolute or contains ``..`` is refused before anything is unpacked. It then unpacks into
+``<PAPERBOAT_HOME>/cache/packages/``, refuses links out, and installs as it would from the folder.
 
 The version rule
 ----------------

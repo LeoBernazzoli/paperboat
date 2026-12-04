@@ -2181,6 +2181,76 @@ struct Cleanup {
   }
 };
 
+// A .pbpkg into `dir`: its member names checked first (none absolute, none with ..), then extracted, then no link may
+// leave it. A .pbpkg is a gzip tarball of the package's folder (`package pack`).
+void unpack(const std::string& file, const fs::path& dir) {
+  const auto list = ProcessRunner::run_sync({"tar", "-tzf", file}, {}, {}, std::chrono::minutes(2));
+  if (!list.ok()) throw Failure(file + " isn't a package archive: " + list.stderr_text, 2);
+  std::istringstream names(list.stdout_text);
+  for (std::string n; std::getline(names, n);) {
+    const fs::path m(n);
+    if (m.is_absolute() || n.starts_with('/') || std::ranges::any_of(m, [](const fs::path& part) { return part == ".."; }))
+      throw Failure(file + " has a member outside the package (" + n + "): refused, nothing was installed", 2);
+  }
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir);
+  const auto x = ProcessRunner::run_sync({"tar", "-xzf", file, "-C", dir.string(), "--no-same-owner"}, {}, {}, std::chrono::minutes(5));
+  if (!x.ok()) throw Failure("could not unpack " + file + ": " + x.stderr_text, 1);
+  refuse_links_out(dir, "package");
+}
+
+// `package new <name> [--to <folder>]`: <folder>/<name>/paperboat-package.toml to start from.
+int package_new(Args& a) {
+  const std::string name = need_arg(a, "package name");
+  const fs::path dir = fs::absolute(a.get("--to", ".")) / name;
+  const std::string text = "# A Paperboat package (the technical manual's Packages page). Add one [[addon]] per piece; try it with\n"
+                           "# `paperboat package install --from " + dir.string() + "`, share it with `paperboat package pack`.\n"
+                           "paperboat-package = 1\n\n[package]\nname        = \"" + name + "\"\nversion     = \"0.1.0\"\ndescription = \"\"\n"
+                           "# license   = \"MIT\"\n\n"
+                           "# [[addon]]\n# kind   = \"toolkit\"                   # `paperboat addon kinds` lists the kinds\n"
+                           "# name   = \"" + name + "\"\n# source = { path = \"toolkit\" }        # a folder in this one; or { git = …, commit = … }\n";
+  try {
+    parse_package(text);
+  } catch (const PackageError& e) {
+    throw Failure("'" + name + "' isn't a package name (a-z, 0-9 and -)", 2);
+  }
+  std::error_code ec;
+  if (fs::exists(dir, ec)) throw Failure(dir.string() + " is there already", 2);
+  fs::create_directories(dir);
+  std::ofstream(dir / "paperboat-package.toml") << text;
+  if (a.json_out) return print_json({{"name", name}, {"folder", dir.string()}}), 0;
+  std::cout << "made " << (dir / "paperboat-package.toml").string() << "\n";
+  return 0;
+}
+
+// `package pack [<folder>] [--to <folder>]`: the package checked (its manifest, every path source there, no link out)
+// and written as <name>-<version>.pbpkg. A version is packed once: a change is a new version.
+int package_pack(Args& a) {
+  const fs::path dir = fs::absolute(a.arg(0).empty() ? "." : a.arg(0));
+  const PackageManifest p = package_from(dir.string());
+  std::error_code ec;
+  for (std::size_t i = 0; i < p.addons.size(); ++i)
+    if (p.addons[i].source.type == "path" && !fs::exists(dir / p.addons[i].source.path, ec))
+      throw Failure("addon[" + std::to_string(i) + "] " + p.addons[i].kind + " " + p.addons[i].name + ": its path " + p.addons[i].source.path +
+                        " isn't in the package",
+                    2);
+  refuse_links_out(dir, "folder");
+  const fs::path out = fs::absolute(a.get("--to", ".")), file = out / (p.name + "-" + p.version + ".pbpkg");
+  if (fs::exists(file, ec)) throw Failure(file.string() + " is packed already: a change is a new version (package.version)", 2);
+  fs::create_directories(out);
+  const fs::path tmp = file.string() + ".tmp";
+  const auto r = ProcessRunner::run_sync({"tar", "-czf", tmp.string(), "--exclude=.git", "-C", dir.string(), "."}, {}, {}, std::chrono::minutes(5));
+  if (!r.ok()) {
+    fs::remove(tmp, ec);
+    throw Failure("could not pack " + dir.string() + ": " + r.stderr_text, 1);
+  }
+  fs::rename(tmp, file);
+  if (a.json_out) return print_json({{"name", p.name}, {"version", p.version}, {"file", file.string()}}), 0;
+  std::cout << "packed " << p.name << " " << p.version << " → " << file.string() << "\n";
+  return 0;
+}
+
 int package_install(Args& a) {
   if (!a.has("--from")) throw Failure("which package? paperboat package install --from <folder>|<git url>[@<tag>] (the index comes with pb#256)", 2);
   const std::string from = a.get("--from");
@@ -2189,7 +2259,11 @@ int package_install(Args& a) {
   fs::path dir;
   std::string source = from, commit;
   Cleanup package_stage;
-  if (fs::exists(from, ec)) {
+  if (fs::is_regular_file(from, ec) && from.ends_with(".pbpkg")) {  // a packed package: unpacked, checked, then as a folder
+    source = fs::absolute(from).string();
+    dir = package_stage.p = paths::home() / "cache" / "packages" / ("unpack-" + std::to_string(::getpid()));
+    unpack(source, dir);
+  } else if (fs::exists(from, ec)) {
     dir = fs::absolute(from);
     source = dir.string();
   } else {
@@ -2956,7 +3030,7 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune},
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},
-      {"package.doctor", package_doctor},
+      {"package.doctor", package_doctor}, {"package.new", package_new}, {"package.pack", package_pack},
       {"package.folders", package_folders}, {"package.search", package_search}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},
       {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon},
       {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};

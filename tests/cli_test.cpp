@@ -1590,3 +1590,74 @@ TEST_CASE("an add-on waiting for its kind installs when an app that takes it is 
   CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a"));
   REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
 }
+
+// ── making packages (pb#255): `package new` and `package pack` ──
+
+TEST_CASE("package new: a manifest to start from, that reads", "[cli][package-install]") {
+  const fs::path to = kHome / "made";
+  fs::remove_all(to);
+  auto r = cli({"package", "new", "mytools", "--to", to.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  REQUIRE(fs::exists(to / "mytools" / "paperboat-package.toml"));
+  const auto j = json::parse(cli({"package", "info", "--from", (to / "mytools").string(), "--json"}).stdout_text);
+  CHECK(j["name"] == "mytools");
+  CHECK(j["version"] == "0.1.0");
+  CHECK(cli({"package", "new", "mytools", "--to", to.string()}).exit_code == 2);  // never over one that is there
+  CHECK(cli({"package", "new", "My Tools", "--to", to.string()}).exit_code == 2);
+}
+
+TEST_CASE("package pack: one file to share; it installs like the folder; never a version twice", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("packed", kKit), out = kHome / "out";
+  fs::remove_all(out);
+  auto r = cli({"package", "pack", dir.string(), "--to", out.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const fs::path file = out / "packed-1.0.0.pbpkg";
+  REQUIRE(fs::exists(file));
+  const auto list = ProcessRunner::run_sync({"tar", "-tzf", file.string()}, {}, {}, std::chrono::seconds(20));
+  CHECK_THAT(list.stdout_text, ContainsSubstring("paperboat-package.toml"));
+  CHECK_THAT(list.stdout_text, ContainsSubstring("kits/kit-a/kit.toml"));
+  r = cli({"package", "pack", dir.string(), "--to", out.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("is packed already"));
+
+  r = cli({"package", "install", "--from", file.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-a --path "));
+  CHECK(packages_installed()[0]["source"] == file.string());
+  CHECK(fs::is_empty(kHome / "cache" / "packages"));
+  REQUIRE(cli({"package", "remove", "packed"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package pack refuses what can't install; a .pbpkg that reaches out is refused", "[cli][package-install]") {
+  const fs::path out = kHome / "out";
+  // a path source that isn't there
+  const fs::path missing = package_folder("missing", "[[addon]]\nkind = \"demo-kit\"\nname = \"x\"\nsource = { path = \"kits/nope\" }\n");
+  auto r = cli({"package", "pack", missing.string(), "--to", out.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("kits/nope"));
+  // a folder that links out
+  const fs::path linked = package_folder("linked", kKit);
+  fs::create_symlink(kHome / "secret", linked / "kits" / "kit-a" / "key");
+  r = cli({"package", "pack", linked.string(), "--to", out.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("links outside"));
+  // an archive with a member that climbs out, made by hand (tar itself strips a leading ../ when it packs)
+  const fs::path evil = kHome / "evil.pbpkg";
+  const std::string make =
+      "import io, sys, tarfile\n"
+      "t = tarfile.open(sys.argv[1], 'w:gz')\n"
+      "for name, body in (('paperboat-package.toml', b'paperboat-package = 1\\n[package]\\nname = \"evil\"\\nversion = \"1.0.0\"\\n'),"
+      " ('../escape.txt', b'out\\n')):\n"
+      "    i = tarfile.TarInfo(name); i.size = len(body); t.addfile(i, io.BytesIO(body))\n"
+      "t.close()\n";
+  REQUIRE(ProcessRunner::run_sync({"python3", "-c", make, evil.string()}, {}, {}, std::chrono::seconds(20)).ok());
+  r = cli({"package", "install", "--from", evil.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("outside"));
+  CHECK(packages_installed().empty());
+}
