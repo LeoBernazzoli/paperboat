@@ -2125,6 +2125,9 @@ TEST_CASE("an update killed while the old version is half removed is finished an
     CHECK(record(n)["owners"] == json{"rk2"});
   }
   CHECK_THAT(slurp(log), ContainsSubstring("kit install c"));                             // c is installed again
+  // b was in the middle of its removal when the kill came: finished, then installed fresh, never taken back half-removed
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall b\n"));
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install b"));
   CHECK_FALSE(fs::exists(kHome / "packages" / "updating" / "rk2.toml"));                 // only once it is whole
   CHECK(json::parse(cli({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
   REQUIRE(cli({"package", "remove", "rk2"}).ok());
@@ -2319,4 +2322,37 @@ TEST_CASE("package install <name>: a dependency it installed is removed again wh
   CHECK(packages_installed().empty());
   REQUIRE(cli({"index", "remove", "labf"}).ok());
   remove_app("demo");
+}
+
+TEST_CASE("an index offline: the cache is used and said, an explicit update fails, and the network isn't tried on every command (review of pb#282)", "[cli][index]") {
+  const fs::path remote = index_folder("faraway");
+  index_entry(remote, "control", "0.3.0", "\"lqr\"");
+  std::ofstream(remote / "packages" / "control" / "0.9.0.toml") << "not toml [";  // one bad entry: skipped and said, never hiding the rest
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", remote.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "one"});
+  REQUIRE(cli({"index", "add", "faraway", "file://" + remote.string()}).ok());
+  auto r = cli({"package", "search", "control", "--json"});
+  CHECK(json::parse(r.stdout_text)[0]["version"] == "0.3.0");
+  CHECK_THAT(r.stderr_text, ContainsSubstring("control/0.9.0.toml doesn't read"));
+
+  fs::remove_all(remote);  // the network is gone
+  r = cli({"index", "update", "faraway"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("offline: using the cache from"));
+  // the cache is an hour old: the next command tries once, then backs off instead of trying on every command
+  const fs::path cache = kHome / "cache" / "indexes" / "faraway";
+  fs::last_write_time(cache / ".paperboat-fetched", fs::file_time_type::clock::now() - std::chrono::hours(2));
+  fs::remove(cache / ".paperboat-failed");
+  r = cli({"package", "search", "control", "--json"});
+  CHECK(json::parse(r.stdout_text)[0]["version"] == "0.3.0");
+  CHECK_THAT(r.stderr_text, ContainsSubstring("offline: using the cache from"));
+  r = cli({"package", "search", "control", "--json"});
+  CHECK(json::parse(r.stdout_text)[0]["version"] == "0.3.0");
+  CHECK_THAT(r.stderr_text, ContainsSubstring("not tried again until"));
+  REQUIRE(cli({"index", "remove", "faraway"}).ok());
 }

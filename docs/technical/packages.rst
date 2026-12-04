@@ -302,9 +302,14 @@ Every entry is checked when the index is read:
 - its file is named after its name and version;
 - it reads as a manifest;
 - no source is a ``path``, because an entry has no folder of its own: sources are ``git``, ``url``,
-  ``registry`` or ``store``.
+  ``registry`` or ``store``;
+- it is no bigger than 1 MiB;
+- it is not a link, and neither is its package's folder (links are never followed).
 
-One index that can't be read is skipped and said, never hiding the others.
+An entry that fails is skipped and said, and the rest of the index is kept. Past 64 MiB, the rest of an
+index isn't read. An ``index.toml`` or ``packages/`` that is a link refuses the whole index. So does an
+index that can't be read, which is skipped and said, never hiding the others. ``index list`` counts
+packages without reading every entry.
 
 Two lists are read together:
 
@@ -314,7 +319,9 @@ Two lists are read together:
 paperboatlab's own index is one entry in the platform's list once its home is decided (pb#256), and
 there is none by default until then. A folder is read where it is. A git repository is cloned into
 ``<PAPERBOAT_HOME>/cache/indexes/<name>`` and fetched again when the copy is an hour old, or by
-``index update``. When that fails (offline), the last copy is used and said.
+``index update``. When the fetch fails (offline), the last copy is used and said, with the time it
+was fetched ("offline: using the cache from …"), and the network isn't tried again for 10 minutes. An
+``index update`` that couldn't fetch exits 1.
 
 ``package install <name>[@<range>]`` installs from the indexes:
 
@@ -373,10 +380,10 @@ one).
 - Otherwise the old version is put back whole:
 
   - a removal it was in the middle of is finished;
-  - an add-on of the new version that was half in, and that the old one never had, is taken out
-    again;
-  - the old version is installed from its kept source. It takes back the add-ons that were made loose
-    for the moment, which are never counted as yours, and reinstalls the ones that went.
+  - every add-on the cut-short update had made loose is taken out again: one of the new version that
+    was half in, or one of the old version that was half removed (its installer killed part-way);
+  - the old version is installed from its kept source, so every add-on it has is installed afresh,
+    never taken back as it was left.
 
 The journal is only removed once every add-on of the old version is the package's again. Until then,
 each ``package`` command tries again, and ``package doctor`` reports it.
