@@ -216,11 +216,15 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
    It goes to the app or runtime that declares its kind.
 ``adopt``
    You already added it with ``paperboat addon add``. It isn't installed again, and it becomes the
-   package's.
+   package's too. It stays yours: removing the package leaves it installed, loose again.
+``share``
+   Another package already brought it. It isn't installed again, and both packages own it. It is
+   removed with the last package that needs it.
 ``pending``
    No installed app or runtime takes its kind. It is recorded as waiting, with its own source, and
    installs when an app or runtime that takes the kind is installed (``app install``, or ``addon add
-   runtime``). It then becomes the package's like the others. One that fails keeps waiting and says
+   runtime``). Two packages waiting for the same add-on share one waiting record, so it installs once
+   and both own it. It then becomes the package's like the others. One that fails keeps waiting and says
    why; it never fails the app's install. A runtime's kind still needs ``--project``, so such an
    add-on doesn't install by itself.
 ``skipped``
@@ -229,8 +233,7 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
 ``incompatible``
    The declaring app's or runtime's version is outside the add-on's ``host`` range.
 ``conflict``
-   Two installed things declare the kind, or the add-on came with another package. A shared add-on
-   comes with the index (pb#256).
+   Two installed things declare the kind.
 ``unlicensed``
    A paid add-on. Paid packages aren't switched on yet (pb#262).
 ``unsupported``
@@ -245,9 +248,14 @@ Installing is one transaction:
   go to the runtime's ``[packages]`` scripts as ``name@version``.
 - When one add-on fails, the ones installed before it are removed again, last first, and the error
   says what was rolled back. Nothing is recorded.
-- When all are in, each becomes the package's (``owner`` in ``installed.toml``), and so do the
-  adopted ones. Pending add-ons are recorded with why they wait. The package itself is recorded as
+- When all are in, each becomes the package's, and so do the adopted and shared ones.
+  ``installed.toml`` keeps ``owners`` (every package that needs it), ``owner`` (the first of them, or
+  ``loose``) and ``yours`` (you added it before a package did). Pending add-ons are recorded with why they wait. The package itself is recorded as
   a ``[[package]]``: name, version, source, commit and dependencies.
+
+An install is not crash-atomic. If it is killed part-way (a power cut, ``kill -9``), the add-ons it
+had already installed stay, recorded as loose, and the package isn't recorded. Installing the package
+again adopts them. ``paperboat package doctor`` lists them in the meantime.
 
 Before anything is installed:
 
@@ -256,8 +264,14 @@ Before anything is installed:
   incompatible, in conflict or unsupported);
 - the package must not already be installed. Remove it first; ``package update`` comes later.
 
-``package remove <package>`` removes the package's add-ons through their handlers, last first, then
-drops its records. Its waiting add-ons only lose their records. It refuses while another installed
+``package remove <package>`` takes the package off each add-on's owners, last first:
+
+- an add-on another package still needs stays;
+- one you had added yourself stays, loose again;
+- a waiting one only loses its record;
+- any other add-on is removed through its handler.
+
+Then it drops the package's record. It refuses while another installed
 package needs it. ``addon remove`` refuses an add-on that came with a package and points here.
 
 The version rule
