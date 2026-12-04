@@ -2072,3 +2072,85 @@ TEST_CASE("package make: a licence that isn't one is refused, two files of one n
   CHECK(j["license"] == "Apache-2.0 OR MIT");
   remove_app("demo");
 }
+
+TEST_CASE("a .pbpkg whose folders can't be entered still installs, and leaves nothing behind (review of pb#277)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  fs::create_directories(kHome);
+  const fs::path f = kHome / "closed.pbpkg";
+  const std::string py =
+      "import io, sys, tarfile\n"
+      "t = tarfile.open(sys.argv[1], 'w:gz')\n"
+      "def add(name, body=b'', d=False):\n"
+      "    i = tarfile.TarInfo(name); i.type = tarfile.DIRTYPE if d else tarfile.REGTYPE; i.mode = 0o644\n"
+      "    i.size = 0 if d else len(body); t.addfile(i, None if d else io.BytesIO(body))\n"
+      "add('paperboat-package.toml', b'paperboat-package = 1\\n[package]\\nname = \"closed\"\\nversion = \"1.0.0\"\\n"
+      "[[addon]]\\nkind = \"demo-kit\"\\nname = \"kit-a\"\\nsource = { path = \"kits/kit-a\" }\\n')\n"
+      "add('kits', d=True)\nadd('kits/kit-a', d=True)\nadd('kits/kit-a/kit.toml', b'name = \"kit-a\"\\n')\n"
+      "t.close()\n";
+  REQUIRE(ProcessRunner::run_sync({"python3", "-c", py, f.string()}, {}, {}, std::chrono::seconds(20)).ok());
+  const auto r = cli({"package", "install", "--from", f.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-a"));
+  CHECK(fs::is_empty(kHome / "cache" / "packages"));  // the unpacked copy is gone, nothing left that can't be removed
+  REQUIRE(cli({"package", "remove", "closed"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("an update killed while the old version is half removed is finished and the old one put back whole (review of pb#278, K2)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"a"},{"name":"b"},{"name":"c"}])";
+  const auto kit = [](const char* n) { return std::string("[[addon]]\nkind = \"demo-kit\"\nname = \"") + n + "\"\nsource = { path = \"kits/kit-a\" }\n"; };
+  const fs::path dir = package_folder("rk2", kit("a") + kit("b") + kit("c"));
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  set_version(dir, "rk2", "1.1.0", kit("a") + kit("b") + kit("c"));
+  fs::remove(log);
+  // removal goes last first: c is uninstalled, b is set loose for its removal, and the kill lands there
+  const auto killed = cli({"package", "update", "rk2"}, {}, {{"PAPERBOAT_TEST_DIE_AFTER", "update-remove-one"}});
+  CHECK(killed.exit_code != 0);
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall c"));
+  CHECK(record("b")["owner"] == "loose");
+  CHECK(record("c").is_null());
+
+  const auto r = cli({"package", "list", "--json"});
+  INFO(r.stderr_text);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("rk2 1.0.0 is back"));
+  const auto pk = json::parse(r.stdout_text);
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["version"] == "1.0.0");
+  CHECK(pk[0]["addons"] == 3);
+  for (const char* n : {"a", "b", "c"}) {
+    INFO(n);
+    CHECK(record(n)["owner"] == "rk2");
+    CHECK(record(n)["owners"] == json{"rk2"});
+  }
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install c"));                             // c is installed again
+  CHECK_FALSE(fs::exists(kHome / "packages" / "updating" / "rk2.toml"));                 // only once it is whole
+  CHECK(json::parse(cli({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  REQUIRE(cli({"package", "remove", "rk2"}).ok());
+  CHECK(addons().empty());  // b went with the package: it was never yours
+  remove_app("demo");
+}
+
+TEST_CASE("an update killed while the new version is half installed: its extra add-on goes, the old version is back (review of pb#278, K1)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"a"}])";
+  const auto kit = [](const char* n) { return std::string("[[addon]]\nkind = \"demo-kit\"\nname = \"") + n + "\"\nsource = { path = \"kits/kit-a\" }\n"; };
+  const fs::path dir = package_folder("rk1", kit("a"));
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  set_version(dir, "rk1", "1.1.0", kit("d") + kit("a"));  // 1.1.0 adds d, installed first
+  const auto killed = cli({"package", "update", "rk1"}, {}, {{"PAPERBOAT_TEST_DIE_AFTER", "install-one"}});
+  CHECK(killed.exit_code != 0);
+  CHECK(record("d")["owner"] == "loose");  // d is in, nobody's yet
+  const auto r = cli({"package", "list", "--json"});
+  INFO(r.stderr_text);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("rk1 1.0.0 is back"));
+  CHECK(record("d").is_null());  // taken out again: the old version never had it
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall d"));
+  CHECK(record("a")["owner"] == "rk1");
+  CHECK(record("a")["yours"].is_null());
+  CHECK(json::parse(r.stdout_text)[0]["version"] == "1.0.0");
+  REQUIRE(cli({"package", "remove", "rk1"}).ok());
+  CHECK(addons().empty());
+  remove_app("demo");
+}

@@ -305,8 +305,20 @@ need and what you added yourself) and the new one is installed. If that fails, t
 back from its kept source, with its record as it was, and the error says so.
 
 If an update is cut short (killed, a power cut), the next ``package`` command finds it and puts it
-right: it puts the old version back, or finishes the update if the new one is already in.
-``package doctor`` reports it until then.
+right. The journal says which step it stopped in (removing the old version, or installing the new
+one).
+
+- If the new version is already in, the update is finished.
+- Otherwise the old version is put back whole:
+
+  - a removal it was in the middle of is finished;
+  - an add-on of the new version that was half in, and that the old one never had, is taken out
+    again;
+  - the old version is installed from its kept source. It takes back the add-ons that were made loose
+    for the moment, which are never counted as yours, and reinstalls the ones that went.
+
+The journal is only removed once every add-on of the old version is the package's again. Until then,
+each ``package`` command tries again, and ``package doctor`` reports it.
 
 ``package install`` keeps a copy of each installed version's source, without ``.git``, in
 ``<PAPERBOAT_HOME>/packages/src/<name>/<version>/``, and of each git add-on's checkout in
@@ -382,8 +394,9 @@ refuses:
 - more than 2 GiB unpacked (``PAPERBOAT_UNPACK_LIMIT`` sets a lower limit);
 - past 64 MiB, more than 1000 times its compressed size.
 
-It then unpacks into ``<PAPERBOAT_HOME>/cache/packages/``, refuses links out, and installs as it
-would from the folder. A file tar can't read says ``isn't a package archive``, with tar's own words.
+It then unpacks into ``<PAPERBOAT_HOME>/cache/packages/``, makes everything there readable and writable
+by you (a folder stored as ``0644`` couldn't be entered or removed otherwise), refuses links out, and
+installs as it would from the folder. A copy that can't be removed afterwards is named on stderr. A file tar can't read says ``isn't a package archive``, with tar's own words.
 
 The version rule
 ----------------
