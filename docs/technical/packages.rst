@@ -275,6 +275,34 @@ Before anything is installed:
 Then it drops the package's record. It refuses while another installed
 package needs it. ``addon remove`` refuses an add-on that came with a package and points here.
 
+Updating a package
+------------------
+
+.. code-block:: text
+
+   paperboat package update [<package>…]     # every installed package when none is named
+
+Each package updates from where it came:
+
+- a folder: its manifest as it is now;
+- a git repository: its highest version tag (``v1.2.3`` or ``1.2.3``);
+- a ``.pbpkg``: it doesn't update; install the new file.
+
+A package whose newer version is no higher is left as it is ("is the newest"). Before anything is
+removed, the newer version must fit every installed package that needs this one (their
+``[dependencies]`` range), and its plan must have no problems; otherwise it stays as it is.
+
+Then the old version goes (as ``package remove`` would take it, keeping what other packages need and
+what you added yourself) and the new one is installed. If that fails, the old version is put back from
+its kept source, with its record as it was, and the error says so.
+
+``package install`` keeps a copy of each installed version's source, without ``.git``, in
+``<PAPERBOAT_HOME>/packages/src/<name>/<version>/``. That is what an update puts back, even when the
+folder it came from has changed since. ``package remove`` deletes it.
+
+An add-on that stays (one another package needs, or one you added yourself) keeps the version it has.
+Only the package's own add-ons are installed again.
+
 Making a package: ``package new`` and ``package pack``
 ------------------------------------------------------
 

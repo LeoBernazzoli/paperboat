@@ -225,6 +225,13 @@ desc = "Install a Paperboat package: each add-on where its kind goes"
 group = "Packages"
 
 [[command]]
+id = "package.update"
+name = "package update"
+args = "[<package>…]"
+desc = "Update packages to the newer version where each came from"
+group = "Packages"
+
+[[command]]
 id = "package.new"
 name = "package new"
 args = "<name> [--to <folder>]"

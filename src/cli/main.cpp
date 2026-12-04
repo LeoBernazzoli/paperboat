@@ -2364,6 +2364,21 @@ int package_pack(Args& a) {
   return 0;
 }
 
+// The installed version's source, kept in <home>/packages/src/<name>/<version>/ (without .git): what `package update`
+// puts back when a newer version fails. Links that leave it were already refused.
+fs::path kept_source(const std::string& name, const std::string& version) { return paths::home() / "packages" / "src" / name / version; }
+
+void keep_source(const fs::path& dir, const std::string& name, const std::string& version) {
+  const fs::path dest = kept_source(name, version);
+  std::error_code ec;
+  if (fs::equivalent(dir, dest, ec)) return;  // installed from its own kept copy (an update put it back)
+  fs::remove_all(dest, ec);
+  fs::create_directories(dest.parent_path());
+  fs::copy(dir, dest, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+  fs::remove_all(dest / ".git", ec);
+  if (ec) std::cerr << "paperboat: couldn't keep a copy of " << name << " " << version << " (" << ec.message() << "): an update can't put it back\n";
+}
+
 int package_install(Args& a) {
   if (!a.has("--from")) throw Failure("which package? paperboat package install --from <folder>|<git url>[@<tag>] (the index comes with pb#256)", 2);
   const std::string from = a.get("--from");
@@ -2530,6 +2545,7 @@ int package_install(Args& a) {
   if (!commit.empty()) rec.insert("commit", commit);
   s.packages.push_back(rec);
   save_all(s);
+  keep_source(dir, p.name, p.version);
 
   json done = json::array();
   for (const auto& d : installed) done.push_back({{"kind", d.kind}, {"name", d.name}});
@@ -2547,14 +2563,14 @@ int package_install(Args& a) {
 
 // `package remove <package>`: its add-ons through their handlers (last first), then its record. Refused while another
 // installed package needs it.
-int package_remove(Args& a) {
-  const std::string name = need_arg(a, "package");
+int remove_package(Args& a, const std::string& name, bool check_dependents) {
   State s = load_all();
   const auto it = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
   if (it == s.packages.end()) throw Failure("no package " + name + " is installed · paperboat package list", 2);
-  for (const auto& r : s.packages)
-    if (const auto* d = r["dependencies"].as_table(); d && d->contains(name))
-      throw Failure(r["name"].value_or(std::string()) + " needs it: paperboat package remove " + r["name"].value_or(std::string()) + " first", 2);
+  if (check_dependents)
+    for (const auto& r : s.packages)
+      if (const auto* d = r["dependencies"].as_table(); d && d->contains(name))
+        throw Failure(r["name"].value_or(std::string()) + " needs it: paperboat package remove " + r["name"].value_or(std::string()) + " first", 2);
   std::vector<toml::table> mine;
   for (const auto& r : s.addons)
     if (owned_by(r, name)) mine.push_back(r);
@@ -2604,8 +2620,129 @@ int package_remove(Args& a) {
   s = load_all();
   std::erase_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
   save_all(s);
+  return 0;
+}
+
+int package_remove(Args& a) {
+  const std::string name = need_arg(a, "package");
+  remove_package(a, name, true);
+  std::error_code ec;
+  fs::remove_all(paths::home() / "packages" / "src" / name, ec);
   if (a.json_out) return print_json({{"name", name}, {"removed", true}}), 0;
   std::cout << "removed " << name << "\n";
+  return 0;
+}
+
+// The highest version tag of a repository (v1.2.3 or 1.2.3), or "".
+std::string newest_tag(const std::string& url) {
+  const auto r = ProcessRunner::run_sync({"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
+                                          "ls-remote", "--tags", "--refs", "--", url},
+                                         {}, {{"GIT_TERMINAL_PROMPT", "0"}}, std::chrono::minutes(2));
+  if (!r.ok()) throw Failure("could not read the tags of " + url + ": " + r.stderr_text, 1);
+  std::string best;
+  std::istringstream in(r.stdout_text);
+  for (std::string line; std::getline(in, line);) {
+    const auto at = line.find("refs/tags/");
+    if (at == std::string::npos) continue;
+    const std::string tag = line.substr(at + 10), v = tag.starts_with('v') ? tag.substr(1) : tag;
+    if (valid_version(v) && (best.empty() || compare_versions(v, best.starts_with('v') ? best.substr(1) : best) > 0)) best = tag;
+  }
+  return best;
+}
+
+// `package update [<package>…]`: each installed package to the newer version where it came from (a folder's manifest,
+// a repository's highest version tag; a .pbpkg doesn't update). Nothing is removed before the newer version is planned
+// and every package that needs this one takes its version. Then the old one goes and the new one comes in; if that
+// fails, the old one is put back from its kept source.
+int package_update(Args& a) {
+  const State s = load_all();
+  std::vector<std::string> names = a.pos;
+  if (names.empty())
+    for (const auto& r : s.packages) names.push_back(r["name"].value_or(std::string()));
+  json done = json::array();
+  for (const auto& name : names) {
+    const auto rec = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
+    if (rec == s.packages.end()) throw Failure("no package " + name + " is installed · paperboat package list", 2);
+    const std::string source = (*rec)["source"].value_or(std::string()), version = (*rec)["version"].value_or(std::string()),
+                      commit = (*rec)["commit"].value_or(std::string());
+    std::error_code ec;
+    std::string from;
+    std::optional<PackageManifest> next;
+    Cleanup stage;
+    if (source.ends_with(".pbpkg")) {
+      std::cout << name << " " << version << ": a .pbpkg doesn't update · install the new file (paperboat package install --from <file>)\n";
+      continue;
+    }
+    if (fs::is_directory(source, ec)) {
+      from = source, next = package_from(source);
+    } else {
+      const auto [url, tag] = git_tag(source);
+      const std::string newest = newest_tag(url);
+      if (newest.empty() || newest == tag) {
+        std::cout << name << " " << version << " is the newest\n";
+        continue;
+      }
+      stage.p = paths::home() / "cache" / "packages" / ("update-" + std::to_string(::getpid()));
+      fetch_git(url, newest, stage.p);
+      from = url + "@" + newest, next = package_from(stage.p.string());
+    }
+    if (compare_versions(next->version, version) <= 0) {
+      std::cout << name << " " << version << " is the newest\n";
+      continue;
+    }
+    if (next->name != name) throw Failure(from + " is package " + next->name + " now, not " + name, 2);
+    for (const auto& r : s.packages)
+      if (const auto* d = r["dependencies"].as_table(); d && d->contains(name))
+        if (const std::string range = (*d)[name].value_or(std::string()); !fits(next->version, range))
+          throw Failure(r["name"].value_or(std::string()) + " needs " + name + " " + range + ": " + next->version + " doesn't fit, so " + name +
+                            " stays at " + version,
+                        2);
+    const json plan = package_plan(*next, a.has("--project") ? fs::absolute(a.get("--project")).string() : "");
+    if (!plan["ok"].get<bool>()) {
+      std::string why;
+      for (const auto& pr : plan["problems"]) why += "\n  " + pr.get<std::string>();
+      throw Failure(name + " " + next->version + " can't install, so " + name + " stays at " + version + ":" + why, 1);
+    }
+    {
+      StdoutToStderr quiet;
+      remove_package(a, name, false);
+    }
+    Args sub = a;
+    sub.pos.clear();
+    sub.opt["--from"] = from;
+    sub.json_out = false;
+    try {
+      StdoutToStderr quiet;
+      package_install(sub);
+    } catch (const std::exception& e) {
+      Args back = a;
+      back.pos.clear();
+      back.opt["--from"] = kept_source(name, version).string();
+      back.json_out = false;
+      try {
+        {
+          StdoutToStderr quiet;
+          package_install(back);
+        }
+        State now = load_all();  // its own source again, not the kept copy
+        for (auto& r : now.packages)
+          if (r["name"].value_or(std::string()) == name) {
+            r.insert_or_assign("source", source);
+            if (!commit.empty()) r.insert_or_assign("commit", commit);
+          }
+        save_all(now);
+      } catch (const std::exception& b) {
+        throw Failure(name + " " + next->version + " failed (" + e.what() + "), and " + version + " couldn't be put back (" + b.what() +
+                          "): paperboat package install --from " + source,
+                      1);
+      }
+      throw Failure(name + " " + next->version + " failed (" + e.what() + "); " + name + " " + version + " is back", 1);
+    }
+    fs::remove_all(kept_source(name, version), ec);
+    done.push_back({{"name", name}, {"from", version}, {"to", next->version}});
+    if (!a.json_out) std::cout << "updated " << name << " " << version << " → " << next->version << "\n";
+  }
+  if (a.json_out) print_json(done);
   return 0;
 }
 
@@ -3173,7 +3310,7 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune},
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},
-      {"package.doctor", package_doctor}, {"package.new", package_new}, {"package.pack", package_pack},
+      {"package.doctor", package_doctor}, {"package.new", package_new}, {"package.update", package_update}, {"package.pack", package_pack},
       {"package.folders", package_folders}, {"package.search", package_search}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},
       {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon},
       {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};

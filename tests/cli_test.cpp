@@ -1784,3 +1784,104 @@ TEST_CASE("a .pbpkg is refused when it is too big, has a member twice, a fifo or
   std::ofstream(junk) << "not a tarball\n";
   refused(junk.string(), "isn't a package archive");
 }
+
+// ── package update (pb#255): the newer version from where the package came, or the old one back ──
+
+namespace {
+
+// A package folder as a git repository: commit what is there and tag it.
+void tag_folder(const fs::path& dir, const std::string& tag) {
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", dir.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  if (!fs::exists(dir / ".git")) git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "--allow-empty", "-m", tag});
+  git({"tag", tag});
+}
+void set_version(const fs::path& dir, const std::string& name, const std::string& version, const std::string& addons, const std::string& extra = "") {
+  std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << version << "\"\n" << extra << addons;
+}
+
+}  // namespace
+
+TEST_CASE("package update from a folder: the newer version replaces the installed one; the newest says so", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("upfolder", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  auto r = cli({"package", "update", "upfolder"});
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("upfolder 1.0.0 is the newest"));
+  set_version(dir, "upfolder", "1.1.0", kKit + kRuntime);
+  r = cli({"package", "update", "upfolder"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated upfolder 1.0.0 → 1.1.0"));
+  CHECK(packages_installed()[0]["version"] == "1.1.0");
+  CHECK(fs::exists(kHome / "runtimes" / "tinyrt"));  // the new version's new add-on
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a\nkit install kit-a"));
+  REQUIRE(cli({"package", "remove", "upfolder"}).ok());
+  CHECK_FALSE(fs::exists(kHome / "packages" / "src" / "upfolder"));  // its kept source goes with it
+  remove_app("demo");
+}
+
+TEST_CASE("package update from git: the newest version tag; a failing new version puts the old one back", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("upgit", kKit);
+  tag_folder(dir, "v1.0.0");
+  const std::string url = "file://" + dir.string();
+  REQUIRE(cli({"package", "install", "--from", url + "@v1.0.0"}).ok());
+  const std::string old_commit = packages_installed()[0]["commit"];
+
+  // v1.1.0 adds an add-on whose install fails: the update fails and 1.0.0 is back, as it was
+  set_version(dir, "upgit", "1.1.0", kKit + "[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
+  tag_folder(dir, "v1.1.0");
+  auto r = cli({"package", "update", "upgit"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("1.0.0 is back"));
+  auto pk = packages_installed();
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["version"] == "1.0.0");
+  CHECK(pk[0]["source"] == url + "@v1.0.0");  // its own source, not the kept copy
+  CHECK(pk[0]["commit"] == old_commit);
+  CHECK(record("kit-a")["owner"] == "upgit");
+
+  // v1.2.0 is fine: it is taken over v1.1.0, and the record names its tag and commit
+  set_version(dir, "upgit", "1.2.0", kKit);
+  tag_folder(dir, "v1.2.0");
+  r = cli({"package", "update"});  // every package
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  pk = packages_installed();
+  CHECK(pk[0]["version"] == "1.2.0");
+  CHECK(pk[0]["source"] == url + "@v1.2.0");
+  CHECK(pk[0]["commit"] != old_commit);
+  REQUIRE(cli({"package", "remove", "upgit"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package update: a .pbpkg doesn't update, and a version another package can't take is refused", "[cli][package-install]") {
+  handler_app("demo-kit");
+  const fs::path base = package_folder("upbase", kKit), top = package_folder("uptop", "", "[dependencies]\nupbase = \"^1.0.0\"\n");
+  REQUIRE(cli({"package", "install", "--from", base.string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", top.string()}).ok());
+  set_version(base, "upbase", "2.0.0", kKit);
+  auto r = cli({"package", "update", "upbase"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("uptop needs upbase ^1.0.0"));
+  CHECK(packages_installed()[1]["version"] == "1.0.0");  // nothing changed
+  REQUIRE(cli({"package", "remove", "uptop"}).ok());
+  REQUIRE(cli({"package", "remove", "upbase"}).ok());
+
+  const fs::path out = kHome / "out-up";
+  fs::remove_all(out);
+  const fs::path packed = package_folder("upfile", kKit);
+  REQUIRE(cli({"package", "pack", packed.string(), "--to", out.string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", (out / "upfile-1.0.0.pbpkg").string()}).ok());
+  r = cli({"package", "update", "upfile"});
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("a .pbpkg doesn't update"));
+  REQUIRE(cli({"package", "remove", "upfile"}).ok());
+  remove_app("demo");
+}
