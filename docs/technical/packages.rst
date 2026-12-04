@@ -336,15 +336,19 @@ Making a package: ``package new`` and ``package pack``
 
 Each file goes to the kind whose installer takes files ending that way. An app says so with
 ``make = [".kit"]`` in its ``addons.toml``, and the platform's ``kinds.toml`` gives ``runtime``
-``.runtime.toml``, so Paperboat itself knows no file types. The files of one kind become one add-on,
+``.runtime.toml``, so Paperboat itself knows no file types. The longest matching ending wins:
+``tiny.runtime.toml`` goes to ``runtime`` even when an app takes every ``.toml``. The files of one kind become one add-on,
 a folder named after the kind (``mytools/demo-kit/a.kit``). A runtime manifest is an add-on of its
 own, named after its runtime.
 
 ``make`` copies the files and never moves them. It writes the manifest at ``0.1.0``, with
-``--license`` if given. It refuses:
+``--license`` if given (an SPDX identifier or expression, such as ``MIT`` or ``Apache-2.0 OR MIT``;
+anything else is refused, as it is written into the manifest). Everything is checked before anything is
+written, so a refusal leaves no half-made folder. It refuses:
 
 - a file no installed app or runtime takes;
-- a file two kinds take;
+- a file two kinds take with the same ending;
+- two files of one name for one kind;
 - a folder (name its files);
 - a package folder that is already there.
 

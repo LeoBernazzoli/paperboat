@@ -2358,14 +2358,22 @@ int package_make(Args& a) {
     if (fs::is_directory(f, ec)) throw Failure(f + " is a folder: name the files in it", 2);
     if (!fs::is_regular_file(f, ec)) throw Failure("no file " + f, 2);
     const std::string base = fs::path(f).filename().string();
-    std::set<std::string> takers;
+    std::set<std::string> takers;  // the kinds with the longest ending that matches: .runtime.toml before .toml
+    std::size_t longest = 0;
     for (const auto& k : kinds)
       for (const auto& end : k.make)
-        if (!end.empty() && base.ends_with(end)) takers.insert(k.kind);
+        if (!end.empty() && base.ends_with(end)) {
+          if (end.size() > longest) takers.clear(), longest = end.size();
+          if (end.size() == longest) takers.insert(k.kind);
+        }
     if (takers.empty()) throw Failure("no installed app or runtime makes an add-on of " + base + " · paperboat addon kinds", 2);
     if (takers.size() > 1) throw Failure(base + " is taken by both " + *takers.begin() + " and " + *std::next(takers.begin()) + ": make it with one of them only", 2);
     by_kind[*takers.begin()].push_back(fs::absolute(f));
   }
+  // a licence is an SPDX expression: written into the manifest, so never a quote, a backslash or a line of TOML
+  static const std::regex kLicense(R"([A-Za-z0-9][A-Za-z0-9.+()-]*( +(AND|OR|WITH|and|or|with) +[A-Za-z0-9(][A-Za-z0-9.+()-]*)*)");
+  if (a.has("--license") && !std::regex_match(a.get("--license"), kLicense))
+    throw Failure("'" + a.get("--license") + "' isn't a licence (an SPDX identifier or expression: MIT, Apache-2.0 OR MIT)", 2);
   const fs::path dir = fs::absolute(a.get("--to", ".")) / name;
   std::string text = "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
                      "# page). Try it with `paperboat package install --from " + dir.string() + "`; share it with `paperboat package pack`.\n"
@@ -2397,10 +2405,17 @@ int package_make(Args& a) {
     throw Failure(std::string("can't make that package: ") + e.what(), 2);
   }
   if (fs::exists(dir, ec)) throw Failure(dir.string() + " is there already", 2);
-  for (const auto& [from, to] : copies) {
-    if (fs::exists(dir / to, ec)) throw Failure(to.filename().string() + " is named twice", 2);
-    fs::create_directories((dir / to).parent_path());
-    fs::copy_file(from, dir / to);
+  std::set<std::string> taken;  // checked before anything is written, so a refusal leaves no half-made folder
+  for (const auto& [from, to] : copies)
+    if (!taken.insert(to.generic_string()).second) throw Failure(to.filename().string() + " is named twice: rename one of them", 2);
+  try {
+    for (const auto& [from, to] : copies) {
+      fs::create_directories((dir / to).parent_path());
+      fs::copy_file(from, dir / to);
+    }
+  } catch (const std::exception& e) {
+    fs::remove_all(dir, ec);
+    throw Failure("couldn't make " + dir.string() + ": " + e.what(), 1);
   }
   std::ofstream(dir / "paperboat-package.toml") << text;
   if (a.json_out) return print_json({{"name", name}, {"folder", dir.string()}, {"files", copies.size()}}), 0;

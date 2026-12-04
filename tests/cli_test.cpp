@@ -2039,3 +2039,36 @@ TEST_CASE("package update keeps a package's project add-ons in their project", "
   CHECK_THAT(plan_free.stdout_text, !ContainsSubstring("\"skipped\""));
   fs::remove(kHome / "packages" / "installed.toml");
 }
+
+// ── review of pb#279: a licence never written raw, no half-made folder, the longest ending wins ──
+
+TEST_CASE("package make: a licence that isn't one is refused, two files of one name leave nothing, the longest ending wins", "[cli][package-install]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\", \".toml\"]\n";  // a broad .toml
+  const fs::path mine = kHome / "my-work3", to = kHome / "made-pkgs3";
+  fs::remove_all(to);
+  fs::create_directories(mine / "a");
+  fs::create_directories(mine / "b");
+  std::ofstream(mine / "a" / "x.kit") << "a\n";
+  std::ofstream(mine / "b" / "x.kit") << "b\n";
+  std::ofstream(mine / "tiny.runtime.toml") << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                                               "[native]\nrequires = \"sh\"\n";
+  // TOML written into the manifest through --license: refused, nothing made
+  auto r = cli({"package", "make", "p", (mine / "a" / "x.kit").string(), "--to", to.string(), "--license", "MIT\"\n[package]\nname = \"evil"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("isn't a licence"));
+  CHECK_FALSE(fs::exists(to / "p"));
+  // two files called x.kit for one kind: refused before anything is written
+  r = cli({"package", "make", "p", (mine / "a" / "x.kit").string(), (mine / "b" / "x.kit").string(), "--to", to.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("x.kit is named twice"));
+  CHECK_FALSE(fs::exists(to / "p"));
+  // .runtime.toml is the platform's runtime kind, not the app's broad .toml
+  r = cli({"package", "make", "p", (mine / "tiny.runtime.toml").string(), "--to", to.string(), "--license", "Apache-2.0 OR MIT"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const auto j = json::parse(cli({"package", "info", "--from", (to / "p").string(), "--json"}).stdout_text);
+  CHECK(j["addons"][0]["kind"] == "runtime");
+  CHECK(j["license"] == "Apache-2.0 OR MIT");
+  remove_app("demo");
+}
