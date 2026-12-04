@@ -147,20 +147,20 @@ Packages
 
    * - Command
      - What it does
-   * - ``package list <runtime> --project <dir>``
-     - A project's packages
+   * - ``package list [<runtime> --project <dir>]``
+     - The Paperboat packages installed, or a project's runtime packages
    * - ``package add <runtime> <package>[@<version>] --project <dir>``
      - Add a package to a project (Julia: or a git URL); the new form is ``addon add``
-   * - ``package remove <runtime> <package> --project <dir>``
-     - Remove a package from a project; the new form is ``addon remove``
+   * - ``package remove <package> | <runtime> <package> --project <dir>``
+     - Remove a Paperboat package and its add-ons (or a project's runtime package: ``addon remove``)
    * - ``package folders [<runtime>]``
      - The folders that have packages
    * - ``package search julia <name> [--refresh]``
      - Search Julia's General registry
    * - ``package info --from <folder> | julia <package> [--refresh]``
      - A Paperboat package's add-ons, or a package in Julia's General registry
-   * - ``package install --from <folder> --dry-run``
-     - Plan a Paperboat package's install: where each add-on goes (:doc:`../technical/packages`)
+   * - ``package install --from <folder>|<git url>[@<tag>] [--project <dir>] [--dry-run]``
+     - Install a Paperboat package: each add-on where its kind goes (:doc:`../technical/packages`)
    * - ``package doctor [--fix]``
      - Check that every add-on is where its record says; ``--fix`` makes them agree
    * - ``addon kinds``

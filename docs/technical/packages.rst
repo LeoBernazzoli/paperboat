@@ -196,34 +196,65 @@ given with its version (``julia@1.11``) keeps the old behaviour. ``package list`
 folders``, ``package search`` and ``package info julia`` are unchanged. Simplicial's own
 ``toolkit install`` keeps working too; ``package doctor --fix`` records what it installed.
 
-Planning an install
--------------------
-
-Installing comes with pb#255. For now, ``paperboat package info --from <folder>`` shows a package's
-add-ons, and ``paperboat package install --from <folder> --dry-run`` plans its install. Each add-on
-gets one of these states:
-
-``install``
-   It goes to the app or runtime that declares its kind.
-``pending``
-   No installed app or runtime takes its kind. It waits, and installs when one arrives.
-``incompatible``
-   The declaring app's or runtime's version is outside the add-on's ``host`` range.
-``conflict``
-   Two installed things declare the kind, and one must go.
-``unlicensed``
-   A paid add-on. Paid packages aren't switched on yet (pb#262).
-
-The plan fails (exit code 1) when the package needs another Paperboat (``package.paperboat``), or when a
-required add-on is incompatible or in conflict. A pending or unlicensed add-on never stops the rest.
-``--json`` gives the plan as the Launcher reads it.
+Installing a package
+--------------------
 
 .. code-block:: text
 
-   $ paperboat package install --from ./optimization --dry-run
-   optimization 0.2.0: the plan (a dry run: nothing is installed)
-     julia-package     JulixOptim        install       → julia 1.11.9 runtime
-     toolkit           optimization      pending       waits for an app or runtime that takes toolkit
+   paperboat package install --from ./optimization [--project ~/work] [--dry-run]
+   paperboat package install --from https://github.com/me/my-package.git@v1.0.0
+   paperboat package list
+   paperboat package remove optimization
+
+``--from`` takes a folder or a git repository, with ``@<tag>`` for a tag. Paperboat clones a
+repository as it clones an add-on's, refuses one that links outside itself, records its commit,
+and removes the checkout once the add-ons are in.
+
+Each add-on gets one state in the plan (``--dry-run`` shows the plan and installs nothing):
+
+``install``
+   It goes to the app or runtime that declares its kind.
+``adopt``
+   You already added it with ``paperboat addon add``. It isn't installed again, and it becomes the
+   package's.
+``pending``
+   No installed app or runtime takes its kind. It is recorded as waiting.
+``skipped``
+   A runtime's kind (``julia-package``) goes into a project. Without ``--project`` it is left out,
+   until user-wide add-ons come (pb#257).
+``incompatible``
+   The declaring app's or runtime's version is outside the add-on's ``host`` range.
+``conflict``
+   Two installed things declare the kind, or the add-on came with another package. A shared add-on
+   comes with the index (pb#256).
+``unlicensed``
+   A paid add-on. Paid packages aren't switched on yet (pb#262).
+``unsupported``
+   An archive source (``url``), which installs with the index, or a registry source for an app's
+   kind.
+
+Installing is one transaction:
+
+- Every ``install`` add-on goes through ``paperboat addon add``, with the same handlers and checks.
+  ``path`` sources come from inside the package. ``git`` sources are cloned at their tag and must
+  still be at the pinned commit, or the tag has moved and nothing is installed. ``registry`` sources
+  go to the runtime's ``[packages]`` scripts as ``name@version``.
+- When one add-on fails, the ones installed before it are removed again, last first, and the error
+  says what was rolled back. Nothing is recorded.
+- When all are in, each becomes the package's (``owner`` in ``installed.toml``), and so do the
+  adopted ones. Pending add-ons are recorded with why they wait. The package itself is recorded as
+  a ``[[package]]``: name, version, source, commit and dependencies.
+
+Before anything is installed:
+
+- every package in ``[dependencies]`` must already be installed, at a version in its range;
+- the plan must have no problems (this Paperboat outside ``package.paperboat``, or a required add-on
+  incompatible, in conflict or unsupported);
+- the package must not already be installed. Remove it first; ``package update`` comes later.
+
+``package remove <package>`` removes the package's add-ons through their handlers, last first, then
+drops its records. Its waiting add-ons only lose their records. It refuses while another installed
+package needs it. ``addon remove`` refuses an add-on that came with a package and points here.
 
 The version rule
 ----------------

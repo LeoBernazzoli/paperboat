@@ -17,6 +17,7 @@
 #include "paperboat/catalog.hpp"
 #include "paperboat/control.hpp"
 #include "paperboat/manifest.hpp"
+#include "paperboat/fetch.hpp"
 #include "paperboat/package.hpp"
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
@@ -1683,8 +1684,13 @@ PackageManifest package_from(const std::string& from) {
 // What installing would do, add-on by add-on: install (to its handler), pending (no installed app or runtime takes its
 // kind: it waits), incompatible (the handler's version is out of the add-on's host range), conflict (two declare the
 // kind) or unlicensed (a paid add-on: not switched on until pb#262). `ok`: nothing stops the rest from installing.
-json package_plan(const PackageManifest& p) {
+std::vector<toml::table> load_state();
+bool same_addon(const toml::table& r, const std::string& kind, const std::string& name, const std::string& project);
+
+// `project`: where a runtime's kind goes (--project); "" skips those add-ons, as user scope comes with pb#257.
+json package_plan(const PackageManifest& p, const std::string& project = "") {
   const auto kinds = declared_kinds();
+  const auto rows = load_state();
   json addons = json::array(), problems = json::array(), deps = json::array();
   if (!fits(PAPERBOAT_VERSION, p.paperboat)) problems.push_back(p.name + " needs Paperboat " + p.paperboat + "; this is " + PAPERBOAT_VERSION);
   for (const Addon& a : p.addons) {
@@ -1698,7 +1704,20 @@ json package_plan(const PackageManifest& p) {
     else if (by.size() > 1) state = "conflict", why = a.kind + " is declared by both " + by[0]->by + " and " + by[1]->by + ": one of them must go";
     else if (by.empty()) state = "pending", why = "waits for an app or runtime that takes " + a.kind;
     else if (!fits(by[0]->version, a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
+    else if (!by[0]->runtime.empty() && project.empty()) state = "skipped", why = a.kind + " add-ons go into a project: --project <dir>";
+    else if (a.source.type == "url") state = "unsupported", why = "an archive source installs with the index (pb#256)";
+    else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
     else state = "install", why = "→ " + by[0]->label;
+    if (state == "install") {
+      const std::string where = by[0]->runtime.empty() ? "" : project;
+      for (const auto& r : rows)
+        if (same_addon(r, a.kind, a.name, where)) {
+          const std::string owner = r["owner"].value_or(std::string("loose"));
+          if (owner == "loose") state = "adopt", why = "already added: it becomes the package's";
+          else state = "conflict", why = "came with package " + owner + " (a shared add-on comes with the index, pb#256)";
+        }
+    }
+    if (!a.optional && state == "unsupported") problems.push_back(a.kind + " " + a.name + ": " + why);
     if (!a.optional && (state == "conflict" || state == "incompatible")) problems.push_back(a.kind + " " + a.name + ": " + why);
     x["state"] = state, x["why"] = why;
     addons.push_back(std::move(x));
@@ -1728,23 +1747,6 @@ int package_manifest_info(Args& a) {
   return 0;
 }
 
-int package_install(Args& a) {
-  if (!a.has("--from")) throw Failure("which package? paperboat package install --from <folder> --dry-run (the index comes with pb#256)", 2);
-  if (!a.has("--dry-run")) throw Failure("this paperboat only plans an install: add --dry-run (installing comes with pb#255)", 2);
-  const PackageManifest p = package_from(a.get("--from"));
-  const json plan = package_plan(p);
-  const int code = plan["ok"].get<bool>() ? 0 : 1;
-  if (a.json_out) return print_json(plan), code;
-  std::cout << p.name << " " << p.version << ": the plan (a dry run: nothing is installed)\n";
-  for (const auto& x : plan["addons"])
-    std::cout << "  " << std::left << std::setw(18) << x["kind"].get<std::string>() << std::setw(18) << x["name"].get<std::string>()
-              << std::setw(14) << x["state"].get<std::string>() << x["why"].get<std::string>() << "\n";
-  for (const auto& d : plan["dependencies"])
-    std::cout << "needs " << d["name"].get<std::string>() << " " << d["range"].get<std::string>() << " (resolved when packages install, pb#255)\n";
-  for (const auto& pr : plan["problems"]) std::cerr << "problem: " << pr.get<std::string>() << "\n";
-  return code;
-}
-
 // ── loose add-ons (pb#254): `paperboat addon` sends one add-on to the one that declares its kind, with no package
 // around it, and records it in <home>/packages/installed.toml, the one record of what packages and loose add-ons put
 // where (owner: a package's name, or "loose"). ──
@@ -1760,11 +1762,18 @@ const KindHandler& the_handler(const std::vector<KindHandler>& kinds, const std:
 
 fs::path state_file() { return paths::home() / "packages" / "installed.toml"; }
 
-std::vector<toml::table> load_state() {
+// The record: [[addon]] (what is where, and whose) and [[package]] (the packages installed: name, version, source,
+// commit, dependencies).
+struct State {
+  std::vector<toml::table> addons, packages;
+};
+
+State load_all() {
   std::error_code ec;
   if (!fs::exists(state_file(), ec)) return {};
   try {
-    return entries(toml::parse_file(state_file().string()), "addon");
+    const toml::table t = toml::parse_file(state_file().string());
+    return {entries(t, "addon"), entries(t, "package")};
   } catch (const std::exception& e) {
     throw Failure(state_file().string() + " can't be read (" + e.what() + "): fix or remove it", 1);
   }
@@ -1772,19 +1781,28 @@ std::vector<toml::table> load_state() {
 
 // shortcut: two `addon` commands at once can lose one's record (the last write wins); add a lock when packages
 // install in the background (pb#258)
-void save_state(const std::vector<toml::table>& rows) {
+void save_all(const State& s) {
   fs::create_directories(state_file().parent_path());
-  toml::array arr;
-  for (const auto& r : rows) arr.push_back(r);
+  toml::array addons, packages;
+  for (const auto& r : s.addons) addons.push_back(r);
+  for (const auto& r : s.packages) packages.push_back(r);
   const fs::path tmp = state_file().string() + ".tmp";
   {
     std::ofstream out(tmp);
     out << "# What Paperboat packages and loose add-ons installed, and where (pb#254). Written by paperboat: edit with\n"
            "# `paperboat addon` and `paperboat package`.\n\n"
-        << toml::table{{"addon", arr}} << "\n";
+        << toml::table{{"package", packages}, {"addon", addons}} << "\n";
     if (!out) throw Failure("could not write " + tmp.string());
   }
   fs::rename(tmp, state_file());  // whole or not at all
+}
+
+std::vector<toml::table> load_state() { return load_all().addons; }
+
+void save_state(const std::vector<toml::table>& rows) {
+  State s = load_all();
+  s.addons = rows;
+  save_all(s);
 }
 
 bool same_addon(const toml::table& r, const std::string& kind, const std::string& name, const std::string& project) {
@@ -1793,7 +1811,8 @@ bool same_addon(const toml::table& r, const std::string& kind, const std::string
 
 json addon_json(const toml::table& r) {
   json j = json::object();
-  for (const char* k : {"kind", "name", "owner", "by", "source", "commit", "project", "added"}) j[k] = r[k].value_or(std::string());
+  for (const char* k : {"kind", "name", "owner", "by", "source", "commit", "project", "added", "why"}) j[k] = r[k].value_or(std::string());
+  j["state"] = r["state"].value_or(std::string("installed"));
   return j;
 }
 
@@ -1804,41 +1823,20 @@ std::pair<std::string, std::string> git_tag(const std::string& s) {
   return {s.substr(0, at), s.substr(at + 1)};
 }
 
-// A checkout of `url` at `tag` (or its default branch) in <home>/cache/addons/<dir>, and its commit. Only the
-// protocols that fetch run: no ext:: helper, no file:// unless the user typed it, no submodules, no credential prompt.
-std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir) {
-  static const std::regex kTag(R"([A-Za-z0-9][A-Za-z0-9._/-]*)");
-  if (!tag.empty() && !std::regex_match(tag, kTag)) throw Failure("which tag? '" + tag + "' isn't one", 2);
-  std::error_code ec;
-  fs::remove_all(dir, ec);
-  fs::create_directories(dir.parent_path());
-  std::vector<std::string> argv = {"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
-                                   "clone", "--quiet", "--no-recurse-submodules", "--depth", "1"};
-  if (!tag.empty()) argv.insert(argv.end(), {"--branch", tag});
-  argv.insert(argv.end(), {"--", url, dir.string()});
-  const auto r = ProcessRunner::run_sync(argv, {}, {{"GIT_TERMINAL_PROMPT", "0"}}, std::chrono::minutes(10));
-  if (!r.ok()) throw Failure("could not fetch " + url + (tag.empty() ? "" : " at " + tag) + ": " + r.stderr_text, 1);
-  const auto head = ProcessRunner::run_sync({"git", "-C", dir.string(), "rev-parse", "HEAD"}, {}, {}, std::chrono::seconds(30));
-  if (!head.ok()) throw Failure("could not read the commit of " + url + ": " + head.stderr_text, 1);
-  std::string commit = head.stdout_text;
-  while (!commit.empty() && std::isspace(static_cast<unsigned char>(commit.back()))) commit.pop_back();
-  return commit;
+// The library's fetch (paperboat/fetch.hpp), its errors as the CLI's.
+std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin = "") {
+  try {
+    return paperboat::fetch_git(url, tag, dir, pin);
+  } catch (const FetchError& e) {
+    throw Failure(e.what(), e.code);
+  }
 }
 
-// A checkout or a folder must not link outside itself: a handler copying it would carry what the link points at (an ssh
-// key, say). Links that stay inside are kept. `what`: "repository" or "folder".
 void refuse_links_out(const fs::path& dir, const std::string& what) {
-  const fs::path root = fs::canonical(dir);
-  for (auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator(); ++it) {  // never into a link
-    if (!it->is_symlink()) continue;
-    std::error_code ec;
-    const fs::path link = fs::read_symlink(it->path());
-    const fs::path to = fs::weakly_canonical(it->path().parent_path() / link, ec);
-    const fs::path rel = to.lexically_relative(root);
-    if (ec || rel.empty() || *rel.begin() == "..")
-      throw Failure("the " + what + " links outside itself (" + it->path().lexically_relative(root).string() + " → " + link.string() +
-                        "), so nothing was installed: it links outside the " + what,
-                    2);
+  try {
+    paperboat::refuse_links_out(dir, what);
+  } catch (const FetchError& e) {
+    throw Failure(e.what(), e.code);
   }
 }
 
@@ -2135,7 +2133,9 @@ int package_doctor(Args& a) {
 
 // `package add|remove <runtime> <name> --project <dir>`: the old form of `addon add|remove <kind> …` (pb#254). It
 // still works, says the new form, and records what it adds.
+int package_remove(Args& a);
 int package_old_form(Args& a, const std::string& op) {
+  if (op == "remove" && a.pos.size() == 1 && !a.has("--project")) return package_remove(a);  // `package remove <package>`
   const std::string runtime = a.arg(0);
   if (runtime.empty() || runtime.find('@') != std::string::npos) return packages(a, op);  // a pinned runtime: only this form says it
   const Manifest m = with_packages(runtime);
@@ -2149,6 +2149,253 @@ int package_old_form(Args& a, const std::string& op) {
   }
   a.pos = {kind, a.arg(1)};
   return op == "add" ? addon_add(a) : addon_remove(a);
+}
+
+// ── installing packages (pb#255): every add-on of a package to its kind's handler, as one transaction. An add-on goes
+// through `addon add` (the same handlers, the same checks); one that fails rolls back the ones before it. Add-ons no
+// installed app or runtime takes yet are recorded as pending. ──
+
+// stdout to stderr while handlers and `addon add` speak, so a command's own output (and --json) stays whole.
+struct StdoutToStderr {
+  std::streambuf* old = std::cout.rdbuf(std::cerr.rdbuf());
+  ~StdoutToStderr() { std::cout.rdbuf(old); }
+};
+
+std::string now_utc() {
+  char out[32];
+  const std::time_t now = std::time(nullptr);
+  std::strftime(out, sizeof out, "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&now));
+  return out;
+}
+
+struct Cleanup {
+  fs::path p;
+  ~Cleanup() {
+    std::error_code e;
+    if (!p.empty()) fs::remove_all(p, e);
+  }
+};
+
+int package_install(Args& a) {
+  if (!a.has("--from")) throw Failure("which package? paperboat package install --from <folder>|<git url>[@<tag>] (the index comes with pb#256)", 2);
+  const std::string from = a.get("--from");
+  const std::string project = a.has("--project") ? fs::absolute(a.get("--project")).string() : "";
+  std::error_code ec;
+  fs::path dir;
+  std::string source = from, commit;
+  Cleanup package_stage;
+  if (fs::exists(from, ec)) {
+    dir = fs::absolute(from);
+    source = dir.string();
+  } else {
+    const auto [url, tag] = git_tag(from);
+    if (!valid_git_url(url) && !(url.starts_with("file:///") && url.find_first_of(" \t\n") == std::string::npos))
+      throw Failure("no package at " + from + ": a folder or a repository URL", 2);
+    const fs::path stage = paths::home() / "cache" / "packages" / ("fetch-" + std::to_string(::getpid()));
+    package_stage.p = stage;  // armed first: a failed clone leaves nothing
+    commit = fetch_git(url, tag, stage);
+    refuse_links_out(stage, "repository");
+    dir = stage;
+  }
+  const PackageManifest p = package_from(dir.string());
+  const json plan = package_plan(p, project);
+  const int plan_code = plan["ok"].get<bool>() ? 0 : 1;
+  if (a.has("--dry-run")) {
+    if (a.json_out) return print_json(plan), plan_code;
+    std::cout << p.name << " " << p.version << ": the plan (a dry run: nothing is installed)\n";
+    for (const auto& x : plan["addons"])
+      std::cout << "  " << std::left << std::setw(18) << x["kind"].get<std::string>() << std::setw(18) << x["name"].get<std::string>()
+                << std::setw(14) << x["state"].get<std::string>() << x["why"].get<std::string>() << "\n";
+    for (const auto& d : plan["dependencies"]) std::cout << "needs package " << d["name"].get<std::string>() << " " << d["range"].get<std::string>() << "\n";
+    for (const auto& pr : plan["problems"]) std::cerr << "problem: " << pr.get<std::string>() << "\n";
+    return plan_code;
+  }
+  const State before = load_all();
+  for (const auto& r : before.packages)
+    if (r["name"].value_or(std::string()) == p.name)
+      throw Failure(p.name + " " + r["version"].value_or(std::string()) + " is installed · paperboat package remove " + p.name + " first", 2);
+  if (!plan["ok"].get<bool>()) {
+    std::string why;
+    for (const auto& pr : plan["problems"]) why += "\n  " + pr.get<std::string>();
+    throw Failure(p.name + " " + p.version + " can't install:" + why, 1);
+  }
+  for (const auto& [dep, range] : p.dependencies) {
+    const auto it = std::ranges::find_if(before.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == dep; });
+    if (it == before.packages.end() || !fits((*it)["version"].value_or(std::string()), range))
+      throw Failure(p.name + " needs package " + dep + " " + range + (it == before.packages.end() ? "" : " (" + (*it)["version"].value_or(std::string()) + " is installed)") +
+                        ": install it first (paperboat package install --from …)",
+                    2);
+  }
+
+  struct Done {
+    std::string kind, name, where, source, commit;
+  };
+  std::vector<Done> installed, adopted;
+  json pending = json::array(), skipped = json::array();
+  {
+    StdoutToStderr quiet;
+    try {
+      for (std::size_t i = 0; i < p.addons.size(); ++i) {
+        const Addon& x = p.addons[i];
+        const json& step = plan["addons"][i];
+        const std::string state = step["state"].get<std::string>();
+        const bool in_project = !step["handler"].is_null() && step["handler"]["by"].get<std::string>().starts_with("runtime ");
+        const std::string where = in_project ? project : "";
+        if (state == "adopt") {
+          adopted.push_back({x.kind, x.name, where, "", ""});
+          continue;
+        }
+        if (state != "install") {
+          (state == "pending" ? pending : skipped).push_back({{"kind", x.kind}, {"name", x.name}, {"state", state}, {"why", step["why"]}});
+          continue;
+        }
+        std::string src, recorded = source, pin;
+        Cleanup addon_stage;
+        if (x.source.type == "path") {
+          src = (dir / x.source.path).string(), recorded = (fs::path(source) / x.source.path).string();
+          if (!commit.empty()) recorded = source + "#" + x.source.path;  // in a repository: the repository and the path in it
+        } else if (x.source.type == "git") {
+          const fs::path stage = paths::home() / "cache" / "addons" / ("pkg-" + x.kind + "-" + x.name);
+          addon_stage.p = stage;
+          pin = fetch_git(x.source.git, x.source.tag, stage, x.source.commit);
+          src = stage.string(), recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag);
+        } else {  // registry: a runtime's kind, name@version
+          src = x.name + "@" + x.source.version, recorded = x.source.registry + " " + x.name + "@" + x.source.version;
+        }
+        Args sub = a;
+        sub.pos = {x.kind, src};
+        sub.opt["--name"] = x.name;
+        sub.json_out = false;
+        if (in_project) sub.opt["--project"] = project;
+        else sub.opt.erase("--project");
+        if (const int code = addon_add(sub); code != 0) throw Failure(x.kind + " " + x.name + " failed (exit " + std::to_string(code) + ")", code);
+        installed.push_back({x.kind, x.name, where, recorded, pin.empty() ? commit : pin});
+      }
+    } catch (const std::exception& e) {
+      std::string undone;
+      for (auto it = installed.rbegin(); it != installed.rend(); ++it) {  // the ones before it, last first
+        Args sub = a;
+        sub.pos = {it->kind, it->name};
+        sub.json_out = false;
+        if (!it->where.empty()) sub.opt["--project"] = it->where;
+        else sub.opt.erase("--project");
+        try {
+          addon_remove(sub);
+          undone += " " + it->kind + " " + it->name + ";";
+        } catch (const std::exception& r) {
+          undone += " " + it->kind + " " + it->name + " (could not be removed: " + r.what() + ");";
+        }
+      }
+      const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
+      throw Failure(p.name + " " + p.version + " was not installed: " + e.what() + (undone.empty() ? "" : "\nrolled back:" + undone), code == 0 ? 1 : code);
+    }
+  }
+
+  State s = load_all();
+  const auto own = [&](const Done& d, bool fresh) {
+    for (auto& r : s.addons)
+      if (same_addon(r, d.kind, d.name, d.where)) {
+        r.insert_or_assign("owner", p.name);
+        if (fresh) {
+          r.insert_or_assign("source", d.source);
+          if (!d.commit.empty()) r.insert_or_assign("commit", d.commit);
+        }
+      }
+  };
+  for (const auto& d : installed) own(d, true);
+  for (const auto& d : adopted) own(d, false);
+  for (const auto& x : pending)
+    s.addons.push_back(toml::table{{"kind", x["kind"].get<std::string>()}, {"name", x["name"].get<std::string>()}, {"owner", p.name},
+                                   {"state", "pending"}, {"why", x["why"].get<std::string>()}, {"source", source}, {"added", now_utc()}});
+  toml::table deps;
+  for (const auto& [dep, range] : p.dependencies) deps.insert(dep, range);
+  toml::table rec{{"name", p.name}, {"version", p.version}, {"source", source}, {"dependencies", deps}, {"installed", now_utc()}};
+  if (!commit.empty()) rec.insert("commit", commit);
+  s.packages.push_back(rec);
+  save_all(s);
+
+  json done = json::array();
+  for (const auto& d : installed) done.push_back({{"kind", d.kind}, {"name", d.name}});
+  for (const auto& d : adopted) done.push_back({{"kind", d.kind}, {"name", d.name}, {"adopted", true}});
+  if (a.json_out) return print_json({{"name", p.name}, {"version", p.version}, {"installed", done}, {"pending", pending}, {"skipped", skipped}}), 0;
+  std::cout << "installed " << p.name << " " << p.version << "\n";
+  for (const auto& d : installed) std::cout << "  " << d.kind << " " << d.name << "\n";
+  for (const auto& d : adopted) std::cout << "  " << d.kind << " " << d.name << " (already added: now the package's)\n";
+  for (const auto& x : pending) std::cout << "  " << x["kind"].get<std::string>() << " " << x["name"].get<std::string>() << " waits: " << x["why"].get<std::string>() << "\n";
+  for (const auto& x : skipped) std::cout << "  " << x["kind"].get<std::string>() << " " << x["name"].get<std::string>() << " skipped: " << x["why"].get<std::string>() << "\n";
+  return 0;
+}
+
+// `package remove <package>`: its add-ons through their handlers (last first), then its record. Refused while another
+// installed package needs it.
+int package_remove(Args& a) {
+  const std::string name = need_arg(a, "package");
+  State s = load_all();
+  const auto it = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
+  if (it == s.packages.end()) throw Failure("no package " + name + " is installed · paperboat package list", 2);
+  for (const auto& r : s.packages)
+    if (const auto* d = r["dependencies"].as_table(); d && d->contains(name))
+      throw Failure(r["name"].value_or(std::string()) + " needs it: paperboat package remove " + r["name"].value_or(std::string()) + " first", 2);
+  std::vector<toml::table> mine;
+  for (const auto& r : s.addons)
+    if (r["owner"].value_or(std::string()) == name) mine.push_back(r);
+  {
+    StdoutToStderr quiet;
+    for (auto r = mine.rbegin(); r != mine.rend(); ++r) {
+      const std::string kind = (*r)["kind"].value_or(std::string()), addon = (*r)["name"].value_or(std::string()), where = (*r)["project"].value_or(std::string());
+      State now = load_all();
+      if ((*r)["state"].value_or(std::string("installed")) == "pending") {  // nothing installed: only its record goes
+        std::erase_if(now.addons, [&](const toml::table& x) { return same_addon(x, kind, addon, where) && x["owner"].value_or(std::string()) == name; });
+        save_all(now);
+        continue;
+      }
+      for (auto& x : now.addons)  // loose for a moment, so `addon remove` takes it; back to the package if that fails
+        if (same_addon(x, kind, addon, where)) x.insert_or_assign("owner", "loose");
+      save_all(now);
+      Args sub = a;
+      sub.pos = {kind, addon};
+      sub.json_out = false;
+      if (!where.empty()) sub.opt["--project"] = where;
+      else sub.opt.erase("--project");
+      try {
+        addon_remove(sub);
+      } catch (...) {
+        State back = load_all();
+        for (auto& x : back.addons)
+          if (same_addon(x, kind, addon, where)) x.insert_or_assign("owner", name);
+        save_all(back);
+        throw;
+      }
+    }
+  }
+  s = load_all();
+  std::erase_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
+  save_all(s);
+  if (a.json_out) return print_json({{"name", name}, {"removed", true}}), 0;
+  std::cout << "removed " << name << "\n";
+  return 0;
+}
+
+// `package list` with no runtime: the packages installed.
+int package_list_installed(Args& a) {
+  const State s = load_all();
+  json out = json::array();
+  for (const auto& r : s.packages) {
+    const std::string name = r["name"].value_or(std::string());
+    int installed = 0, pending = 0;
+    for (const auto& x : s.addons)
+      if (x["owner"].value_or(std::string()) == name) ++(x["state"].value_or(std::string("installed")) == "pending" ? pending : installed);
+    out.push_back({{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())},
+                   {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}});
+  }
+  if (a.json_out) return print_json(out), 0;
+  if (out.empty()) return std::cout << "No packages installed · paperboat package install --from <folder>|<git url>\n", 0;
+  std::vector<std::vector<std::string>> rows;
+  for (const auto& r : out)
+    rows.push_back({r["name"], r["version"], std::to_string(r["addons"].get<int>()) + (r["pending"].get<int>() ? " (+" + std::to_string(r["pending"].get<int>()) + " waiting)" : ""),
+                    r["source"]});
+  print_table({"PACKAGE", "VERSION", "ADD-ONS", "FROM"}, rows);
+  return 0;
 }
 
 int package_info(Args& a) {
@@ -2630,7 +2877,7 @@ const std::map<std::string, Handler>& handlers() {
       {"example.list", example_list}, {"example.open", example_open}, {"example.copy", example_copy},
       {"runtime.list", runtime_list}, {"runtime.pull", runtime_pull}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats},
       {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune},
-      {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return packages(a, "list"); }},
+      {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},
       {"package.doctor", package_doctor},
       {"package.folders", package_folders}, {"package.search", package_search}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},

@@ -178,8 +178,8 @@ group = "Runtimes"
 [[command]]
 id = "package.list"
 name = "package list"
-args = "<runtime> --project <dir>"
-desc = "A project's packages"
+args = "[<runtime> --project <dir>]"
+desc = "The Paperboat packages installed, or a project's runtime packages"
 group = "Packages"
 
 [[command]]
@@ -192,8 +192,8 @@ group = "Packages"
 [[command]]
 id = "package.remove"
 name = "package remove"
-args = "<runtime> <package> --project <dir>"
-desc = "Remove a package from a project; the new form is addon remove"
+args = "<package> | <runtime> <package> --project <dir>"
+desc = "Remove a Paperboat package and its add-ons (or a project's runtime package: addon remove)"
 group = "Packages"
 
 [[command]]
@@ -220,8 +220,8 @@ group = "Packages"
 [[command]]
 id = "package.install"
 name = "package install"
-args = "--from <folder> --dry-run"
-desc = "Plan a Paperboat package's install: where each add-on goes"
+args = "--from <folder>|<git url>[@<tag>] [--project <dir>] [--dry-run]"
+desc = "Install a Paperboat package: each add-on where its kind goes"
 group = "Packages"
 
 [[command]]

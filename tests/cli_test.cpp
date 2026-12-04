@@ -975,12 +975,15 @@ TEST_CASE("package info --from reads a package's manifest", "[cli][package]") {
 }
 
 TEST_CASE("package install --dry-run: each add-on goes to whoever declares its kind, or waits", "[cli][package]") {
-  // no app takes toolkits: that add-on waits; the julia runtime declares julia-package in its runtime.toml
+  // no app takes toolkits: that add-on waits; the julia runtime declares julia-package in its runtime.toml, and a
+  // runtime's kind goes into a project (pb#255: skipped without --project)
   auto j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
   CHECK(j["ok"] == true);
   CHECK(j["dry_run"] == true);
-  CHECK(addon(j, "JulixOptim")["state"] == "install");
+  CHECK(addon(j, "JulixOptim")["state"] == "skipped");
   CHECK(addon(j, "JulixOptim")["handler"]["by"] == "runtime julia");
+  j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json", "--project", kHome.string()}).stdout_text);
+  CHECK(addon(j, "JulixOptim")["state"] == "install");
   CHECK(addon(j, "optimization")["state"] == "pending");
   CHECK(addon(j, "optimization")["handler"].is_null());
 
@@ -1042,10 +1045,11 @@ TEST_CASE("package install --dry-run: the platform's kinds, paid add-ons and Pap
   CHECK(r.exit_code == 1);
 }
 
-TEST_CASE("package install: only --dry-run in this version; a bad manifest names its key", "[cli][package]") {
-  const auto r = cli({"package", "install", "--from", kPackages + "optimization"});
+TEST_CASE("package install: from where it says; a bad manifest names its key", "[cli][package]") {
+  const auto r = cli({"package", "install"});
   CHECK(r.exit_code == 2);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("--dry-run"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("--from"));
+  CHECK_THAT(cli({"package", "install", "--from", "nowhere-at-all"}).stderr_text, ContainsSubstring("a folder or a repository URL"));
   const fs::path bad = kHome / "bad-package";
   fs::create_directories(bad);
   std::ofstream(bad / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"b\"\nversion = \"1.0.0\"\n"
@@ -1073,7 +1077,7 @@ fs::path handler_app(const std::string& kind) {
   std::ofstream(app / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\n"
                                       << "[ \"$2\" = install ] && cp -r \"$5\" '" << (kHome / "demo-got").string() << "-'\"$3\"\n"
                                       << "[ \"$2\" = list ] && cat '" << (kHome / "demo-list.json").string() << "'\n"
-                                      << "[ \"$2\" = fail ] && exit 3\nexit 0\n";
+                                      << "[ \"$2\" = fail ] && exit 3\n[ \"$2\" = install ] && [ \"$3\" = breaks ] && exit 3\nexit 0\n";
   fs::permissions(app / "bin" / "demo", fs::perms::owner_all);
   fs::remove(log);
   return log;
@@ -1402,4 +1406,151 @@ TEST_CASE("package doctor --fix never drops what a skipped addons.toml or a pack
   REQUIRE(left.size() == 1);
   CHECK(left[0]["owner"] == "optimization");
   fs::remove(kHome / "packages" / "installed.toml");
+}
+
+// ── installing packages (pb#255): every add-on to its kind's handler, as one transaction ──
+
+namespace {
+
+// A package folder: its manifest, a kit folder and a runtime manifest the add-ons point at.
+fs::path package_folder(const std::string& name, const std::string& addons, const std::string& extra = "") {
+  const fs::path dir = kHome / "pkgs" / name;
+  fs::remove_all(dir);
+  fs::create_directories(dir / "kits" / "kit-a");
+  fs::create_directories(dir / "rt");
+  std::ofstream(dir / "kits" / "kit-a" / "kit.toml") << "name = \"kit-a\"\n";
+  std::ofstream(dir / "rt" / "tiny.runtime.toml") << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                                                      "[native]\nrequires = \"sh\"\n";
+  std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"1.0.0\"\n" << extra << addons;
+  return dir;
+}
+const std::string kKit = "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-a\"\nsource = { path = \"kits/kit-a\" }\n";
+const std::string kRuntime = "[[addon]]\nkind = \"runtime\"\nname = \"tinyrt\"\nsource = { path = \"rt/tiny.runtime.toml\" }\n";
+const std::string kWaits = "[[addon]]\nkind = \"later-kind\"\nname = \"waits\"\nsource = { path = \"kits/kit-a\" }\n";
+json packages_installed() { return json::parse(cli({"package", "list", "--json"}).stdout_text); }
+json record(const std::string& name) {
+  for (const auto& r : addons())
+    if (r["name"] == name) return r;
+  return json();
+}
+
+}  // namespace
+
+TEST_CASE("package install --from a folder: each add-on to its handler, recorded as the package's; one waits", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("tools", kKit + kRuntime + kWaits);
+  auto r = cli({"package", "install", "--from", dir.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");
+  CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed tools 1.0.0"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("later-kind waits"));
+
+  auto pk = packages_installed();
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["name"] == "tools");
+  CHECK(pk[0]["version"] == "1.0.0");
+  CHECK(pk[0]["source"] == fs::absolute(dir).string());
+  CHECK(pk[0]["addons"] == 2);
+  CHECK(pk[0]["pending"] == 1);
+  CHECK(record("kit-a")["owner"] == "tools");
+  CHECK(record("kit-a")["source"] == (dir / "kits" / "kit-a").string());
+  CHECK(record("tinyrt")["owner"] == "tools");
+  CHECK(record("waits")["state"] == "pending");
+  CHECK_THAT(cli({"addon", "remove", "demo-kit", "kit-a"}).stderr_text, ContainsSubstring("came with package tools"));
+  r = cli({"package", "install", "--from", dir.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("tools 1.0.0 is installed"));
+
+  r = cli({"package", "remove", "tools"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a\n"));
+  CHECK_FALSE(fs::exists(kHome / "runtimes" / "tinyrt"));
+  CHECK(addons().empty());
+  CHECK(packages_installed().empty());
+  CHECK(cli({"package", "remove", "tools"}).exit_code == 2);
+  remove_app("demo");
+}
+
+TEST_CASE("package install: an add-on that fails rolls back the ones before it", "[cli][package-install]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("breaking", kRuntime + "[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
+  const auto r = cli({"package", "install", "--from", dir.string()});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("rolled back"));
+  CHECK_FALSE(fs::exists(kHome / "runtimes" / "tinyrt"));  // the runtime it had added is gone again
+  CHECK(addons().empty());
+  CHECK(packages_installed().empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: a loose add-on it lists is adopted, not installed again", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("adopter", kKit);
+  REQUIRE(cli({"addon", "add", "demo-kit", (dir / "kits" / "kit-a").string()}).ok());
+  CHECK(record("kit-a")["owner"] == "loose");
+  const auto plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}).stdout_text);
+  CHECK(plan["addons"][0]["state"] == "adopt");
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");  // once, by addon add
+  CHECK(record("kit-a")["owner"] == "adopter");
+  REQUIRE(cli({"package", "remove", "adopter"}).ok());
+  CHECK(addons().empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: dependencies must be installed and fit; remove refuses what another needs", "[cli][package-install]") {
+  handler_app("demo-kit");
+  const fs::path base = package_folder("base", kRuntime), top = package_folder("top", "", "[dependencies]\nbase = \"^1.0.0\"\n");
+  auto r = cli({"package", "install", "--from", top.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("needs package base ^1.0.0"));
+  REQUIRE(cli({"package", "install", "--from", base.string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", top.string()}).ok());
+  r = cli({"package", "remove", "base"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("top needs it"));
+  REQUIRE(cli({"package", "remove", "top"}).ok());
+  REQUIRE(cli({"package", "remove", "base"}).ok());
+  CHECK(packages_installed().empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package install --from git: the package's repository at a tag, its commit recorded", "[cli][package-install]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("from-git", kKit);
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", dir.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "."});
+  git({"commit", "-q", "-m", "one"});
+  git({"tag", "v1.0.0"});
+  const std::string url = "file://" + dir.string();
+  const auto r = cli({"package", "install", "--from", url + "@v1.0.0", "--json"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const auto j = json::parse(r.stdout_text);
+  CHECK(j["name"] == "from-git");
+  CHECK(j["installed"].size() == 1);
+  const auto pk = packages_installed();
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["source"] == url + "@v1.0.0");
+  CHECK(pk[0]["commit"].get<std::string>().size() == 40);
+  CHECK(fs::is_empty(kHome / "cache" / "packages"));  // the checkout is gone once its add-ons are in
+  REQUIRE(cli({"package", "remove", "from-git"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: a runtime's add-on without --project is skipped, never failed", "[cli][package-install]") {
+  const fs::path dir = package_folder("julia-bits", "[[addon]]\nkind = \"julia-package\"\nname = \"Example\"\nsource = { registry = \"General\", version = \"0.5.4\" }\n");
+  const auto r = cli({"package", "install", "--from", dir.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("--project"));
+  CHECK(addons().empty());
+  REQUIRE(cli({"package", "remove", "julia-bits"}).ok());
 }
