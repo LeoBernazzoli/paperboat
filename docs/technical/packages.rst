@@ -58,11 +58,15 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
 ``source``
    Always pinned, in exactly one of five forms:
 
-   - ``{ git, commit, tag? }``: a full 40-character commit (a tag can move);
+   - ``{ git, commit, tag? }``: a full 40-character commit (a tag can move). The repository is
+     ``https://``, ``git://``, ``ssh://`` or ``user@host:path``. It is never a local path
+     (``file://``) and never a transport helper (``ext::``). No host, user or path may start with
+     ``-``, which ssh or git could read as an option;
    - ``{ url, sha256 }``: an https archive and its SHA-256;
    - ``{ path }``: inside the package, relative, never ``..``;
    - ``{ registry, version }``: the ecosystem's own registry (General, PyPI, the OpenModelica index) at
-     one version (never ``latest`` or a range);
+     one version in that registry's own scheme (``2024.2``, ``1.0rc1``, ``4.0.0+maint.om``). A pin has a
+     digit and only letters, digits and ``. _ + ! -``, so ``latest`` and ranges are refused;
    - ``{ store, artifact, platforms? }``: a paid artifact (see below).
 
 **Paid fields.** ``package.entitlement`` (``publisher/product``, one or a list), ``package.editions``,
@@ -95,7 +99,9 @@ names a kind or an app, so a new app brings new kinds by shipping its own declar
      label = "Simplicial toolkits"
 
   An ``addons.toml`` of the wrong shape (no ``kind``, a kind with other characters than letters,
-  digits, ``.``, ``_`` and ``-``, or ``handles`` not a list of tables) is skipped with a warning.
+  digits, ``.``, ``_`` and ``-``, or ``handles`` not a list of tables) is skipped whole, with a warning.
+  An app counts only while it is installed (its ``<PAPERBOAT_HOME>/apps/<app>.toml`` marker), and a
+  runtime by its newest manifest.
 
 Planning an install
 -------------------

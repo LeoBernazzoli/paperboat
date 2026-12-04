@@ -1009,7 +1009,7 @@ TEST_CASE("package install --dry-run: each add-on goes to whoever declares its k
 
   // review of pb#266: an app's addons.toml of the wrong shape is skipped with a warning, never a crash
   fake_app("demo", "0.1.6", "toolkit");
-  for (const char* bad : {"handles = ['x']\n", "handles = 'x'\n", "[[handles]]\nkind = 3\n", "[[handles]]\nkind = 'a b'\n", "handles = [\n"}) {
+  for (const char* bad : {"[[handles]]\nkind = 'toolkit'\n[[handles]]\nkind = 3\n", "handles = ['x']\n", "handles = 'x'\n", "[[handles]]\nkind = 3\n", "[[handles]]\nkind = 'a b'\n", "handles = [\n"}) {
     std::ofstream(kHome / "apps" / "demo" / "addons.toml") << bad;
     const auto r = cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"});
     INFO(bad);
@@ -1018,6 +1018,13 @@ TEST_CASE("package install --dry-run: each add-on goes to whoever declares its k
     CHECK_THAT(r.stderr_text, ContainsSubstring("skipping"));
     CHECK_THAT(r.stderr_text, ContainsSubstring("addons.toml"));
   }
+  remove_app("demo");
+
+  // an app folder without its install marker (half removed) declares nothing
+  fake_app("demo", "0.1.6", "toolkit");
+  fs::remove(kHome / "apps" / "demo.toml");
+  j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
+  CHECK(addon(j, "optimization")["state"] == "pending");
   remove_app("demo");
 }
 
