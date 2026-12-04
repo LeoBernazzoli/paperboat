@@ -2241,3 +2241,82 @@ TEST_CASE("index add refuses what isn't an index; a git index is cloned and upda
   REQUIRE(cli({"index", "remove", "remote"}).ok());
   CHECK_FALSE(fs::exists(kHome / "cache" / "indexes" / "remote"));
 }
+
+// ── installing by name from the indexes (pb#256) ──
+
+namespace {
+
+// An index entry of kind demo-kit whose git source can't be reached, with the kept copy an install of that version
+// takes instead (as a restore does), so the tests never need the network.
+void kit_entry(const fs::path& root, const std::string& name, const std::string& version, const std::string& deps = "") {
+  fs::create_directories(root / "packages" / name);
+  std::ofstream(root / "packages" / name / (version + ".toml"))
+      << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << version << "\"\ndescription = \"" << name << " kit\"\n" << deps
+      << "[[addon]]\nkind = \"demo-kit\"\nname = \"" << name << "\"\nprovides = [\"" << name << "_block\"]\n"
+      << "source = { git = \"https://example.invalid/" << name << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
+}
+void keep_kit(const std::string& name, const std::string& version) {
+  const fs::path kept = kHome / "packages" / "src" / name / (version + "-addons") / ("demo-kit-" + name);
+  fs::create_directories(kept);
+  std::ofstream(kept / "kit.toml") << "name = \"" << name << "\"\n";
+}
+
+}  // namespace
+
+TEST_CASE("package install <name>: the newest version that fits, its dependencies first, recorded as from its index", "[cli][index]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path lab = index_folder("labi");
+  kit_entry(lab, "ctl", "0.2.0");
+  kit_entry(lab, "ctl", "0.3.0", "[dependencies]\nopt = \"^0.1.0\"\n");
+  kit_entry(lab, "opt", "0.1.1");
+  keep_kit("ctl", "0.3.0");
+  keep_kit("opt", "0.1.1");
+  REQUIRE(cli({"index", "add", "labi", lab.string()}).ok());
+
+  CHECK_THAT(cli({"package", "install", "nothing-here"}).stderr_text, ContainsSubstring("no package nothing-here in the indexes"));
+  CHECK_THAT(cli({"package", "install", "ctl@^9.0.0"}).stderr_text, ContainsSubstring("no version of ctl in ^9.0.0"));
+
+  auto r = cli({"package", "install", "ctl"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const auto pk = packages_installed();
+  REQUIRE(pk.size() == 2);
+  const auto by = [&](const std::string& n) {
+    for (const auto& p : pk)
+      if (p["name"] == n) return p;
+    return json();
+  };
+  CHECK(by("ctl")["version"] == "0.3.0");
+  CHECK(by("ctl")["source"] == "index:labi ctl@0.3.0");
+  CHECK(by("opt")["version"] == "0.1.1");  // its dependency, installed with it
+  CHECK(by("opt")["source"] == "index:labi opt@0.1.1");
+  const std::string calls = slurp(log);
+  CHECK(calls.find("kit install opt") < calls.find("kit install ctl"));
+
+  // the index gets opt 0.1.2: update takes it from the index
+  kit_entry(lab, "opt", "0.1.2");
+  keep_kit("opt", "0.1.2");
+  r = cli({"package", "update", "opt"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated opt 0.1.1 → 0.1.2"));
+  REQUIRE(cli({"package", "remove", "ctl"}).ok());
+  REQUIRE(cli({"package", "remove", "opt"}).ok());
+  REQUIRE(cli({"index", "remove", "labi"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package install <name>: a dependency it installed is removed again when the package fails", "[cli][index]") {
+  handler_app("demo-kit");
+  const fs::path lab = index_folder("labf");
+  kit_entry(lab, "brk", "1.0.0", "[dependencies]\ndep = \"^1.0.0\"\n");
+  kit_entry(lab, "dep", "1.0.0");
+  keep_kit("dep", "1.0.0");  // brk has no kept copy and its repository can't be reached: it fails
+  REQUIRE(cli({"index", "add", "labf", lab.string()}).ok());
+  const auto r = cli({"package", "install", "brk"});
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("dep, installed for it, is removed again"));
+  CHECK(packages_installed().empty());
+  REQUIRE(cli({"index", "remove", "labf"}).ok());
+  remove_app("demo");
+}

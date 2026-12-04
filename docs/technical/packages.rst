@@ -316,6 +316,17 @@ there is none by default until then. A folder is read where it is. A git reposit
 ``<PAPERBOAT_HOME>/cache/indexes/<name>`` and fetched again when the copy is an hour old, or by
 ``index update``. When that fails (offline), the last copy is used and said.
 
+``package install <name>[@<range>]`` installs from the indexes:
+
+- the newest version in the range (the version rule), from the first index in the list that has one;
+- pre-releases only with ``--pre``, or a range that names one;
+- every dependency that isn't installed yet, installed first from the indexes too;
+- if the package then fails, those dependencies are removed again;
+- an installed dependency must fit its range, or the install stops before anything is installed.
+
+The package is recorded as from its index (``index:<index> <name>@<version>``), and ``package update``
+looks there for a newer version.
+
 ``package search <text>`` lists the newest version of every package whose name, label, description or
 ``provides`` has the text. ``package provides <kind> <symbol>`` lists the packages with an add-on of
 that kind providing it (the block ``kalman``, the module ``JulixOptim``), the newest version that
@@ -336,6 +347,7 @@ Updating a package
 Each package updates from where it came:
 
 - a folder: its manifest as it is now;
+- an index: its newest version there (pre-releases only with ``--pre``);
 - a git repository: its highest version tag (``v1.2.3`` or ``1.2.3``); a pre-release
   (``1.2.0-beta.1``) only with ``--pre``;
 - a ``.pbpkg``: it doesn't update; install the new file.
