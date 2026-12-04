@@ -1,23 +1,29 @@
 #include "paperboat/version.hpp"
 
 #include <array>
-#include <charconv>
 #include <optional>
 #include <vector>
+
+// One grammar, written the same way here and in packages/client/src/version.ts (tests/data/fits.json keeps them equal):
+//   range      := sep* (part (sep* "," sep* part)*)? sep*        (nothing but separators: any version)
+//   part       := constraint (sep+ constraint)*                  (every constraint must fit)
+//   constraint := "*" | op? sep* version
+//   op         := ">=" | "<=" | "^" | "<" | "="
+//   version    := "v"? num "." num "." num (("-" | "+") [0-9A-Za-z.-]+)?   (the suffix is read and ignored)
+//   num        := 1 to 9 ASCII digits;  sep := space | tab
+// A version to test (fits' first argument) is read by its first three numbers: what follows them is ignored.
 
 namespace paperboat {
 namespace {
 
 using Version = std::array<long, 3>;
 
-std::string_view trim(std::string_view s) {
-  while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
-  while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
-  return s;
-}
+bool sep(char c) { return c == ' ' || c == '\t'; }
+bool digit(char c) { return c >= '0' && c <= '9'; }
+bool suffix_char(char c) { return digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-'; }
 
-// The first three numbers of v1.2.3[-anything]; none when there aren't three.
-std::optional<Version> read_version(std::string_view s) {
+// Reads "v"? num.num.num at `s`, moving past it; none (and `s` unspecified) when it isn't there.
+std::optional<Version> read_numbers(std::string_view& s) {
   if (s.starts_with('v')) s.remove_prefix(1);
   Version v{};
   for (std::size_t i = 0; i < 3; ++i) {
@@ -25,52 +31,91 @@ std::optional<Version> read_version(std::string_view s) {
       if (!s.starts_with('.')) return std::nullopt;
       s.remove_prefix(1);
     }
-    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v[i]);
-    if (ec != std::errc{} || end == s.data()) return std::nullopt;
-    s.remove_prefix(static_cast<std::size_t>(end - s.data()));
+    std::size_t n = 0;
+    long x = 0;
+    while (n < s.size() && digit(s[n])) {
+      if (++n > 9) return std::nullopt;
+      x = x * 10 + (s[n - 1] - '0');
+    }
+    if (n == 0) return std::nullopt;
+    v[i] = x;
+    s.remove_prefix(n);
   }
   return v;
 }
 
-struct Part {
+// A version to test: its first three numbers, after spaces and tabs; anything after them is ignored.
+std::optional<Version> read_version(std::string_view s) {
+  while (!s.empty() && sep(s.front())) s.remove_prefix(1);
+  auto v = read_numbers(s);
+  if (v && !s.empty() && digit(s.front())) return std::nullopt;  // a tenth digit: not a version
+  return v;
+}
+
+// A whole version, strictly: numbers, then an optional suffix, then nothing.
+std::optional<Version> read_strict(std::string_view& s) {
+  auto v = read_numbers(s);
+  if (!v) return std::nullopt;
+  if (!s.empty() && (s.front() == '-' || s.front() == '+')) {
+    std::size_t n = 1;
+    while (n < s.size() && suffix_char(s[n])) ++n;
+    if (n == 1) return std::nullopt;
+    s.remove_prefix(n);
+  }
+  if (!s.empty() && !sep(s.front()) && s.front() != ',') return std::nullopt;
+  return v;
+}
+
+struct Constraint {
   std::string_view op;  // "^", ">=", "<=", "<", "=" or "*"
   Version v{};
 };
 
-std::optional<std::vector<Part>> read_range(std::string_view range) {
-  std::vector<Part> parts;
-  if (trim(range).empty()) return parts;
+std::optional<std::vector<Constraint>> read_range(std::string_view s) {
+  std::vector<Constraint> out;
+  const auto skip = [&] {
+    while (!s.empty() && sep(s.front())) s.remove_prefix(1);
+  };
+  skip();
+  if (s.empty()) return out;
+  bool need = true;  // at the start, or after a comma: a constraint must come
   for (;;) {
-    const auto comma = range.find(',');
-    std::string_view p = trim(range.substr(0, comma));
-    if (p.empty()) return std::nullopt;
-    Part part{.op = "="};
-    if (p == "*") {
-      part.op = "*";
+    skip();
+    if (s.empty()) return need ? std::nullopt : std::optional(out);
+    if (s.front() == ',') {
+      if (need) return std::nullopt;
+      s.remove_prefix(1), need = true;
+      continue;
+    }
+    Constraint c{.op = "="};
+    if (s.front() == '*') {
+      s.remove_prefix(1);
+      if (!s.empty() && !sep(s.front()) && s.front() != ',') return std::nullopt;
+      c.op = "*";
     } else {
       for (std::string_view op : {">=", "<=", "^", "<", "="})
-        if (p.starts_with(op)) {
-          part.op = op;
-          p.remove_prefix(op.size());
+        if (s.starts_with(op)) {
+          c.op = op;
+          s.remove_prefix(op.size());
           break;
         }
-      const auto v = read_version(trim(p));
+      skip();
+      const auto v = read_strict(s);
       if (!v) return std::nullopt;
-      part.v = *v;
+      c.v = *v;
     }
-    parts.push_back(part);
-    if (comma == std::string_view::npos) return parts;
-    range.remove_prefix(comma + 1);
+    out.push_back(c);
+    need = false;
   }
 }
 
 }  // namespace
 
 bool fits(std::string_view version, std::string_view range) {
-  if (trim(range).empty()) return true;
-  const auto have = read_version(trim(version));
-  if (!have) return true;  // dev, a checkout: as the .pss check does, before the range is read
   const auto parts = read_range(range);
+  if (parts && parts->empty()) return true;  // no range
+  const auto have = read_version(version);
+  if (!have) return true;  // dev, a checkout: as the .pss check does, before the range is read
   if (!parts) return false;
   for (const auto& [op, want] : *parts) {
     const bool ok = op == "*"    ? true
@@ -86,6 +131,9 @@ bool fits(std::string_view version, std::string_view range) {
 
 bool valid_range(std::string_view range) { return read_range(range).has_value(); }
 
-bool valid_version(std::string_view version) { return read_version(version).has_value(); }
+bool valid_version(std::string_view version) {
+  std::string_view s = version;
+  return read_strict(s).has_value() && s.empty();
+}
 
 }  // namespace paperboat
