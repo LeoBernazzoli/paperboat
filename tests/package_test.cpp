@@ -30,7 +30,7 @@ TEST_CASE("package: the RFC's optimization example", "[package]") {
   const PackageManifest p = load_package(kData + "optimization/paperboat-package.toml");
   CHECK(p.name == "optimization");
   CHECK(p.version == "0.2.0");
-  CHECK(p.paperboat == ">=0.3.0");
+  CHECK(p.paperboat == ">=0.2.0");
   CHECK(p.publisher == "paperboatlab");
   CHECK_FALSE(p.paid());
   REQUIRE(p.addons.size() == 2);

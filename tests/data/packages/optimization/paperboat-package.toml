@@ -9,7 +9,7 @@ description = "LP, QP and NLP: solver blocks for Simplicial and JulixOptim for J
 license     = "GPL-3.0-only"
 publisher   = "paperboatlab"
 repo        = "https://github.com/paperboatlab/paperboat-package-optimization"
-paperboat   = ">=0.3.0"
+paperboat   = ">=0.2.0"
 
 [[addon]]
 kind     = "julia-package"
