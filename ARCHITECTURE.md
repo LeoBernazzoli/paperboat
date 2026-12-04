@@ -156,6 +156,9 @@ flowchart LR
   older, then `relaunch` (Electron's `app.relaunch()` + `app.quit()`), after a dialog naming what it ends (running
   instances; the apps' windows) with Restart now, When none run, Cancel. Back on the window, a CLI on disk newer than
   the Launcher (an update from the terminal) offers the same restart.
+- `index.hpp`, `src/lib/index.cpp`: `Index`, `load_index`: a folder of `packages/<name>/<version>.toml` manifests and
+  its `index.toml`, checked; `newest(name, range)`. The CLI reads the platform's `indexes.toml` and yours
+  (`<home>/indexes.toml`), cloning a git index into `<home>/cache/indexes/` (pb#256).
 - `kinds.toml`: the add-on kinds the platform installs itself (`app`, `runtime`); a runtime declares its own in
   `[packages] kind`, an installed app in `<home>/apps/<app>/addons.toml`. `package install --dry-run` (`package_plan`
   in `src/cli/main.cpp`) sends each add-on of a package to the one that declares its kind (pb#253); `paperboat addon`

@@ -1,0 +1,134 @@
+// Indexes (pb#256): a folder (or a git repository) of packages/<name>/<version>.toml manifests, read and checked.
+#include "paperboat/index.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <random>
+
+using namespace paperboat;
+using Catch::Matchers::ContainsSubstring;
+namespace fs = std::filesystem;
+
+namespace {
+
+struct TempIndex {
+  fs::path root = fs::temp_directory_path() / ("pb-index-test-" + std::to_string(std::random_device{}()));
+  TempIndex() {
+    fs::create_directories(root / "packages");
+    put("index.toml", "paperboat-index = 1\nname = \"lab\"\ndescription = \"A test index\"\n");
+  }
+  ~TempIndex() {
+    std::error_code ec;
+    fs::remove_all(root, ec);
+  }
+  void put(const fs::path& rel, const std::string& text) {
+    fs::create_directories((root / rel).parent_path());
+    std::ofstream(root / rel) << text;
+  }
+  void package(const std::string& name, const std::string& version, const std::string& extra = "") {
+    put(fs::path("packages") / name / (version + ".toml"),
+        "paperboat-package = 1\n[package]\nname = \"" + name + "\"\nversion = \"" + version + "\"\ndescription = \"" + name + " blocks\"\n" + extra +
+            "[[addon]]\nkind = \"toolkit\"\nname = \"" + name + "\"\nprovides = [\"" + name + "_block\"]\n"
+            "source = { git = \"https://example.org/" + name + ".git\", tag = \"v" + version + "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n");
+  }
+};
+
+}  // namespace
+
+TEST_CASE("an index reads: every version of every package, checked", "[index]") {
+  TempIndex t;
+  t.package("control", "0.2.0");
+  t.package("control", "0.3.0", "[dependencies]\noptimization = \"^0.1.0\"\n");
+  t.package("optimization", "0.1.1");
+  const Index i = load_index(t.root);
+  CHECK(i.name == "lab");
+  CHECK(i.description == "A test index");
+  CHECK(i.entries.size() == 3);
+  const auto* newest = i.newest("control", "");
+  REQUIRE(newest);
+  CHECK(newest->version == "0.3.0");
+  CHECK(i.newest("control", "<0.3.0")->version == "0.2.0");
+  CHECK(i.newest("control", "^1.0.0") == nullptr);
+  CHECK(i.newest("nothing", "") == nullptr);
+}
+
+TEST_CASE("an index refuses what isn't one", "[index]") {
+  {
+    TempIndex t;
+    t.put("index.toml", "paperboat-index = 2\nname = \"lab\"\n");
+    CHECK_THROWS_WITH(load_index(t.root), ContainsSubstring("format 2"));
+  }
+  {
+    TempIndex t;  // signing is reserved in the format; until it is checked, a signed index is never read unchecked
+    t.put("index.toml", "paperboat-index = 1\nname = \"lab\"\n[signing]\nkey = \"ed25519:abc\"\n");
+    CHECK_THROWS_WITH(load_index(t.root), ContainsSubstring("signed"));
+  }
+  {
+    TempIndex t;
+    t.put("index.toml", "paperboat-index = 1\nname = \"Not A Name\"\n");
+    CHECK_THROWS_WITH(load_index(t.root), ContainsSubstring("name"));
+  }
+}
+
+TEST_CASE("a bad entry is skipped and said, the rest of the index is kept (review of pb#282)", "[index]") {
+  TempIndex t;
+  t.package("control", "0.3.0");
+  t.put("packages/control/0.4.0.toml", "paperboat-package = 1\n[package]\nname = \"control\"\nversion = \"0.5.0\"\n");  // says another version
+  t.put("packages/x/1.0.0.toml", "paperboat-package = 1\n[package]\nname = \"x\"\nversion = \"1.0.0\"\n"
+                                 "[[addon]]\nkind = \"toolkit\"\nname = \"x\"\nsource = { path = \"x\" }\n");  // a path
+  t.put("packages/y/1.0.0.toml", "not toml at all [");
+  const Index i = load_index(t.root);
+  REQUIRE(i.entries.size() == 1);
+  CHECK(i.entries[0].name() == "control");
+  REQUIRE(i.warnings.size() == 3);
+  std::string all;
+  for (const auto& w : i.warnings) all += w + "\n";
+  CHECK_THAT(all, ContainsSubstring("0.4.0.toml says control 0.5.0"));
+  CHECK_THAT(all, ContainsSubstring("a path source"));
+  CHECK_THAT(all, ContainsSubstring("y/1.0.0.toml"));
+}
+
+TEST_CASE("links in an index are never followed (review of pb#282)", "[index]") {
+  TempIndex t;
+  t.package("control", "0.3.0");
+  t.put("../secret.toml", "paperboat-package = 1\n[package]\nname = \"leak\"\nversion = \"1.0.0\"\n");
+  fs::create_directories(t.root / "packages" / "leak");
+  fs::create_symlink(t.root.parent_path() / "secret.toml", t.root / "packages" / "leak" / "1.0.0.toml");  // an entry that is a link
+  fs::create_symlink(t.root.parent_path(), t.root / "packages" / "linked");                              // a package folder that is one
+  const Index i = load_index(t.root);
+  REQUIRE(i.entries.size() == 1);
+  CHECK(i.entries[0].name() == "control");
+  std::string all;
+  for (const auto& w : i.warnings) all += w + "\n";
+  CHECK_THAT(all, ContainsSubstring("leak/1.0.0.toml is a link"));
+  CHECK_THAT(all, ContainsSubstring("packages/linked is a link"));
+  fs::remove(t.root.parent_path() / "secret.toml");
+  // index.toml or packages/ itself a link: the whole index is refused
+  TempIndex u;
+  fs::rename(u.root / "index.toml", u.root / "real.toml");
+  fs::create_symlink(u.root / "real.toml", u.root / "index.toml");
+  CHECK_THROWS_WITH(load_index(u.root), ContainsSubstring("is a link"));
+}
+
+TEST_CASE("an index's size is capped, and one package's folder can be read alone (review of pb#282)", "[index]") {
+  TempIndex t;
+  t.package("control", "0.3.0");
+  t.package("optimization", "0.1.1");
+  t.put("packages/huge/1.0.0.toml", std::string(5000, '#'));
+  IndexLimits small;
+  small.entry_bytes = 4096;
+  Index i = load_index(t.root, "", small);
+  CHECK(i.entries.size() == 2);
+  std::string all;
+  for (const auto& w : i.warnings) all += w + "\n";
+  CHECK_THAT(all, ContainsSubstring("huge/1.0.0.toml is bigger than 4096 bytes"));
+  small.index_bytes = 1;  // past the whole index's cap, nothing more is read
+  i = load_index(t.root, "", small);
+  CHECK(i.entries.size() < 2);
+  i = load_index(t.root, "optimization");  // only packages/optimization/
+  REQUIRE(i.entries.size() == 1);
+  CHECK(i.entries[0].name() == "optimization");
+}

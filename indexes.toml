@@ -1,0 +1,8 @@
+# The indexes Paperboat reads packages from out of the box (pb#256), before any `paperboat index add`. Each [[index]]
+# has a name and a source: a folder, or a git repository cloned into <PAPERBOAT_HOME>/cache/indexes/<name>.
+#
+#   [[index]]
+#   name   = "paperboatlab"
+#   source = "https://github.com/paperboatlab/<the index repository>"
+#
+# paperboatlab's own index is added here once its repository is decided (pb#256); until then there is none by default.

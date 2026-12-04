@@ -1,0 +1,54 @@
+#pragma once
+
+// A Paperboat index (pb#256): where packages are found by name. A folder (or a git repository cloned into one) with
+//   index.toml                              paperboat-index = 1, name, description; [signing] is reserved
+//   packages/<name>/<version>.toml          a package manifest (paperboat-package.toml) for that version
+// Several indexes are read together; the platform's default one is only an entry in a list. Nothing here knows where
+// an index lives. Signing is part of the format but not checked yet, so an index that declares it is refused rather
+// than read unchecked.
+
+#include "paperboat/package.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace paperboat {
+
+struct IndexError : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
+struct IndexEntry {
+  PackageManifest manifest;
+  std::filesystem::path file;  // packages/<name>/<version>.toml
+  const std::string& name() const { return manifest.name; }
+  const std::string& version() const { return manifest.version; }
+};
+
+struct Index {
+  std::string name, description;
+  std::filesystem::path root;
+  std::vector<IndexEntry> entries;
+  std::vector<std::string> warnings;  // the entries skipped, and why: one bad entry never hides the rest
+
+  // The highest version of `package` in `range` (the version rule), or none. Pre-releases only when the range names one.
+  const PackageManifest* newest(const std::string& package, const std::string& range) const;
+};
+
+// What an index may cost to read (review of pb#282): an entry is a small manifest, and an index read on every command.
+struct IndexLimits {
+  std::uintmax_t entry_bytes = std::uintmax_t{1} << 20;  // an entry bigger than this is skipped
+  std::uintmax_t index_bytes = std::uintmax_t{64} << 20;  // past this, nothing more of the index is read
+};
+
+// Reads the index's entries, or only packages/<only>/ when `only` is given. index.toml must read, be format 1, not be
+// signed (reserved: refused until signatures are checked), and be no link, nor may packages/ be one: else an
+// IndexError. An entry that can't be used is skipped and said in `warnings`: one that doesn't read, whose file isn't
+// named after its name and version, with a path source (an entry has no folder of its own), too big, or a link (links
+// are never followed).
+Index load_index(const std::filesystem::path& root, const std::string& only = "", const IndexLimits& limits = {});
+
+}  // namespace paperboat

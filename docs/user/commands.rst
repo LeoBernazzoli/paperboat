@@ -155,8 +155,6 @@ Packages
      - Remove a Paperboat package and its add-ons (or a project's runtime package: ``addon remove``)
    * - ``package folders [<runtime>]``
      - The folders that have packages
-   * - ``package search julia <name> [--refresh]``
-     - Search Julia's General registry
    * - ``package info --from <folder> | julia <package> [--refresh]``
      - A Paperboat package's add-ons, or a package in Julia's General registry
    * - ``package install --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--project <dir>] [--dry-run]``
@@ -169,6 +167,18 @@ Packages
      - Make a package from your own files: each to the kind that takes it
    * - ``package pack [<folder>] [--to <folder>]``
      - Check a package and write it as one ``.pbpkg`` file to share
+   * - ``package search <text>``
+     - Search the Paperboat indexes (``package search julia <name>``: Julia's General registry)
+   * - ``package provides <kind> <symbol>``
+     - Which packages provide a block, a module or a library
+   * - ``index list``
+     - The indexes packages are found in
+   * - ``index add <name> <folder>|<git url>``
+     - Add an index: a folder or a git repository of packages
+   * - ``index remove <name>``
+     - Remove an index you added
+   * - ``index update [<name>]``
+     - Fetch the indexes again
    * - ``package doctor [--fix]``
      - Check that every add-on is where its record says; ``--fix`` makes them agree
    * - ``addon kinds``
