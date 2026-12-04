@@ -56,6 +56,7 @@ add_library(paperboat_runtime STATIC
   src/lib/runtime_client.cpp
   src/lib/version.cpp
   src/lib/package.cpp
+  src/lib/fetch.cpp
   ${PAPERBOAT_PROCESS_SOURCE})
 add_library(paperboat::runtime ALIAS paperboat_runtime)
 set_target_properties(paperboat_runtime PROPERTIES EXPORT_NAME runtime)

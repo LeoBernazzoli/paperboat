@@ -4,7 +4,8 @@ add_executable(paperboat_tests
   manager_test.cpp
   sandbox_test.cpp
   version_test.cpp
-  package_test.cpp)
+  package_test.cpp
+  fetch_test.cpp)
 target_link_libraries(paperboat_tests PRIVATE paperboat::runtime Catch2::Catch2WithMain paperboat_warnings)
 target_include_directories(paperboat_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(paperboat_tests PRIVATE PAPERBOAT_SOURCE_RUNTIMES="${PROJECT_SOURCE_DIR}/runtimes" PAPERBOAT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
