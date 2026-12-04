@@ -112,7 +112,8 @@ The indexes: ``indexes.toml``
 
 The indexes packages are found in out of the box (:doc:`packages`). It is installed beside
 ``apps.toml``, and ``<PAPERBOAT_HOME>/indexes.toml`` adds yours (``paperboat index add``). Each
-``[[index]]`` has a ``name`` and a ``source``: a folder, or a git repository.
+``[[index]]`` has a ``name``, a ``source`` (a folder, or a git repository) and, for a signed index,
+the ``key`` its ``SHA256SUMS.sig`` must be made with (``ssh-ed25519 AAAA…``; :doc:`packages`).
 
 A runtime: ``runtimes/<name>/runtime.toml``
 -------------------------------------------

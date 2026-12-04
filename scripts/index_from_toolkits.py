@@ -56,10 +56,11 @@ def main(argv: list[str]) -> int:
     registry, out = Path(args[0]), Path(args[1])
     toolkits = tomllib.loads(registry.read_text()).get("toolkits", [])
     (out / "packages").mkdir(parents=True, exist_ok=True)
-    (out / "index.toml").write_text(
-        "paperboat-index = 1\n"
-        f"name = {q(name)}\n"
-        'description = "Paperboat packages: every optional Simplicial toolkit, free"\n')
+    if not (out / "index.toml").exists():  # an index's own index.toml (its [signing] key) is kept
+      (out / "index.toml").write_text(
+          "paperboat-index = 1\n"
+          f"name = {q(name)}\n"
+          'description = "Paperboat packages: every optional Simplicial toolkit, free"\n')
     n = 0
     for t in toolkits:
         if t.get("kind") == "base":

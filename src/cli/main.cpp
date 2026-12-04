@@ -149,7 +149,7 @@ struct Args {
   std::string arg(std::size_t i) const { return i < pos.size() ? pos[i] : ""; }
 };
 
-const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--index", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to"};
+const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to"};
 
 // The longest registered name (or alias) the words start with; the rest are its arguments.
 Args parse(int argc, char** argv) {
@@ -2497,6 +2497,7 @@ int package_pack(Args& a) {
 struct IndexSource {
   std::string name, source;
   bool platform = false;
+  std::string key;  // the Ed25519 public key its SHA256SUMS.sig must be made with ("ssh-ed25519 AAAA…"); "" = unsigned
 };
 
 fs::path user_indexes_file() { return paths::home() / "indexes.toml"; }
@@ -2505,7 +2506,7 @@ std::vector<IndexSource> index_sources() {
   std::vector<IndexSource> out;
   const auto read = [&](const toml::table& t, bool platform) {
     for (const auto& e : entries(t, "index"))
-      out.push_back({e["name"].value_or(std::string()), e["source"].value_or(std::string()), platform});
+      out.push_back({e["name"].value_or(std::string()), e["source"].value_or(std::string()), platform, e["key"].value_or(std::string())});
   };
   try {
     read(load_toml("indexes.toml"), true);
@@ -2525,7 +2526,11 @@ std::vector<IndexSource> index_sources() {
 void save_user_indexes(const std::vector<IndexSource>& all) {
   toml::array arr;
   for (const auto& s : all)
-    if (!s.platform) arr.push_back(toml::table{{"name", s.name}, {"source", s.source}});
+    if (!s.platform) {
+      toml::table t{{"name", s.name}, {"source", s.source}};
+      if (!s.key.empty()) t.insert("key", s.key);
+      arr.push_back(t);
+    }
   fs::create_directories(user_indexes_file().parent_path());
   std::ofstream(user_indexes_file()) << "# Your Paperboat indexes (paperboat index add|remove). The platform's own are in its indexes.toml.\n\n"
                                      << (arr.empty() ? toml::table{} : toml::table{{"index", arr}}) << "\n";
@@ -2573,6 +2578,51 @@ bool refresh_index(const IndexSource& s, bool force) {
   }
 }
 
+// A signed index (pb#256): SHA256SUMS lists index.toml and every entry with its SHA-256, and SHA256SUMS.sig is
+// `ssh-keygen -Y sign -n paperboat-index` over it. Checked against the key recorded for the index (never one the index
+// itself brings, except to trust it on first add). A signature that doesn't verify refuses the whole index; an entry not
+// listed, or not matching, is skipped and said.
+const std::regex kSshEd25519(R"(ssh-ed25519 [A-Za-z0-9+/]+=*( [^\n]*)?)");
+
+std::map<std::string, std::string> verified_sums(const IndexSource& s, const fs::path& dir) {
+  std::error_code ec;
+  for (const char* f : {"SHA256SUMS", "SHA256SUMS.sig"})
+    if (!fs::is_regular_file(dir / f, ec) || fs::is_symlink(dir / f, ec))
+      throw Failure("index " + s.name + " isn't signed (no " + f + "), but a key is recorded for it: refused", 2);
+  const fs::path allowed = paths::home() / "cache" / ("allowed-signers-" + std::to_string(::getpid()));
+  fs::create_directories(allowed.parent_path());
+  std::ofstream(allowed) << "paperboat-index namespaces=\"paperboat-index\" " << s.key << "\n";
+  const auto r = ProcessRunner::run_sync({"sh", "-c", "exec ssh-keygen -Y verify -f \"$1\" -I paperboat-index -n paperboat-index -s \"$2\" < \"$3\"",
+                                          "sh", allowed.string(), (dir / "SHA256SUMS.sig").string(), (dir / "SHA256SUMS").string()},
+                                         {}, {}, std::chrono::seconds(30));
+  fs::remove(allowed, ec);
+  if (!r.ok()) throw Failure("index " + s.name + ": its signature doesn't verify with the key recorded for it: refused", 2);
+  std::map<std::string, std::string> sums;
+  std::ifstream in(dir / "SHA256SUMS");
+  for (std::string line; std::getline(in, line);)
+    if (line.size() > 66 && line.substr(64, 2) == "  ") sums[line.substr(66)] = line.substr(0, 64);
+  if (sums["index.toml"] != update::sha256_file(dir / "index.toml"))
+    throw Failure("index " + s.name + ": its index.toml doesn't match its signature: refused", 2);
+  return sums;
+}
+
+// An index read for use: a signed one checked first, its entries that don't match its signature dropped.
+Index read_index(const IndexSource& s, const std::string& only = "") {
+  const fs::path dir = index_dir(s);
+  if (s.key.empty()) return load_index(dir, only);
+  const auto sums = verified_sums(s, dir);
+  Index i = load_index(dir, only, {}, true);
+  std::erase_if(i.entries, [&](const IndexEntry& e) {
+    const std::string rel = (fs::path("packages") / e.name() / e.file.filename()).generic_string();
+    const auto it = sums.find(rel);
+    if (it == sums.end()) i.warnings.push_back(rel + " isn't signed: skipped");
+    else if (it->second != update::sha256_file(e.file)) i.warnings.push_back(rel + " doesn't match its signature: skipped");
+    else return false;
+    return true;
+  });
+  return i;
+}
+
 struct LoadedIndex {
   IndexSource source;
   Index index;
@@ -2584,7 +2634,7 @@ std::vector<LoadedIndex> load_indexes() {
   for (const auto& s : index_sources()) {
     try {
       refresh_index(s, false);
-      Index i = load_index(index_dir(s));
+      Index i = read_index(s);
       for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
       out.push_back({s, std::move(i)});
     } catch (const std::exception& e) {
@@ -3440,10 +3490,10 @@ void install_waiting(Args& a) {
 int index_list(Args& a) {
   json out = json::array();
   for (const auto& s : index_sources()) {
-    json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}};
+    json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}, {"signed", !s.key.empty()}};
     try {
       refresh_index(s, false);
-      load_index(index_dir(s), "\x01");  // its index.toml only: no package is named so
+      read_index(s, "\x01");  // its index.toml (and signature) only: no package is named so
       std::size_t n = 0;
       std::error_code dec;
       for (const auto& d : fs::directory_iterator(index_dir(s) / "packages", dec))
@@ -3471,14 +3521,23 @@ int index_add(Args& a) {
   if (source.empty()) throw Failure("from where? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   auto all = index_sources();
   if (std::ranges::any_of(all, [&](const IndexSource& s) { return s.name == name; })) throw Failure("there is an index " + name + " already", 2);
-  IndexSource s{name, source, false};
+  IndexSource s{name, source, false, a.get("--key")};
+  if (a.has("--key") && !std::regex_match(s.key, kSshEd25519)) throw Failure("--key: '" + s.key + "' isn't an Ed25519 public key (ssh-ed25519 AAAA…)", 2);
   std::error_code ec;
   if (fs::exists(source, ec)) s.source = fs::absolute(source).string();
   else if (!valid_git_url(source) && !(source.starts_with("file:///") && source.find_first_of(" \t\n") == std::string::npos))
     throw Failure("'" + source + "' isn't a folder or a repository URL", 2);
   try {
     refresh_index(s, true);
-    load_index(index_dir(s));
+    if (s.key.empty()) {  // an index that declares its key: trusted on this first add, and checked with it from now on
+      const std::string declared = toml::parse_file((index_dir(s) / "index.toml").string())["signing"]["key"].value_or(std::string());
+      if (!declared.empty()) {
+        if (!std::regex_match(declared, kSshEd25519)) throw Failure("its [signing] key isn't an Ed25519 public key", 2);
+        s.key = declared;
+        std::cerr << "paperboat: index " << name << " is signed: trusting the key it declares, from now on (" << declared << ")\n";
+      }
+    }
+    read_index(s);
   } catch (const std::exception& e) {
     if (git_index(s.source)) fs::remove_all(index_dir(s), ec);
     throw Failure("not an index: " + std::string(e.what()) + " (an index has index.toml and packages/<name>/<version>.toml)", 2);
@@ -3511,7 +3570,7 @@ int index_update(Args& a) {
     if (a.arg(0).empty() || s.name == a.arg(0)) {
       const bool fetched = refresh_index(s, true);
       all_fetched = all_fetched && fetched;
-      load_index(index_dir(s), "\x01");
+      read_index(s, "\x01");
       if (!a.json_out && fetched) std::cout << "index " << s.name << (git_index(s.source) ? " is up to date\n" : " is a folder: read as it is\n");
     }
   if (a.json_out) print_json({{"updated", all_fetched}});

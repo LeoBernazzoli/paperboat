@@ -2503,3 +2503,89 @@ TEST_CASE("an index that rewrote an installed version is said, and never silentl
   REQUIRE(cli({"index", "remove", "labr"}).ok());
   remove_app("demo");
 }
+
+// ── signed indexes (pb#256): SHA256SUMS signed with ssh-keygen -Y sign (namespace paperboat-index), the key the trust ──
+
+namespace {
+
+// A throwaway Ed25519 key (no passphrase, as CI's) and its public line.
+std::string test_key(const fs::path& file) {
+  fs::create_directories(file.parent_path());
+  fs::remove(file);
+  fs::remove(file.string() + ".pub");
+  REQUIRE(ProcessRunner::run_sync({"ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", file.string()}, {}, {}, std::chrono::seconds(20)).ok());
+  std::ifstream in(file.string() + ".pub");
+  std::string line;
+  std::getline(in, line);
+  return line;
+}
+ProcessResult sign(const fs::path& index, const fs::path& key) {
+  return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/sign_index.py", index.string(), key.string()}, {}, {},
+                                 std::chrono::seconds(30));
+}
+
+}  // namespace
+
+TEST_CASE("a signed index: its signature checked against the recorded key; an entry that doesn't match is skipped", "[cli][index]") {
+  const fs::path idx = index_folder("signed"), key = kHome / "keys" / "index";
+  const std::string pub = test_key(key);
+  index_entry(idx, "control", "0.3.0", "\"lqr\"");
+  index_entry(idx, "optimization", "0.1.1", "\"qp\"");
+  auto s = sign(idx, key);
+  INFO(s.stderr_text);
+  REQUIRE(s.ok());
+  REQUIRE(fs::exists(idx / "SHA256SUMS"));
+  REQUIRE(fs::exists(idx / "SHA256SUMS.sig"));
+
+  auto r = cli({"index", "add", "signed", idx.string(), "--key", pub});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(cli({"index", "list", "--json"}).stdout_text)[0]["signed"] == true);
+  CHECK(json::parse(cli({"package", "search", "o", "--json"}).stdout_text).size() == 2);
+
+  // an entry changed after signing: skipped and said, the rest still read
+  index_entry(idx, "control", "0.3.0", "\"lqr\", \"backdoor\"");
+  r = cli({"package", "search", "o", "--json"});
+  CHECK(json::parse(r.stdout_text).size() == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("control/0.3.0.toml doesn't match its signature"));
+  // an entry added after signing: not signed, skipped
+  index_entry(idx, "extra", "1.0.0", "\"x\"");
+  CHECK_THAT(cli({"package", "search", "extra"}).stderr_text, ContainsSubstring("extra/1.0.0.toml isn't signed"));
+
+  // the list itself changed, or signed by another key: the whole index is refused
+  std::ofstream(idx / "SHA256SUMS", std::ios::app) << "0000000000000000000000000000000000000000000000000000000000000000  packages/x/1.0.0.toml\n";
+  r = cli({"package", "search", "o", "--json"});
+  CHECK(json::parse(r.stdout_text).empty());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("signature doesn't verify"));
+  const fs::path other = kHome / "keys" / "other";
+  test_key(other);
+  REQUIRE(sign(idx, other).ok());
+  CHECK_THAT(cli({"package", "search", "o"}).stderr_text, ContainsSubstring("signature doesn't verify"));
+  REQUIRE(cli({"index", "remove", "signed"}).ok());
+
+  // a key given for an index that isn't signed: refused
+  const fs::path plain = index_folder("plain");
+  index_entry(plain, "control", "0.3.0", "\"lqr\"");
+  CHECK_THAT(cli({"index", "add", "plain", plain.string(), "--key", pub}).stderr_text, ContainsSubstring("isn't signed"));
+  CHECK(cli({"index", "add", "plain", plain.string(), "--key", "not a key"}).exit_code == 2);
+}
+
+TEST_CASE("an index that declares its key is trusted on first add; one that declares signing with no key recorded is refused", "[cli][index]") {
+  const fs::path idx = index_folder("tofu"), key = kHome / "keys" / "tofu";
+  const std::string pub = test_key(key);
+  std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"tofu\"\n[signing]\nkey = \"" << pub << "\"\n";
+  index_entry(idx, "control", "0.3.0", "\"lqr\"");
+  REQUIRE(sign(idx, key).ok());
+  auto r = cli({"index", "add", "tofu", idx.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text + r.stdout_text, ContainsSubstring("trusting the key it declares"));
+  CHECK(json::parse(cli({"package", "search", "control", "--json"}).stdout_text).size() == 1);
+  REQUIRE(cli({"index", "remove", "tofu"}).ok());
+  // recorded without a key (as an older paperboat did), an index that says it is signed is never read unchecked
+  std::ofstream(kHome / "indexes.toml") << "[[index]]\nname = \"tofu\"\nsource = \"" << idx.string() << "\"\n";
+  r = cli({"package", "search", "control", "--json"});
+  CHECK(json::parse(r.stdout_text).empty());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no key is recorded for it"));
+  fs::remove(kHome / "indexes.toml");
+}

@@ -62,9 +62,10 @@ TEST_CASE("an index refuses what isn't one", "[index]") {
     CHECK_THROWS_WITH(load_index(t.root), ContainsSubstring("format 2"));
   }
   {
-    TempIndex t;  // signing is reserved in the format; until it is checked, a signed index is never read unchecked
-    t.put("index.toml", "paperboat-index = 1\nname = \"lab\"\n[signing]\nkey = \"ed25519:abc\"\n");
+    TempIndex t;  // a signed index is never read unchecked; once its caller checked the signature, it reads
+    t.put("index.toml", "paperboat-index = 1\nname = \"lab\"\n[signing]\nkey = \"ssh-ed25519 AAAAabc\"\n");
     CHECK_THROWS_WITH(load_index(t.root), ContainsSubstring("signed"));
+    CHECK(load_index(t.root, "", {}, true).signing_key == "ssh-ed25519 AAAAabc");
   }
   {
     TempIndex t;

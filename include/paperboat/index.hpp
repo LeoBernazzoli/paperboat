@@ -33,6 +33,7 @@ struct Index {
   std::filesystem::path root;
   std::vector<IndexEntry> entries;
   std::vector<std::string> warnings;  // the entries skipped, and why: one bad entry never hides the rest
+  std::string signing_key;            // what index.toml's [signing] key says (the key it is signed with), if any
 
   // The highest version of `package` in `range` (the version rule), or none. Pre-releases only when the range names one.
   const PackageManifest* newest(const std::string& package, const std::string& range) const;
@@ -49,6 +50,8 @@ struct IndexLimits {
 // IndexError. An entry that can't be used is skipped and said in `warnings`: one that doesn't read, whose file isn't
 // named after its name and version, with a path source (an entry has no folder of its own), too big, or a link (links
 // are never followed).
-Index load_index(const std::filesystem::path& root, const std::string& only = "", const IndexLimits& limits = {});
+// `signature_checked`: the caller checked SHA256SUMS.sig against a key it trusts (and drops entries that don't match);
+// without it, an index whose index.toml declares [signing] is refused, so it is never read unchecked.
+Index load_index(const std::filesystem::path& root, const std::string& only = "", const IndexLimits& limits = {}, bool signature_checked = false);
 
 }  // namespace paperboat

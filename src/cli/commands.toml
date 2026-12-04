@@ -269,7 +269,7 @@ group = "Packages"
 [[command]]
 id = "index.add"
 name = "index add"
-args = "<name> <folder>|<git url>"
+args = "<name> <folder>|<git url> [--key <ssh-ed25519 public key>]"
 desc = "Add an index: a folder or a git repository of packages"
 group = "Packages"
 

@@ -173,7 +173,7 @@ Packages
      - Which packages provide a block, a module or a library
    * - ``index list``
      - The indexes packages are found in
-   * - ``index add <name> <folder>|<git url>``
+   * - ``index add <name> <folder>|<git url> [--key <ssh-ed25519 public key>]``
      - Add an index: a folder or a git repository of packages
    * - ``index remove <name>``
      - Remove an index you added
