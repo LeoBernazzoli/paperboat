@@ -1591,26 +1591,29 @@ std::vector<KindHandler> declared_kinds() {
     if (std::ranges::none_of(out, [&](const KindHandler& o) { return o.kind == h.kind && o.by == h.by; })) out.push_back(std::move(h));
   };
   const auto handles = [&](const toml::table& t, const std::string& by, const std::string& version, const std::string& label) {
+    std::vector<KindHandler> file;  // all of a file's, or none: a bad entry skips the whole file
     for (const auto& h : entries(t, "handles")) {
       const auto* kind = h.get("kind");
       if (!kind || !kind->is_string() || !valid_addon_name(*kind->value<std::string>()))
         throw std::runtime_error("each [[handles]] needs a kind: letters, digits, . _ -");
       if (const auto* l = h.get("label"); l && !l->is_string()) throw std::runtime_error("a [[handles]] label must be text");
-      add({*kind->value<std::string>(), h["label"].value_or(label), by, version});
+      file.push_back({*kind->value<std::string>(), h["label"].value_or(label), by, version});
     }
+    for (auto& h : file) add(std::move(h));
   };
   handles(load_toml("kinds.toml"), "paperboat", PAPERBOAT_VERSION, "Paperboat");
   const Catalog catalog = default_catalog();
-  for (const Manifest& m : catalog.all())  // one entry per runtime: its first manifest (the catalog's order)
-    if (m.packages && !m.packages->kind.empty()) add({m.packages->kind, m.name + " " + m.version + " runtime", "runtime " + m.name, m.version});
+  for (const Manifest& m : catalog.all())  // one entry per runtime: its newest manifest
+    if (m.packages && !m.packages->kind.empty() && catalog.resolve(m.name) == &m) add({m.packages->kind, m.name + " " + m.version + " runtime", "runtime " + m.name, m.version});
   std::error_code ec;
   for (const auto& d : fs::directory_iterator(paths::home() / "apps", ec)) {
     const fs::path file = d.path() / "addons.toml";
     if (!fs::is_regular_file(file, ec)) continue;
     const std::string app = d.path().filename().string();
     const json i = installed(app);
+    if (i.is_null()) continue;  // no install marker: a half-removed app declares nothing
     try {
-      handles(toml::parse_file(file.string()), "app " + app, i.is_null() ? "" : i["version"].get<std::string>(), app);
+      handles(toml::parse_file(file.string()), "app " + app, i["version"].get<std::string>(), app);
     } catch (const std::exception& e) {
       std::cerr << "paperboat: skipping " << file.string() << ": " << e.what() << "\n";
     }

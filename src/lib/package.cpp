@@ -64,7 +64,12 @@ const std::regex kEntitlement(R"([a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*)");
 const std::regex kCommit(R"([0-9a-f]{40})");
 const std::regex kSha256(R"([0-9a-f]{64})");
 const std::regex kArtifact(R"(sha256:[0-9a-f]{64})");
-const std::regex kRemote(R"((https|ssh|git|file)://\S+|git@[^\s:]+:\S+)");
+// A repository a published package may name: never a local path (file://, a bare path) or a transport helper (ext::),
+// and never a host, user or path that starts with "-", which ssh or git could read as an option.
+const std::regex kRemote(R"((https|git)://[A-Za-z0-9][^\s]*|ssh://([A-Za-z0-9][^\s@/]*@)?[A-Za-z0-9][^\s]*|[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[^\s-][^\s]*)");
+// A version pinned in a foreign registry, in its own scheme (PyPI 2024.2, 1.0rc1, 1!2.0; 4.0.0+maint.om): a digit, and
+// nothing a range or a word like "latest" is made of.
+const std::regex kForeignPin(R"([A-Za-z0-9][A-Za-z0-9._+!-]*)");
 const std::regex kHttps(R"(https://\S+)");
 
 AddonSource read_source(const Reader& r, const toml::table& t, const std::string& at) {
@@ -97,7 +102,8 @@ AddonSource read_source(const Reader& r, const toml::table& t, const std::string
     r.only(t, at, {"registry", "version"});
     s.registry = r.str(t, at, "registry", true), s.version = r.str(t, at, "version", true);
     if (s.registry.empty()) r.fail(at + "registry", "empty");
-    if (!valid_version(s.version)) r.fail(at + "version", "'" + s.version + "' isn't one version (1.2.3): a registry source is pinned too");
+    if (!std::regex_match(s.version, kForeignPin) || s.version.find_first_of("0123456789") == std::string::npos)
+      r.fail(at + "version", "'" + s.version + "' isn't one version in the registry's own scheme: a registry source is pinned too");
   } else {
     r.only(t, at, {"store", "artifact", "platforms"});
     s.store = r.str(t, at, "store", true), s.artifact = r.str(t, at, "artifact", true);
@@ -130,8 +136,10 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   if (f != 1) r.fail("paperboat-package", "format " + std::to_string(f) + " isn't known to this paperboat: update it");
   p.format = 1;
 
-  const auto* pkg = t["package"].as_table();
-  if (!pkg) r.fail("package", "missing");
+  const auto* pkg_node = t.get("package");
+  if (!pkg_node) r.fail("package", "missing");
+  const auto* pkg = pkg_node->as_table();
+  if (!pkg) r.fail("package", "must be a table ([package])");
   const std::string at = "package.";
   r.only(*pkg, at, {"name", "version", "label", "description", "license", "publisher", "repo", "paperboat", "entitlement", "editions"});
   p.name = r.str(*pkg, at, "name", true), p.version = r.str(*pkg, at, "version", true);
@@ -144,7 +152,10 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   p.entitlement = r.strings(*pkg, at, "entitlement", true);
   for (const auto& e : p.entitlement) r.match(e, kEntitlement, at + "entitlement", "publisher/product");
   p.editions = r.strings(*pkg, at, "editions");
-  for (const auto& e : p.editions) r.match(e, kPackageName, at + "editions", "an edition name");
+  for (const auto& e : p.editions) {
+    r.match(e, kPackageName, at + "editions", "an edition name");
+    if (std::ranges::count(p.editions, e) > 1) r.fail(at + "editions", "'" + e + "' is listed twice");
+  }
 
   if (const auto* node = t.get("dependencies")) {
     const auto* deps = node->as_table();

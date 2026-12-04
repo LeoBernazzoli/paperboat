@@ -98,6 +98,24 @@ TEST_CASE("package: what it refuses, and says why", "[package]") {
   // a package's version names folders (<home>/packages/src/<name>/<version>): strictly a version, nothing else
   fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0/../../etc\"\n", "package.version");
   fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0 \"\n", "package.version");
+  // review of pb#265, for P2 (pb#254): [package] of the wrong type says so; editions are unique
+  fails("paperboat-package = 1\npackage = \"p\"\n", "package: must be a table");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit, "editions = [\"pro\", \"pro\"]\n"), "package.editions: 'pro' is listed twice");
+  // a git source can't smuggle options into ssh, and a published package never points at someone's disk
+  for (const char* url : {"ssh://-oProxyCommand=touch%20x/r", "-oProxyCommand=x@host:r", "git@-oProxyCommand=x:r", "git@host:-r",
+                          "file:///etc", "ext::sh -c x", "https://-host/r"})
+    fails(with_addon(std::string("kind = \"toolkit\"\nname = \"x\"\nsource = { git = \"") + url +
+                     "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }"), "addon[0].source.git");
+  // a foreign registry's own version scheme is a pin (PyPI 2024.2, 1.0rc1, 1!2.0; OpenModelica 4.0.0+maint.om); a word
+  // or a range is not
+  for (const char* v : {"latest", "*", ">=1.0", "1.0, <2", "1.0 2.0", "", "~1.0", "^1.0"})
+    fails(with_addon(std::string("kind = \"toolkit\"\nname = \"x\"\nsource = { registry = \"PyPI\", version = \"") + v + "\" }"),
+          "addon[0].source.version");
+  for (const char* v : {"2024.2", "1.0rc1", "1!2.0", "4.0.0+maint.om", "0.9.0"})
+    CHECK_NOTHROW(parse_package(with_addon(std::string("kind = \"toolkit\"\nname = \"x\"\nsource = { registry = \"PyPI\", version = \"") + v + "\" }")));
+  for (const char* url : {"https://github.com/a/b.git", "ssh://git@github.com/a/b.git", "git@github.com:a/b.git", "git://example.org/b.git"})
+    CHECK_NOTHROW(parse_package(with_addon(std::string("kind = \"toolkit\"\nname = \"x\"\nsource = { git = \"") + url +
+                                           "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }")));
   // a format number that overflows an int is not 1
   fails("paperboat-package = 4294967297\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n", "format 4294967297");
   // a TOML error says where
