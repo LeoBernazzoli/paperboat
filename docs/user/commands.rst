@@ -161,7 +161,7 @@ Packages
      - A Paperboat package's add-ons, or a package in Julia's General registry
    * - ``package install --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--project <dir>] [--dry-run]``
      - Install a Paperboat package: each add-on where its kind goes (:doc:`../technical/packages`)
-   * - ``package update [<package>…]``
+   * - ``package update [<package>…] [--pre] [--dry-run] [--project <dir>]``
      - Update packages to the newer version where each came from
    * - ``package new <name> [--to <folder>]``
      - Start a Paperboat package: a folder with its manifest

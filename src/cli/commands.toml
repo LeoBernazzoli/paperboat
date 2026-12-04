@@ -227,7 +227,7 @@ group = "Packages"
 [[command]]
 id = "package.update"
 name = "package update"
-args = "[<package>…]"
+args = "[<package>…] [--pre] [--dry-run] [--project <dir>]"
 desc = "Update packages to the newer version where each came from"
 group = "Packages"
 
