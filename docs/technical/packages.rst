@@ -310,6 +310,7 @@ one).
 
 - If the new version is already in, the update is finished.
 - Otherwise the old version is put back whole:
+
   - a removal it was in the middle of is finished;
   - an add-on of the new version that was half in, and that the old one never had, is taken out
     again;
