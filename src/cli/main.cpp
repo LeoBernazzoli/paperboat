@@ -1642,16 +1642,19 @@ std::vector<KindHandler> declared_kinds() {
       add(std::move(k));
     }
   std::error_code ec;
-  for (const auto& d : fs::directory_iterator(paths::home() / "apps", ec)) {
-    const fs::path file = d.path() / "addons.toml";
+  std::vector<fs::path> apps;  // by name: the directory's order differs between filesystems, and a conflict names both
+  for (const auto& d : fs::directory_iterator(paths::home() / "apps", ec)) apps.push_back(d.path());
+  std::ranges::sort(apps);
+  for (const fs::path& dir : apps) {
+    const fs::path file = dir / "addons.toml";
     if (!fs::is_regular_file(file, ec)) continue;
-    const std::string app = d.path().filename().string();
+    const std::string app = dir.filename().string();
     const json i = installed(app);
     if (i.is_null()) continue;  // no install marker: a half-removed app declares nothing
     try {
       fs::path cli;
-      if (fs::is_regular_file(d.path() / "commands.toml", ec))
-        if (const auto c = toml::parse_file((d.path() / "commands.toml").string())["cli"].value<std::string>(); c && !c->empty()) cli = d.path() / *c;
+      if (fs::is_regular_file(dir / "commands.toml", ec))
+        if (const auto c = toml::parse_file((dir / "commands.toml").string())["cli"].value<std::string>(); c && !c->empty()) cli = dir / *c;
       handles(toml::parse_file(file.string()), "app " + app, i["version"].get<std::string>(), app, cli, false);
     } catch (const std::exception& e) {
       std::cerr << "paperboat: skipping " << file.string() << ": " << e.what() << "\n";
