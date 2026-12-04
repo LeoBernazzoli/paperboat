@@ -1006,6 +1006,19 @@ TEST_CASE("package install --dry-run: each add-on goes to whoever declares its k
   CHECK(addon(j, "optimization")["state"] == "conflict");
   remove_app("other");
   remove_app("demo");
+
+  // review of pb#266: an app's addons.toml of the wrong shape is skipped with a warning, never a crash
+  fake_app("demo", "0.1.6", "toolkit");
+  for (const char* bad : {"handles = ['x']\n", "handles = 'x'\n", "[[handles]]\nkind = 3\n", "[[handles]]\nkind = 'a b'\n", "handles = [\n"}) {
+    std::ofstream(kHome / "apps" / "demo" / "addons.toml") << bad;
+    const auto r = cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"});
+    INFO(bad);
+    REQUIRE(r.exit_code == 0);
+    CHECK(addon(json::parse(r.stdout_text), "optimization")["state"] == "pending");
+    CHECK_THAT(r.stderr_text, ContainsSubstring("skipping"));
+    CHECK_THAT(r.stderr_text, ContainsSubstring("addons.toml"));
+  }
+  remove_app("demo");
 }
 
 TEST_CASE("package install --dry-run: the platform's kinds, paid add-ons and Paperboat's own range", "[cli][package]") {

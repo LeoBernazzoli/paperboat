@@ -196,6 +196,8 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   return p;
 }
 
+bool valid_addon_name(std::string_view name) { return std::regex_match(name.begin(), name.end(), kAddonName); }
+
 PackageManifest load_package(const fs::path& file) {
   std::ifstream in(file);
   if (!in) throw PackageError(file.string() + ": cannot read");

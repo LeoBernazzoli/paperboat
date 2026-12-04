@@ -230,10 +230,17 @@ fs::path data_file(const std::string& name) {
 
 toml::table load_toml(const std::string& name) { return toml::parse_file(data_file(name).string()); }
 
+// The [[key]] tables of a registry file; anything else under `key` is an error, never read as a table.
 std::vector<toml::table> entries(const toml::table& t, const char* key) {
   std::vector<toml::table> out;
-  if (const auto* a = t[key].as_array())
-    for (const auto& n : *a) out.push_back(*n.as_table());
+  const auto* node = t.get(key);
+  if (!node) return out;
+  const auto* a = node->as_array();
+  if (!a) throw std::runtime_error(std::string(key) + " must be a list of [[" + key + "]] tables");
+  for (const auto& n : *a) {
+    if (!n.is_table()) throw std::runtime_error(std::string(key) + " must be a list of [[" + key + "]] tables");
+    out.push_back(*n.as_table());
+  }
   return out;
 }
 
@@ -1584,8 +1591,13 @@ std::vector<KindHandler> declared_kinds() {
     if (std::ranges::none_of(out, [&](const KindHandler& o) { return o.kind == h.kind && o.by == h.by; })) out.push_back(std::move(h));
   };
   const auto handles = [&](const toml::table& t, const std::string& by, const std::string& version, const std::string& label) {
-    for (const auto& h : entries(t, "handles"))
-      if (const std::string kind = h["kind"].value_or(std::string()); !kind.empty()) add({kind, h["label"].value_or(label), by, version});
+    for (const auto& h : entries(t, "handles")) {
+      const auto* kind = h.get("kind");
+      if (!kind || !kind->is_string() || !valid_addon_name(*kind->value<std::string>()))
+        throw std::runtime_error("each [[handles]] needs a kind: letters, digits, . _ -");
+      if (const auto* l = h.get("label"); l && !l->is_string()) throw std::runtime_error("a [[handles]] label must be text");
+      add({*kind->value<std::string>(), h["label"].value_or(label), by, version});
+    }
   };
   handles(load_toml("kinds.toml"), "paperboat", PAPERBOAT_VERSION, "Paperboat");
   const Catalog catalog = default_catalog();

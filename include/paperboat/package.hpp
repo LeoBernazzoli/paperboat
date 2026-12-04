@@ -59,4 +59,7 @@ PackageManifest load_package(const std::filesystem::path& file);
 
 nlohmann::json to_json(const PackageManifest& p);
 
+// Whether `name` is a safe kind or add-on name (letters, digits, . _ -; never anything a shell reads).
+bool valid_addon_name(std::string_view name);
+
 }  // namespace paperboat

@@ -94,6 +94,9 @@ names a kind or an app, so a new app brings new kinds by shipping its own declar
      kind  = "toolkit"
      label = "Simplicial toolkits"
 
+  An ``addons.toml`` of the wrong shape (no ``kind``, a kind with other characters than letters,
+  digits, ``.``, ``_`` and ``-``, or ``handles`` not a list of tables) is skipped with a warning.
+
 Planning an install
 -------------------
 
