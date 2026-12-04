@@ -160,7 +160,9 @@ flowchart LR
   `[packages] kind`, an installed app in `<home>/apps/<app>/addons.toml`. `package install --dry-run` (`package_plan`
   in `src/cli/main.cpp`) sends each add-on of a package to the one that declares its kind (pb#253); `paperboat addon`
   adds one loose add-on through the same handlers, fetching a git source itself (`fetch_git`), and records every
-  add-on in `<home>/packages/installed.toml` (`load_state`, `save_state`; pb#254).
+  add-on in `<home>/packages/installed.toml` (`load_state`, `save_state`; pb#254). `package doctor` checks that
+  record against each handler's `list` (`installed_by`); `package add|remove <runtime>` are the old form of
+  `addon add|remove <kind>` (`package_old_form`).
 - `apps.toml`, `toolkits.toml`: the app and toolkit registries (Malachite, Julix; the five
   `simplicial-toolkit-*` repos), installed to `share/paperboat/`; `$PAPERBOAT_DATA_DIR` is searched
   first (tests, a private registry).

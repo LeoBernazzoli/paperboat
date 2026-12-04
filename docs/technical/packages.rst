@@ -160,6 +160,34 @@ The installed add-ons: ``<PAPERBOAT_HOME>/packages/installed.toml``
    ``paperboat addon`` and ``paperboat package`` write it; don't edit it by hand. ``addon remove``
    refuses an add-on that came with a package, and points to ``package remove``.
 
+Checking the record: ``paperboat package doctor``
+-------------------------------------------------
+
+``package doctor`` compares ``installed.toml`` with what each kind's handler says is installed: an
+app's ``list``, the runtime folders in ``<PAPERBOAT_HOME>/runtimes``, and the installed apps. It
+reports, one line each, with the command that fixes it:
+
+- an add-on recorded but not installed;
+- an add-on installed but not recorded (one ``simplicial toolkit install`` put there directly, or a
+  runtime folder copied by hand);
+- a record whose kind nothing takes any more;
+- a kind two apps declare;
+- an ``addons.toml`` it had to skip.
+
+``--fix`` adopts what is installed but not recorded (as ``loose``) and drops the records with
+nothing behind them. It never deletes an add-on. It exits 1 while something is left to fix, so a
+script can check it. A runtime's kind is per project, and each project's own files (Julia's
+``Project.toml``) say what it has.
+
+The old words
+-------------
+
+``paperboat package add|remove <runtime> <name> --project <dir>`` still works, says its new form
+(``paperboat addon add|remove <kind> <name> --project <dir>``), and records what it adds. A runtime
+given with its version (``julia@1.11``) keeps the old behaviour. ``package list``, ``package
+folders``, ``package search`` and ``package info julia`` are unchanged. Simplicial's own
+``toolkit install`` keeps working too; ``package doctor --fix`` records what it installed.
+
 Planning an install
 -------------------
 
