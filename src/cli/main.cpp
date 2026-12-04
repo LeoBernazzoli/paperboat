@@ -2211,11 +2211,32 @@ std::string now_utc() {
   return out;
 }
 
+// The owner can read and write everything under `root`, and enter every folder (u+rwX), links never followed: an archive
+// or a checkout whose folders can't be entered could otherwise be neither read nor removed (review of pb#277).
+void open_up(const fs::path& root) {
+  std::error_code ec;
+  fs::permissions(root, fs::perms::owner_all, fs::perm_options::add, ec);
+  for (auto it = fs::recursive_directory_iterator(root, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    std::error_code e;
+    if (it->is_symlink(e)) continue;  // chmod would change what it points at
+    const bool dir = it->is_directory(e);
+    fs::permissions(it->path(), dir ? fs::perms::owner_all : fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::add, e);
+  }
+}
+
+// A stage that goes when the command ends, opened up first if it has to be; one that can't be removed is said.
 struct Cleanup {
   fs::path p;
   ~Cleanup() {
+    if (p.empty()) return;
     std::error_code e;
-    if (!p.empty()) fs::remove_all(p, e);
+    fs::remove_all(p, e);
+    if (e) {
+      open_up(p);
+      e.clear();
+      fs::remove_all(p, e);
+    }
+    if (e) std::cerr << "paperboat: couldn't remove " << p.string() << " (" << e.message() << "): remove it by hand\n";
   }
 };
 
@@ -2313,6 +2334,7 @@ void unpack(const std::string& file, const fs::path& dir) {
   fs::create_directories(dir);
   const auto x = ProcessRunner::run_sync({"tar", "-xzf", file, "-C", dir.string(), "--no-same-owner"}, {}, {}, std::chrono::minutes(5));
   if (!x.ok()) throw Failure("tar couldn't unpack " + file + ": " + x.stderr_text, 2);
+  open_up(dir);  // a folder member of mode 0644 would be neither readable nor removable
   refuse_links_out(dir, "package");
 }
 

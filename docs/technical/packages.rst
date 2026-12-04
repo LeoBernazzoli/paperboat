@@ -355,8 +355,9 @@ refuses:
 - more than 2 GiB unpacked (``PAPERBOAT_UNPACK_LIMIT`` sets a lower limit);
 - past 64 MiB, more than 1000 times its compressed size.
 
-It then unpacks into ``<PAPERBOAT_HOME>/cache/packages/``, refuses links out, and installs as it
-would from the folder. A file tar can't read says ``isn't a package archive``, with tar's own words.
+It then unpacks into ``<PAPERBOAT_HOME>/cache/packages/``, makes everything there readable and writable
+by you (a folder stored as ``0644`` couldn't be entered or removed otherwise), refuses links out, and
+installs as it would from the folder. A copy that can't be removed afterwards is named on stderr. A file tar can't read says ``isn't a package archive``, with tar's own words.
 
 The version rule
 ----------------
