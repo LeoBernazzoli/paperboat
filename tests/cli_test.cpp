@@ -1775,6 +1775,10 @@ TEST_CASE("a .pbpkg is refused when it is too big, has a member twice, a fifo or
     CHECK(packages_installed().empty());
   };
   refused(make("twice", "add('a.txt', b'1')\nadd('a.txt', b'2')\n"), "a.txt twice");
+  // review of pb#275: one path spelled two ways is still twice; and a cap on how many members there are
+  refused(make("twice-slashes", "add('tk/x.txt', b'1')\nadd('tk//x.txt', b'2')\n"), "tk/x.txt twice");
+  refused(make("twice-dot", "add('tk/x.txt', b'1')\nadd('tk/./x.txt', b'2')\n"), "tk/x.txt twice");
+  refused(make("many", "for i in range(10): add('f%d.txt' % i, b'x')\n"), "more than 5 members", {{"PAPERBOAT_UNPACK_MAX_MEMBERS", "5"}});
   refused(make("fifo", "add('pipe', type=tarfile.FIFOTYPE)\n"), "a fifo");
   refused(make("device", "add('dev', type=tarfile.CHRTYPE)\n"), "a device");
   refused(make("big", "add('big.bin', b'0' * 5000)\n"), "bigger than", {{"PAPERBOAT_UNPACK_LIMIT", "4096"}});
@@ -1948,4 +1952,90 @@ TEST_CASE("package make refuses what no installer takes, a file two take, and a 
   REQUIRE(cli({"package", "make", "p", (mine / "a.kit").string(), "--to", to.string()}).ok());
   CHECK(cli({"package", "make", "p", (mine / "a.kit").string(), "--to", to.string()}).exit_code == 2);  // never over one that is there
   remove_app("demo");
+}
+
+// ── review of pb#278: pre-releases, an update cut short, restoring offline, project add-ons ──
+
+TEST_CASE("package update skips pre-release tags unless --pre", "[cli][package-install]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("uppre", kKit);
+  tag_folder(dir, "v1.0.0");
+  const std::string url = "file://" + dir.string();
+  REQUIRE(cli({"package", "install", "--from", url + "@v1.0.0"}).ok());
+  set_version(dir, "uppre", "1.1.0-beta.1", kKit);
+  tag_folder(dir, "v1.1.0-beta.1");
+  auto r = cli({"package", "update", "uppre"});
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("uppre 1.0.0 is the newest"));
+  r = cli({"package", "update", "uppre", "--pre"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(packages_installed()[0]["version"] == "1.1.0-beta.1");
+  REQUIRE(cli({"package", "remove", "uppre"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("an update cut short (killed after the old version went) is found by doctor and put right by the next command", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("upkill", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  set_version(dir, "upkill", "1.1.0", kKit);
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"kit-a"}])";
+  const auto killed = cli({"package", "update", "upkill"}, {}, {{"PAPERBOAT_TEST_DIE_AFTER", "update-remove"}});
+  CHECK(killed.exit_code != 0);
+  // the old one went, the new one never came (read from the record: any package command would put it right)
+  const auto* left = toml::parse_file((kHome / "packages" / "installed.toml").string())["package"].as_array();
+  CHECK((!left || left->empty()));
+  auto d = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  std::string all;
+  for (const auto& p : d["problems"]) all += p["what"].get<std::string>() + "\n";
+  CHECK_THAT(all, ContainsSubstring("an update of upkill 1.0.0 → 1.1.0 was cut short"));
+  const auto r = cli({"package", "list", "--json"});  // any package command puts it right
+  INFO(r.stderr_text);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("upkill 1.0.0 is back"));
+  const auto pk = json::parse(r.stdout_text);
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["version"] == "1.0.0");
+  CHECK(pk[0]["source"] == fs::absolute(dir).string());
+  CHECK(record("kit-a")["owner"] == "upkill");
+  CHECK(json::parse(cli({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  REQUIRE(cli({"package", "remove", "upkill"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("a git add-on is installed from its kept copy, never fetched again, when one is kept (a restore, offline)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  // a package whose add-on's repository can't be reached; its copy kept as an install keeps it
+  const fs::path dir = package_folder("offline", "[[addon]]\nkind = \"demo-kit\"\nname = \"far\"\n"
+                                                 "source = { git = \"https://example.invalid/far.git\", tag = \"v1\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n");
+  const fs::path kept = kHome / "packages" / "src" / "offline" / "1.0.0-addons" / "demo-kit-far";
+  fs::create_directories(kept);
+  std::ofstream(kept / "kit.toml") << "name = \"far\"\n";
+  const auto r = cli({"package", "install", "--from", dir.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install far --path "));
+  CHECK(record("far")["commit"] == "0123456789abcdef0123456789abcdef01234567");
+  REQUIRE(cli({"package", "remove", "offline"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package update keeps a package's project add-ons in their project", "[cli][package-install]") {
+  const fs::path dir = package_folder("upproj", "[[addon]]\nkind = \"julia-package\"\nname = \"Example\"\nsource = { registry = \"General\", version = \"0.5.4\" }\n");
+  const fs::path project = kHome / "proj";
+  fs::create_directories(project);
+  // recorded as installed in the project (a runtime's install needs paperboatd; the record is what update reads)
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  {
+    std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)
+        << "\n[[addon]]\nkind = 'julia-package'\nname = 'Example'\nowner = 'upproj'\nowners = ['upproj']\nby = 'runtime julia'\nsource = 'General Example@0.5.4'\n"
+           "project = '" << project.string() << "'\n";
+  }
+  set_version(dir, "upproj", "1.1.0", "[[addon]]\nkind = \"julia-package\"\nname = \"Example\"\nsource = { registry = \"General\", version = \"0.5.5\" }\n");
+  const auto plan_free = cli({"package", "update", "upproj", "--dry-run", "--json"});
+  INFO(plan_free.stderr_text);
+  // without --project, the recorded project is used: the add-on is planned into it, never skipped
+  CHECK_THAT(plan_free.stdout_text + plan_free.stderr_text, ContainsSubstring(project.string()));
+  CHECK_THAT(plan_free.stdout_text, !ContainsSubstring("\"skipped\""));
+  fs::remove(kHome / "packages" / "installed.toml");
 }
