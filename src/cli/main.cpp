@@ -149,7 +149,7 @@ struct Args {
   std::string arg(std::size_t i) const { return i < pos.size() ? pos[i] : ""; }
 };
 
-const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to"};
+const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--index", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to"};
 
 // The longest registered name (or alias) the words start with; the rest are its arguments.
 Args parse(int argc, char** argv) {
@@ -2899,15 +2899,27 @@ struct FoundPackage {
   fs::path entry;
 };
 
-// The newest version of `name` in `range` across every index; the list's order only breaks a tie (review of pb#283).
-std::optional<FoundPackage> find_in_indexes(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& range,
-                                            bool pre = false) {
-  std::optional<FoundPackage> best;
+// The index a package name belongs to: the first in the list that lists it (the platform's first, then yours, in
+// order), or `chosen` when the user names one (--index). A later index that lists the same name never takes it over,
+// however new its versions (dependency confusion; review of pb#283). Null when none lists it.
+const LoadedIndex* owner_of(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& chosen = "") {
   for (const auto& li : indexes)
-    for (const auto& e : li.index.entries)
-      if (e.name() == name && fits(e.version(), range) && (pre || range.find('-') != std::string::npos || e.version().find('-') == std::string::npos) &&
-          (!best || compare_versions(e.version(), best->manifest.version) > 0))
-        best = FoundPackage{li.source.name, e.manifest, e.file};
+    if ((chosen.empty() || li.source.name == chosen) &&
+        std::ranges::any_of(li.index.entries, [&](const IndexEntry& e) { return e.name() == name; }))
+      return &li;
+  return nullptr;
+}
+
+// The newest version of `name` in `range` from the index it belongs to (owner_of), never from another.
+std::optional<FoundPackage> find_in_indexes(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& range,
+                                            bool pre = false, const std::string& chosen = "") {
+  const LoadedIndex* li = owner_of(indexes, name, chosen);
+  if (!li) return std::nullopt;
+  std::optional<FoundPackage> best;
+  for (const auto& e : li->index.entries)
+    if (e.name() == name && fits(e.version(), range) && (pre || range.find('-') != std::string::npos || e.version().find('-') == std::string::npos) &&
+        (!best || compare_versions(e.version(), best->manifest.version) > 0))
+      best = FoundPackage{li->source.name, e.manifest, e.file};
   return best;
 }
 
@@ -2967,7 +2979,7 @@ std::string rewritten(const std::string& source, const std::string& name, const 
 // Every package `name` needs that isn't installed yet, dependencies first (each once: a diamond is one node), chosen
 // from the indexes before anything is installed. An installed one must fit, and so must one already in the plan.
 void plan_from_index(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& range, bool pre, const State& s,
-                     std::vector<FoundPackage>& order, std::vector<std::string>& chain) {
+                     std::vector<FoundPackage>& order, std::vector<std::string>& chain, const std::string& chosen = "") {
   if (const auto have = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
       have != s.packages.end()) {
     if (!fits((*have)["version"].value_or(std::string()), range))
@@ -2980,13 +2992,11 @@ void plan_from_index(const std::vector<LoadedIndex>& indexes, const std::string&
     return;
   }
   if (std::ranges::find(chain, name) != chain.end()) throw Failure("the dependencies go round in a circle: " + name + " needs itself", 2);
-  const auto found = find_in_indexes(indexes, name, range, pre);
+  const auto found = find_in_indexes(indexes, name, range, pre, chosen);
   if (!found) {
-    const bool any = std::ranges::any_of(indexes, [&](const LoadedIndex& li) {
-      return std::ranges::any_of(li.index.entries, [&](const IndexEntry& e) { return e.name() == name; });
-    });
-    throw Failure(any ? "no version of " + name + " in " + range + " · paperboat package search " + name
-                      : "no package " + name + " in the indexes · paperboat package search, paperboat index list",
+    const bool any = owner_of(indexes, name, chosen) != nullptr;
+    throw Failure(any ? "no version of " + name + " in " + range + (chosen.empty() ? "" : " in index " + chosen) + " · paperboat package search " + name
+                      : "no package " + name + " in " + (chosen.empty() ? "the indexes" : "index " + chosen) + " · paperboat package search, paperboat index list",
                   2);
   }
   chain.push_back(name);
@@ -3002,8 +3012,16 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
   const State s = load_all();
   if (std::ranges::any_of(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; }))
     throw Failure(name + " is installed · paperboat package update " + name, 2);
+  if (a.has("--index") && std::ranges::none_of(indexes, [&](const LoadedIndex& li) { return li.source.name == a.get("--index"); }))
+    throw Failure("no index " + a.get("--index") + " · paperboat index list", 2);
   std::vector<FoundPackage> order;
-  plan_from_index(indexes, name, range, a.has("--pre"), s, order, chain);
+  plan_from_index(indexes, name, range, a.has("--pre"), s, order, chain, a.get("--index"));
+  for (const auto& f : order)  // a later index that lists the same name is shadowed: said, never used
+    for (const auto& li : indexes)
+      if (li.source.name != f.index && std::ranges::any_of(li.index.entries, [&](const IndexEntry& e) { return e.name() == f.manifest.name; }))
+        std::cerr << "paperboat: " << f.manifest.name << " is also in index " << li.source.name << ", but it comes from " << f.index
+                  << " (the package's own index" << (f.manifest.name == name && a.has("--index") ? ", chosen with --index" : ", the first that lists it")
+                  << "): --index " << li.source.name << " takes it from there\n";
   for (const auto& f : order)  // an entry rewritten since it was installed here is never taken silently
     if (const std::string was = seen_hash(f.index, f.manifest.name, f.manifest.version);
         !was.empty() && was != update::sha256_file(f.entry) && !a.has("--accept-rewrite"))
@@ -3509,7 +3527,8 @@ std::string lower_text(std::string s) {
 int package_index_search(Args& a) {
   const std::string want = lower_text(need_arg(a, "text"));
   json out = json::array();
-  for (const auto& li : load_indexes()) {
+  const auto indexes = load_indexes();
+  for (const auto& li : indexes) {
     std::set<std::string> names;
     for (const auto& e : li.index.entries) names.insert(e.name());
     for (const auto& n : names) {
@@ -3519,13 +3538,16 @@ int package_index_search(Args& a) {
       for (const auto& x : m->addons)
         for (const auto& p : x.provides) hay += " " + p;
       if (lower_text(hay).find(want) == std::string::npos) continue;
-      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"index", li.source.name}, {"paid", m->paid()}});
+      const LoadedIndex* owner = owner_of(indexes, n);
+      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"index", li.source.name}, {"paid", m->paid()},
+                     {"shadowed", owner != &li}});
     }
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No package has '" << a.arg(0) << "' · paperboat index list\n", 0;
   std::vector<std::vector<std::string>> rows;
-  for (const auto& r : out) rows.push_back({r["name"], r["version"], r["index"], r["description"]});
+  for (const auto& r : out)
+    rows.push_back({r["name"], r["version"], r["index"].get<std::string>() + (r["shadowed"].get<bool>() ? " (shadowed)" : ""), r["description"]});
   print_table({"PACKAGE", "VERSION", "INDEX", "DESCRIPTION"}, rows);
   return 0;
 }

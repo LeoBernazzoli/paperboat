@@ -325,8 +325,11 @@ was fetched ("offline: using the cache from …"), and the network isn't tried a
 
 ``package install <name>[@<range>]`` installs from the indexes:
 
-- the newest version in the range (the version rule), across every index; when two indexes have the
-  same version, the first in the list wins;
+- the newest version in the range (the version rule) from the index the package belongs to: the first
+  in the list that lists its name (the platform's indexes first, then yours, in order). A later index
+  that lists the same name never takes it over, however new its versions (dependency confusion), and
+  dependencies are found the same way. ``--index <name>`` takes the package from another index on
+  purpose. Search marks a later index's listing as shadowed, and install says so;
 - pre-releases only with ``--pre``, or a range that names one;
 - the whole plan first: every dependency that isn't installed yet, and theirs, each once (a diamond is
   one node), chosen before anything is installed. An installed dependency, or one already in the
@@ -334,8 +337,8 @@ was fetched ("offline: using the cache from …"), and the network isn't tried a
 - then each in order, dependencies first. If one fails, every package this command installed is
   removed again.
 
-The package is recorded as from its index (``index:<index> <name>@<version>``), and ``package update``
-looks there for a newer version.
+The package is recorded as from its index (``index:<index> <name>@<version>``) and stays bound to it:
+``package update`` looks there, and only there, for a newer version.
 
 The entry each version was installed from is remembered (``<PAPERBOAT_HOME>/packages/index-seen.toml``,
 its SHA-256). An index that rewrites a version after it was installed (a force-push that changes its

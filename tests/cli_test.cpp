@@ -2393,25 +2393,45 @@ TEST_CASE("package install <name>: a failure rolls back the whole closure, and a
   remove_app("demo");
 }
 
-TEST_CASE("package install <name>: the newest version that fits across the indexes; the list's order only breaks a tie", "[cli][index]") {
+TEST_CASE("a package name belongs to the first index that lists it; a later index never takes it over (dependency confusion)", "[cli][index]") {
   handler_app("demo-kit");
   const fs::path first = index_folder("first"), second = index_folder("second");
   kit_entry(first, "nx", "1.0.0");
-  kit_entry(second, "nx", "2.0.0");
-  kit_entry(first, "tie", "1.0.0");
-  kit_entry(second, "tie", "1.0.0");
-  keep_kit("nx", "2.0.0");
-  keep_kit("tie", "1.0.0");
+  kit_entry(second, "nx", "2.0.0");  // a newer dup in a later index: must not win
+  kit_entry(first, "own", "1.0.0", "[dependencies]\ndep = \"*\"\n");
+  kit_entry(first, "dep", "1.0.0");
+  kit_entry(second, "dep", "9.0.0");  // nor for a dependency
+  for (const auto& [n, v] : std::vector<std::pair<std::string, std::string>>{{"nx", "1.0.0"}, {"nx", "2.0.0"}, {"own", "1.0.0"}, {"dep", "1.0.0"}})
+    keep_kit(n, v);
   REQUIRE(cli({"index", "add", "first", first.string()}).ok());
   REQUIRE(cli({"index", "add", "second", second.string()}).ok());
-  REQUIRE(cli({"package", "install", "nx"}).ok());
-  REQUIRE(cli({"package", "install", "tie"}).ok());
-  for (const auto& p : packages_installed()) {
-    if (p["name"] == "nx") CHECK(p["source"] == "index:second nx@2.0.0");  // the newer one, though second in the list
-    if (p["name"] == "tie") CHECK(p["source"] == "index:first tie@1.0.0");  // the same version: the first index
-  }
+
+  // search shows the later index's listing as shadowed
+  const auto found = json::parse(cli({"package", "search", "nx", "--json"}).stdout_text);
+  REQUIRE(found.size() == 2);
+  for (const auto& f : found) CHECK(f["shadowed"] == (f["index"] == "second"));
+
+  auto r = cli({"package", "install", "nx"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("nx is also in index second"));
+  REQUIRE(cli({"package", "install", "own"}).ok());
+  std::map<std::string, std::string> source;
+  for (const auto& p : packages_installed()) source[p["name"]] = p["source"];
+  CHECK(source["nx"] == "index:first nx@1.0.0");    // not second's 2.0.0
+  CHECK(source["dep"] == "index:first dep@1.0.0");  // a dependency too
+  // an installed package stays bound to its index: update never moves it to second's 2.0.0
+  CHECK_THAT(cli({"package", "update", "nx"}).stdout_text, ContainsSubstring("nx 1.0.0 is the newest"));
+
+  // chosen on purpose, per package: --index
+  for (const char* n : {"nx", "own", "dep"}) REQUIRE(cli({"package", "remove", n}).ok());
+  keep_kit("nx", "2.0.0");  // removing nx took its kept copies with it
+  r = cli({"package", "install", "nx", "--index", "second"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(packages_installed()[0]["source"] == "index:second nx@2.0.0");
+  CHECK(cli({"package", "install", "zz", "--index", "nowhere"}).exit_code == 2);
   REQUIRE(cli({"package", "remove", "nx"}).ok());
-  REQUIRE(cli({"package", "remove", "tie"}).ok());
   REQUIRE(cli({"index", "remove", "first"}).ok());
   REQUIRE(cli({"index", "remove", "second"}).ok());
   remove_app("demo");
