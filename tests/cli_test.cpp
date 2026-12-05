@@ -2503,3 +2503,199 @@ TEST_CASE("an index that rewrote an installed version is said, and never silentl
   REQUIRE(cli({"index", "remove", "labr"}).ok());
   remove_app("demo");
 }
+
+// ── signed indexes (pb#256): SHA256SUMS signed with ssh-keygen -Y sign (namespace paperboat-index), the key the trust ──
+
+namespace {
+
+// A throwaway Ed25519 key (no passphrase, as CI's) and its public line.
+std::string test_key(const fs::path& file) {
+  fs::create_directories(file.parent_path());
+  fs::remove(file);
+  fs::remove(file.string() + ".pub");
+  REQUIRE(ProcessRunner::run_sync({"ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", file.string()}, {}, {}, std::chrono::seconds(20)).ok());
+  std::ifstream in(file.string() + ".pub");
+  std::string line;
+  std::getline(in, line);
+  return line;
+}
+ProcessResult sign(const fs::path& index, const fs::path& key) {
+  return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/sign_index.py", index.string(), key.string()}, {}, {},
+                                 std::chrono::seconds(30));
+}
+
+}  // namespace
+
+TEST_CASE("a signed index: its signature checked against the recorded key; an entry that doesn't match is skipped", "[cli][index]") {
+  const fs::path idx = index_folder("signed"), key = kHome / "keys" / "index";
+  const std::string pub = test_key(key);
+  index_entry(idx, "control", "0.3.0", "\"lqr\"");
+  index_entry(idx, "optimization", "0.1.1", "\"qp\"");
+  auto s = sign(idx, key);
+  INFO(s.stderr_text);
+  REQUIRE(s.ok());
+  REQUIRE(fs::exists(idx / "SHA256SUMS"));
+  REQUIRE(fs::exists(idx / "SHA256SUMS.sig"));
+
+  auto r = cli({"index", "add", "signed", idx.string(), "--key", pub});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(cli({"index", "list", "--json"}).stdout_text)[0]["signed"] == true);
+  CHECK(json::parse(cli({"package", "search", "o", "--json"}).stdout_text).size() == 2);
+
+  // an entry changed after signing: skipped and said, the rest still read
+  index_entry(idx, "control", "0.3.0", "\"lqr\", \"backdoor\"");
+  r = cli({"package", "search", "o", "--json"});
+  CHECK(json::parse(r.stdout_text).size() == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("control/0.3.0.toml doesn't match its signature"));
+  // an entry added after signing: not signed, skipped
+  index_entry(idx, "extra", "1.0.0", "\"x\"");
+  CHECK_THAT(cli({"package", "search", "extra"}).stderr_text, ContainsSubstring("extra/1.0.0.toml isn't signed"));
+
+  // the list itself changed, or signed by another key: the whole index is refused
+  std::ofstream(idx / "SHA256SUMS", std::ios::app) << "0000000000000000000000000000000000000000000000000000000000000000  packages/x/1.0.0.toml\n";
+  r = cli({"package", "search", "o", "--json"});
+  CHECK(json::parse(r.stdout_text).empty());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("signature doesn't verify"));
+  const fs::path other = kHome / "keys" / "other";
+  test_key(other);
+  REQUIRE(sign(idx, other).ok());
+  CHECK_THAT(cli({"package", "search", "o"}).stderr_text, ContainsSubstring("signature doesn't verify"));
+  REQUIRE(cli({"index", "remove", "signed"}).ok());
+
+  // a key given for an index that isn't signed: refused
+  const fs::path plain = index_folder("plain");
+  index_entry(plain, "control", "0.3.0", "\"lqr\"");
+  CHECK_THAT(cli({"index", "add", "plain", plain.string(), "--key", pub}).stderr_text, ContainsSubstring("isn't signed"));
+  CHECK(cli({"index", "add", "plain", plain.string(), "--key", "not a key"}).exit_code == 2);
+}
+
+TEST_CASE("an index that declares its key is trusted on first add; one that declares signing with no key recorded is refused", "[cli][index]") {
+  const fs::path idx = index_folder("tofu"), key = kHome / "keys" / "tofu";
+  const std::string pub = test_key(key);
+  std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"tofu\"\n[signing]\nkey = \"" << pub << "\"\n";
+  index_entry(idx, "control", "0.3.0", "\"lqr\"");
+  REQUIRE(sign(idx, key).ok());
+  auto r = cli({"index", "add", "tofu", idx.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text + r.stdout_text, ContainsSubstring("trusting the key it declares"));
+  CHECK(json::parse(cli({"package", "search", "control", "--json"}).stdout_text).size() == 1);
+  REQUIRE(cli({"index", "remove", "tofu"}).ok());
+  // recorded without a key (as an older paperboat did), an index that says it is signed is never read unchecked
+  std::ofstream(kHome / "indexes.toml") << "[[index]]\nname = \"tofu\"\nsource = \"" << idx.string() << "\"\n";
+  r = cli({"package", "search", "control", "--json"});
+  CHECK(json::parse(r.stdout_text).empty());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no key is recorded for it"));
+  fs::remove(kHome / "indexes.toml");
+}
+
+TEST_CASE("a signed index's serial only goes up: an older signed snapshot is refused; a recorded key is exactly one key", "[cli][index]") {
+  const fs::path idx = index_folder("replay"), key = kHome / "keys" / "replay", old = kHome / "replay-old";
+  const std::string pub = test_key(key);
+  index_entry(idx, "control", "0.3.0", "\"lqr\"");
+  index_entry(idx, "gone", "1.0.0", "\"x\"");
+  REQUIRE(sign(idx, key).ok());
+  CHECK_THAT(slurp(idx / "index.toml"), ContainsSubstring("serial = "));
+  fs::remove_all(old);
+  fs::copy(idx, old, fs::copy_options::recursive);  // the snapshot an attacker keeps
+  REQUIRE(cli({"index", "add", "replay", idx.string(), "--key", pub}).ok());
+  fs::remove_all(idx / "packages" / "gone");
+  index_entry(idx, "control", "0.4.0", "\"lqr\"");
+  REQUIRE(sign(idx, key).ok());
+  CHECK(json::parse(cli({"package", "search", "o", "--json"}).stdout_text).size() == 1);  // seen: the newer serial
+  // the old snapshot back (0.4.0 gone, the removed package returning), validly signed: refused
+  fs::remove_all(idx);
+  fs::copy(old, idx, fs::copy_options::recursive);
+  auto r = cli({"package", "search", "o", "--json"});
+  CHECK(json::parse(r.stdout_text).empty());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("an old snapshot replayed, refused"));
+  // signed without a serial: refused
+  std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"replay\"\n";
+  std::ofstream(idx / "SHA256SUMS") << "";
+  REQUIRE(ProcessRunner::run_sync({"python3", "-c", "import sys,hashlib,pathlib,subprocess;r=pathlib.Path(sys.argv[1]);"
+                                   "(r/'SHA256SUMS').write_text(hashlib.sha256((r/'index.toml').read_bytes()).hexdigest()+'  index.toml\\n');"
+                                   "(r/'SHA256SUMS.sig').unlink();subprocess.run(['ssh-keygen','-q','-Y','sign','-f',sys.argv[2],'-n','paperboat-index',str(r/'SHA256SUMS')],check=True)",
+                                   idx.string(), key.string()}, {}, {}, std::chrono::seconds(30)).ok());
+  CHECK_THAT(cli({"package", "search", "o"}).stderr_text, ContainsSubstring("signed without a serial"));
+  REQUIRE(cli({"index", "remove", "replay"}).ok());  // forgets its serial: added again, the old snapshot is fresh trust
+  CHECK(slurp(kHome / "index-serials.toml").find("replay") == std::string::npos);
+
+  // indexes.toml edited by hand: a key with a second one after a newline, or anything but one key, is refused
+  const std::string bare = pub.substr(0, pub.find(' ', 12));
+  fs::remove_all(idx);
+  fs::copy(old, idx, fs::copy_options::recursive);
+  for (const std::string& bad : std::vector<std::string>{bare + "\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", bare + " test", "ssh-rsa AAAA"}) {
+    std::ofstream(kHome / "indexes.toml") << "[[index]]\nname = \"replay\"\nsource = \"" << idx.string() << "\"\nkey = " << json(bad).dump() << "\n";
+    r = cli({"package", "search", "o", "--json"});
+    CHECK(json::parse(r.stdout_text).empty());
+    CHECK_THAT(r.stderr_text, ContainsSubstring("isn't one Ed25519 public key"));
+  }
+  std::ofstream(kHome / "indexes.toml") << "[[index]]\nname = \"replay\"\nsource = \"" << idx.string() << "\"\nkey = \"" << bare << "\"\n";
+  CHECK(json::parse(cli({"package", "search", "o", "--json"}).stdout_text).size() == 2);
+  fs::remove(kHome / "indexes.toml");
+}
+
+TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a published version never changed (pb#256)", "[cli][index]") {
+  // a toolkit repository with a tag, and an index whose entry pins it
+  const fs::path tk = kHome / "repos" / "tk", idx = kHome / "check-index";
+  fs::remove_all(tk);
+  fs::remove_all(idx);
+  fs::create_directories(tk);
+  const auto git = [&](const fs::path& dir, std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", dir.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    const auto r = ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20));
+    REQUIRE(r.ok());
+    return r.stdout_text.substr(0, r.stdout_text.find_last_not_of('\n') + 1);
+  };
+  git(tk, {"init", "-q", "-b", "main"});
+  std::ofstream(tk / "toolkit.toml") << "name = \"tk\"\n";
+  git(tk, {"add", "-A"});
+  git(tk, {"commit", "-q", "-m", "one"});
+  git(tk, {"tag", "-a", "v1.0.0", "-m", "v1.0.0"});
+  const std::string commit = git(tk, {"rev-parse", "HEAD"});
+  const auto entry = [&](const std::string& pin) {
+    fs::create_directories(idx / "packages" / "tk");
+    std::ofstream(idx / "packages" / "tk" / "1.0.0.toml")
+        << "paperboat-package = 1\n[package]\nname = \"tk\"\nversion = \"1.0.0\"\n[[addon]]\nkind = \"toolkit\"\nname = \"tk\"\n"
+        << "source = { git = \"file://" << tk.string() << "\", tag = \"v1.0.0\", commit = \"" << pin << "\" }\n";
+  };
+  fs::create_directories(idx);
+  std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"check\"\n";
+  entry(commit);
+  const auto check = [&](std::vector<std::string> extra = {}) {
+    std::vector<std::string> argv = {"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string()};
+    argv.insert(argv.end(), extra.begin(), extra.end());
+    return ProcessRunner::run_sync(argv, {}, {{"GIT_ALLOW_PROTOCOL", "file"}}, std::chrono::seconds(60));
+  };
+  auto r = check();
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  entry("0123456789abcdef0123456789abcdef01234567");  // the tag isn't at that commit
+  r = check();
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("v1.0.0 is " + commit.substr(0, 12)));
+
+  // the index as a repository: a published version changed in a later commit is refused
+  entry(commit);
+  git(idx, {"init", "-q", "-b", "main"});
+  git(idx, {"add", "-A"});
+  git(idx, {"commit", "-q", "-m", "publish"});
+  std::ofstream(idx / "packages" / "tk" / "1.0.0.toml", std::ios::app) << "# changed\n";
+  git(idx, {"commit", "-q", "-am", "rewrite"});
+  r = check({"--base", "HEAD~1"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("packages/tk/1.0.0.toml is published"));
+
+  // [signing] declared before a paperboat release records that key: refused; once it does, fine
+  git(idx, {"reset", "-q", "--hard", "HEAD~1"});
+  const std::string pub = test_key(kHome / "keys" / "check");
+  std::ofstream(idx / "index.toml", std::ios::app) << "[signing]\nkey = \"" << pub << "\"\n";
+  std::ofstream(kHome / "platform-indexes.toml") << "[[index]]\nname = \"check\"\nsource = \"x\"\n";
+  r = check({"--platform", (kHome / "platform-indexes.toml").string()});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("Ship the key in a paperboat release first"));
+  std::ofstream(kHome / "platform-indexes.toml") << "[[index]]\nname = \"check\"\nsource = \"x\"\nkey = \"" << pub.substr(0, pub.find(' ', 12)) << "\"\n";
+  r = check({"--platform", (kHome / "platform-indexes.toml").string()});
+  CHECK(r.ok());
+}

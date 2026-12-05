@@ -22,7 +22,7 @@ const PackageManifest* Index::newest(const std::string& package, const std::stri
   return best;
 }
 
-Index load_index(const fs::path& root, const std::string& only, const IndexLimits& limits) {
+Index load_index(const fs::path& root, const std::string& only, const IndexLimits& limits, bool signature_checked) {
   static const std::regex kName(R"([a-z0-9][a-z0-9-]{0,63})");
   Index i;
   i.root = root;
@@ -42,8 +42,11 @@ Index load_index(const fs::path& root, const std::string& only, const IndexLimit
   i.name = t["name"].value_or(std::string());
   i.description = t["description"].value_or(std::string());
   if (!std::regex_match(i.name, kName)) throw IndexError(head.string() + ": name: '" + i.name + "' isn't an index name (a-z, 0-9 and -)");
-  if (t.contains("signing"))  // reserved: a signed index is checked once signatures are (pb#256), never read unchecked before
-    throw IndexError(head.string() + ": this index is signed, and this paperboat can't check signatures yet: update it");
+  i.signing_key = t["signing"]["key"].value_or(std::string());
+  i.serial = t["serial"].value_or(std::int64_t{0});
+  if (t.contains("signing") && !signature_checked)  // a signed index is never read unchecked
+    throw IndexError(head.string() + ": this index is signed, but no key is recorded for it here: paperboat index remove " + i.name +
+                     ", then index add it again to trust the key it declares (or add it with --key)");
   std::uintmax_t read = 0;
   bool full = false;
   const auto skip = [&](const fs::path& f, const std::string& why) {

@@ -353,15 +353,55 @@ Every optional toolkit in ``toolkits.toml`` is a free package. ``scripts/index_f
 commit, its ``blocks`` as ``provides`` and its ``needs`` as dependencies. ``base`` is built into
 Simplicial and is not a package.
 
+An index's CI runs ``scripts/check_index.py <index> [--base <rev>]``: every pinned git source must
+still be what its tag points at, and with ``--base`` (a pull request's base) an entry that already
+existed there must be unchanged: a published version is never rewritten, a new version is added.
+With ``--platform <indexes.toml>`` (a paperboat release's), a declared ``[signing]`` key must be the
+one that release records.
+
 ``package search <text>`` lists the newest version of every package whose name, label, description or
 ``provides`` has the text. ``package provides <kind> <symbol>`` lists the packages with an add-on of
 that kind providing it (the block ``kalman``, the module ``JulixOptim``), the newest version that
 does. ``package search julia <name>`` is still Julia's General registry.
 
-**Signing is in the format, not checked yet.** An index may declare ``[signing]`` in its
-``index.toml``. This Paperboat can't check signatures yet, so it refuses such an index rather than
-read it unchecked. Until then, an index is trusted as its git repository and the pinned sources (a
-commit, a SHA-256) in every entry.
+**Signed indexes.** A signed index has two more files:
+
+- ``SHA256SUMS``: one ``<sha256>  <path>`` line for ``index.toml`` and every entry;
+- ``SHA256SUMS.sig``: ``ssh-keygen -Y sign -n paperboat-index`` over it with an Ed25519 key
+  (``scripts/sign_index.py <index> <private key>``; paperboatlab's index is signed by its CI).
+
+Paperboat checks it with ``ssh-keygen -Y verify`` against the key recorded for the index:
+
+- paperboatlab's index: in the platform's ``indexes.toml``, which ships with Paperboat;
+- yours: ``index add <name> <source> --key "ssh-ed25519 AAAA…"``. Or, the first time it is added, the
+  key the index declares in its ``index.toml`` (``[signing] key``), trusted from then on.
+
+What is checked:
+
+- A signature that doesn't verify, or an ``index.toml`` that doesn't match it, refuses the whole
+  index.
+- An entry that isn't listed, or doesn't match its line, is skipped and said.
+- An index that declares ``[signing]`` but has no key recorded here is refused, never read unchecked.
+- A key given for an index that isn't signed is refused.
+- A recorded key must be exactly one ``ssh-ed25519`` key (a comment given with ``--key`` is dropped);
+  anything else in ``indexes.toml``, a second key after a newline say, refuses the index.
+- ``index.toml``'s ``serial`` (``sign_index.py`` raises it at every signing, to at least the time) must
+  not be lower than the highest this Paperboat has seen for the index
+  (``<PAPERBOAT_HOME>/index-serials.toml``): an older signed snapshot, replayed to take a version back
+  or bring a removed package back, is refused. A signed index without a serial is refused.
+  ``index remove`` forgets it.
+
+**Turning signing on for paperboatlab's index** goes in this order, or every Paperboat without the key
+refuses the platform's index:
+
+1. The public key goes in the platform's ``indexes.toml`` (``key = "ssh-ed25519 AAAA…"``), and a
+   Paperboat release ships it.
+2. Only then does paperboat-index's ``index.toml`` declare it (``[signing] key``) and its CI sign with
+   ``INDEX_SIGNING_KEY``. Its CI refuses ``[signing]`` while the latest paperboat release doesn't carry
+   that key.
+
+An unsigned index is trusted as its git repository and the pinned sources (a commit, a SHA-256) in
+every entry.
 
 Updating a package
 ------------------

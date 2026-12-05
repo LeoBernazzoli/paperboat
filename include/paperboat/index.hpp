@@ -1,11 +1,11 @@
 #pragma once
 
 // A Paperboat index (pb#256): where packages are found by name. A folder (or a git repository cloned into one) with
-//   index.toml                              paperboat-index = 1, name, description; [signing] is reserved
+//   index.toml                              paperboat-index = 1, name, description; serial and [signing] key, when signed
 //   packages/<name>/<version>.toml          a package manifest (paperboat-package.toml) for that version
 // Several indexes are read together; the platform's default one is only an entry in a list. Nothing here knows where
-// an index lives. Signing is part of the format but not checked yet, so an index that declares it is refused rather
-// than read unchecked.
+// an index lives. A signed index's SHA256SUMS.sig is checked by the CLI, against the key it recorded (load_index's
+// `signature_checked`).
 
 #include "paperboat/package.hpp"
 
@@ -33,6 +33,8 @@ struct Index {
   std::filesystem::path root;
   std::vector<IndexEntry> entries;
   std::vector<std::string> warnings;  // the entries skipped, and why: one bad entry never hides the rest
+  std::string signing_key;            // what index.toml's [signing] key says (the key it is signed with), if any
+  std::int64_t serial = 0;            // index.toml's `serial`: a signed index's goes up with every signing, so an older one is refused
 
   // The highest version of `package` in `range` (the version rule), or none. Pre-releases only when the range names one.
   const PackageManifest* newest(const std::string& package, const std::string& range) const;
@@ -45,10 +47,12 @@ struct IndexLimits {
 };
 
 // Reads the index's entries, or only packages/<only>/ when `only` is given. index.toml must read, be format 1, not be
-// signed (reserved: refused until signatures are checked), and be no link, nor may packages/ be one: else an
+// signed unless `signature_checked`, and be no link, nor may packages/ be one: else an
 // IndexError. An entry that can't be used is skipped and said in `warnings`: one that doesn't read, whose file isn't
 // named after its name and version, with a path source (an entry has no folder of its own), too big, or a link (links
 // are never followed).
-Index load_index(const std::filesystem::path& root, const std::string& only = "", const IndexLimits& limits = {});
+// `signature_checked`: the caller checked SHA256SUMS.sig against a key it trusts (and drops entries that don't match);
+// without it, an index whose index.toml declares [signing] is refused, so it is never read unchecked.
+Index load_index(const std::filesystem::path& root, const std::string& only = "", const IndexLimits& limits = {}, bool signature_checked = false);
 
 }  // namespace paperboat
