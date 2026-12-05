@@ -277,6 +277,16 @@ entry.session = ["sh", "{lib}/x"]
   CHECK(has(b->command(spec), "DEPOT=/state/deps/n:/state/deps/shared:"));
   spec.user = "/state/deps/user";  // the user's packages (pb#257): the user mount natively too
   CHECK(has(b->command(spec), "LIBS=/state/deps/user/libraries"));
+  // a lease without that mount (a shared runtime's): an entry in it is dropped whole, never left as a path at the root
+  spec.user.clear();
+  const auto none = b->command(spec);
+  CHECK(std::ranges::none_of(none, [](const std::string& a) { return a.starts_with("LIBS="); }));  // nothing left of it
+  CHECK(has(none, "DEPOT=/state/deps/n:/state/deps/shared:"));
+  Manifest two = m;
+  two.env = {{"LIBS", "/work/deps/a:/work/user/x"}, {"MORE", "/work/user/x:/work/deps/b"}};
+  spec.manifest = &two;
+  CHECK(has(b->command(spec), "LIBS=/state/deps/n/a"));
+  CHECK(has(b->command(spec), "MORE=/state/deps/n/b"));
 }
 
 // pb#257: a variable naming a container's folders (omc's library path) means nothing on the host, where the
@@ -405,7 +415,7 @@ TEST_CASE("[packages] user_start: the user scope's scripts, the project's parts 
   const Manifest julia = load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "julia" / "runtime.toml");
   REQUIRE(julia.packages->user());
   CHECK(julia.packages->scripts.at("user_start").find(R"(Pkg.activate("paperboat"; shared=true)") != std::string::npos);
-  CHECK(std::ranges::find(julia.env, std::pair<std::string, std::string>{"JULIA_LOAD_PATH", "@:@paperboat:@stdlib"}) != julia.env.end());
+  CHECK(std::ranges::find(julia.env, std::pair<std::string, std::string>{"JULIA_LOAD_PATH", "@:@paperboat:@v#.#:@stdlib"}) != julia.env.end());
 }
 
 TEST_CASE("[deps] shared: one package volume for every project; off by default", "[manifest]") {

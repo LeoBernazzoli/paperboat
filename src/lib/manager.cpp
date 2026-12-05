@@ -257,7 +257,9 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   const bool shared = m->deps_shared && !project.empty() && !req.readonly;
   const fs::path shared_deps = m->deps_shared && !project.empty() && req.readonly ? volumes / "shared" : fs::path();
   l.deps = user ? user_volume : volumes / (shared ? std::string("shared") : project_hash(project) + (shared_deps.empty() ? "" : "-ro"));
-  const fs::path user_ro = user || m->deps_shared ? fs::path() : user_volume;
+  // /work/user is the user volume in every lease of a runtime that has one apart (in a user-scope lease too, where it
+  // is also the deps): one path names the user's packages everywhere. A shared runtime's is its shared volume.
+  const fs::path user_ro = m->deps_shared ? fs::path() : user_volume;
   l.ipc = options_.ipc.empty() ? l.dir / "ipc" : options_.ipc / l.id;
   l.started = Clock::now();
   l.holders.insert(client);

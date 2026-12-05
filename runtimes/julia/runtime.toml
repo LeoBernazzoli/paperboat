@@ -23,7 +23,7 @@ station = ["julia", "--startup-file=no", "--threads=2", "{lib}/serve.jl", "{ipc}
 [env]
 HOME             = "/tmp"
 JULIA_DEPOT_PATH = "/work/deps:/work/shared-deps:"  # a read-only lease: its own, then the shared one
-JULIA_LOAD_PATH  = "@:@paperboat:@stdlib"  # the project's environment first (it wins), then the user's, then the stdlib
+JULIA_LOAD_PATH  = "@:@paperboat:@v#.#:@stdlib"  # the project's first (it wins), the user's, Julia's default (natively ~/.julia's), the stdlib
 GKSwstype        = "100"         # GR (Plots) draws headless, never opening a window
 
 [deps]
