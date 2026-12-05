@@ -1,11 +1,11 @@
 #pragma once
 
 // A Paperboat index (pb#256): where packages are found by name. A folder (or a git repository cloned into one) with
-//   index.toml                              paperboat-index = 1, name, description; [signing] is reserved
+//   index.toml                              paperboat-index = 1, name, description; [signing] key, when signed
 //   packages/<name>/<version>.toml          a package manifest (paperboat-package.toml) for that version
 // Several indexes are read together; the platform's default one is only an entry in a list. Nothing here knows where
-// an index lives. Signing is part of the format but not checked yet, so an index that declares it is refused rather
-// than read unchecked.
+// an index lives. A signed index's SHA256SUMS.sig is checked by the CLI, against the key it recorded (load_index's
+// `signature_checked`).
 
 #include "paperboat/package.hpp"
 
@@ -46,7 +46,7 @@ struct IndexLimits {
 };
 
 // Reads the index's entries, or only packages/<only>/ when `only` is given. index.toml must read, be format 1, not be
-// signed (reserved: refused until signatures are checked), and be no link, nor may packages/ be one: else an
+// signed unless `signature_checked`, and be no link, nor may packages/ be one: else an
 // IndexError. An entry that can't be used is skipped and said in `warnings`: one that doesn't read, whose file isn't
 // named after its name and version, with a path source (an entry has no folder of its own), too big, or a link (links
 // are never followed).
