@@ -1883,7 +1883,7 @@ bool owned_by(const toml::table& r, const std::string& package) {
 
 json addon_json(const toml::table& r) {
   json j = json::object();
-  for (const char* k : {"kind", "name", "owner", "by", "source", "commit", "version", "project", "added", "why"}) j[k] = r[k].value_or(std::string());
+  for (const char* k : {"kind", "name", "owner", "by", "source", "commit", "version", "there_before", "project", "added", "why"}) j[k] = r[k].value_or(std::string());
   j["state"] = r["state"].value_or(std::string("installed"));
   j["owners"] = owners_of(r);
   return j;
@@ -1944,7 +1944,7 @@ int addon_add(Args& a) {
   const bool folder = fs::is_directory(source, ec), file = !folder && fs::is_regular_file(source, ec);
   const auto [url, tag] = git_tag(source);
   const bool git = !folder && !file && (valid_git_url(url) || (url.starts_with("file:///") && url.find_first_of(" \t\n") == std::string::npos));
-  std::string name = a.get("--name"), project, commit, version;
+  std::string name = a.get("--name"), project, commit, version, there_before;  // there_before: added nothing new
   bool runtime_added = false;
   const auto base = [](std::string s) {
     while (!s.empty() && (s.back() == '/' || s.back() == '\\')) s.pop_back();
@@ -1957,10 +1957,32 @@ int addon_add(Args& a) {
       throw Failure(kind + " add-ons go into a project: paperboat addon add " + kind + " <name> --project <dir>", 2);
     if (a.has("--project")) project = fs::absolute(a.get("--project")).string();
     if (name.empty()) name = source.find("://") != std::string::npos ? base(source) : spec(source).first;
+    // The versions there before: natively omc's user scope is the host's ~/.openmodelica, shared with OMEdit, so the
+    // version recorded (what remove takes out again, and only that) is the one the add put in, never one it found.
+    Args before = a;
+    before.pos = {h.runtime};
+    before.json_out = true;
+    std::set<std::string> had;
+    {
+      std::ostringstream quiet;
+      auto* const out = std::cout.rdbuf(quiet.rdbuf());
+      try {
+        packages(before, "list");
+      } catch (...) {
+        std::cout.rdbuf(out);
+        throw;
+      }
+      std::cout.rdbuf(out);
+    }
+    for (const auto& p : last_packages)
+      if (p["name"] == name) had.insert(p["version"].get<std::string>());
     a.pos = {h.runtime, source};
     if (const int code = packages(a, "add"); code != 0) return code;
-    for (const auto& p : last_packages)  // the version it put in: what remove takes out again, and only that
-      if (p["name"] == name) version = p["version"].get<std::string>();
+    const std::string asked = spec(source).second;
+    for (const auto& p : last_packages)
+      if (p["name"] == name && !had.contains(p["version"].get<std::string>()) && (version.empty() || p["version"] == asked))
+        version = p["version"].get<std::string>();
+    if (version.empty() && !had.empty()) there_before = asked.empty() || !had.contains(asked) ? *had.rbegin() : asked;
   } else if (h.via == "runtime") {  // a runtime manifest, where the catalog finds it
     if (!file) throw Failure("a runtime add-on is its runtime.toml file", 2);
     Manifest m;
@@ -2018,6 +2040,7 @@ int addon_add(Args& a) {
   toml::table row{{"kind", kind}, {"name", name}, {"owner", "loose"}, {"by", h.by}, {"source", folder ? fs::absolute(source).string() : source}};
   if (!commit.empty()) row.insert("commit", commit);
   if (!version.empty()) row.insert("version", version);
+  if (!there_before.empty()) row.insert("there_before", there_before);
   if (!project.empty()) row.insert("project", project);
   char added[32];
   const std::time_t now = std::time(nullptr);
@@ -2046,10 +2069,16 @@ int addon_remove(Args& a) {
     std::cerr << "nothing takes " << kind << " any more, so nothing removes it: its record goes\n";
   } else if (const KindHandler& h = the_handler(kinds, kind); !h.runtime.empty()) {
     const std::string version = (*it)["version"].value_or(std::string());  // the one it added: never every version there
+    const std::string before = (*it)["there_before"].value_or(std::string());
     a.pos = {h.runtime, version.empty() ? name : name + "@" + version};
     if (project.empty()) a.opt.erase("--project");  // the user scope
     else a.opt["--project"] = project;
-    if (const int code = packages(a, "remove"); code != 0) return code;
+    if (!before.empty()) {  // its add put nothing in: what was there stays
+      if (a.json_out) print_json({{"kind", kind}, {"name", name}, {"removed", false}, {"there_before", before}});
+      else std::cerr << "leaving " << name << " " << before << ": it was there before Paperboat added it\n";
+    } else if (const int code = packages(a, "remove"); code != 0) {
+      return code;
+    }
   } else if (h.via == "runtime") {
     std::error_code ec;
     fs::remove_all(paths::home() / "runtimes" / name, ec);  // name is a checked add-on name: never a path

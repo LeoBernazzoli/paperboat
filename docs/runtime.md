@@ -22,8 +22,9 @@ packages (`paperboat package add omc Modelica --project <dir>`, into the package
 `HOME`). Without `--project` (`paperboat addon add modelica-library Modelica`, pb#257) a library goes once into
 omc's user volume, and every session loads it with `loadModel`: `OPENMODELICALIBRARY` lists the project's
 libraries, then the user's (`/work/user`, read-only). Natively omc keeps its own path (`[native] host_env`), where
-`~/.openmodelica/libraries` already serves every folder (and `--project` is that same folder natively). `addon remove`
-takes out only the version it added, so other versions there (OMEdit's) stay.
+`~/.openmodelica/libraries` already serves every folder (and `--project` is that same folder natively). An add
+records the version that is new in the list, and `addon remove` takes out only that one, so other versions there
+(OMEdit's) stay; an add that put nothing new in removes nothing.
 
 ## Control plane
 

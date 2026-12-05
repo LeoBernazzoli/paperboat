@@ -1619,7 +1619,45 @@ TEST_CASE("addon remove of a runtime's add-on takes the version it recorded, not
   REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"removed-Foo-1"});
   CHECK(cli({"daemon", "stop"}).ok());
+  fs::remove_all(kHome / "state" / "deps" / "libsrt-0.1");  // its marker: the next test's user volume starts empty
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
+// Natively omc's user scope is the host's ~/.openmodelica/libraries, a folder per name and version, shared with
+// OMEdit. An add records the version that is new in the list, so remove never takes a copy that was there before.
+TEST_CASE("an add records the version it put in, not one the folder already had (pb#257)", "[cli][package-install]") {
+  const fs::path host = kHome / "hostlibs", file = kHome / "src" / "multi.runtime.toml";
+  fs::create_directories(host);
+  fs::create_directories(file.parent_path());
+  std::ofstream(host / "Foo 4.1.0").put('\n');  // OMEdit's copy
+  const std::string start = "L='" + host.string() + "'; ";
+  std::ofstream(file) << "name = \"multirt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \"sh\"\n"
+                         "[packages]\nkind = \"multi-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                      << "start = \"" << start << "\"\nuser_start = \"" << start << "\"\n"
+                      << "add = 'touch \"$L/{name} 4.1.0\"; '\nadd_version = 'touch \"$L/{name} {version}\"; '\n"
+                         "remove = 'rm -f \"$L/{name} \"*; '\nremove_version = 'rm \"$L/{name} {version}\"; '\n"
+                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/}\"; done; true'\n";
+  REQUIRE(cli({"addon", "add", "runtime", file.string()}).ok());
+
+  auto r = cli({"addon", "add", "multi-lib", "Foo@4.0.0"}, {}, kNative);  // sorts before OMEdit's 4.1.0
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(record("Foo")["version"] == "4.0.0");
+  REQUIRE(cli({"addon", "remove", "multi-lib", "Foo"}, {}, kNative).ok());
+  CHECK(fs::exists(host / "Foo 4.1.0"));
+  CHECK(!fs::exists(host / "Foo 4.0.0"));
+
+  // an add that puts in nothing new (OMEdit has it already) records no version, and its remove leaves the copy
+  r = cli({"addon", "add", "multi-lib", "Foo"}, {}, kNative);
+  REQUIRE(r.ok());
+  CHECK(record("Foo")["version"] == "");
+  CHECK(record("Foo")["there_before"] == "4.1.0");
+  REQUIRE(cli({"addon", "remove", "multi-lib", "Foo"}, {}, kNative).ok());
+  CHECK(fs::exists(host / "Foo 4.1.0"));
+  CHECK(addons("multi-lib").empty());
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "multirt"}).ok());
 }
 
 TEST_CASE("a runtime's kind without user scope: its add-on without --project is skipped, never failed", "[cli][package-install]") {
