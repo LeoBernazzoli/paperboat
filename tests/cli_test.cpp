@@ -2626,18 +2626,22 @@ TEST_CASE("a signed index's serial only goes up: an older signed snapshot is ref
   REQUIRE(cli({"index", "remove", "replay"}).ok());  // forgets its serial: added again, the old snapshot is fresh trust
   CHECK(slurp(kHome / "index-serials.toml").find("replay") == std::string::npos);
 
-  // indexes.toml edited by hand: a key with a second one after a newline, or anything but one key, is refused
+  // indexes.toml edited by hand: a key with a second one after a newline, or anything but one key, is refused; one key
+  // with its .pub comment is that key
   const std::string bare = pub.substr(0, pub.find(' ', 12));
   fs::remove_all(idx);
   fs::copy(old, idx, fs::copy_options::recursive);
-  for (const std::string& bad : std::vector<std::string>{bare + "\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", bare + " test", "ssh-rsa AAAA"}) {
+  for (const std::string& bad : std::vector<std::string>{bare + "\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                                                    bare + " test\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ssh-rsa AAAA"}) {
     std::ofstream(kHome / "indexes.toml") << "[[index]]\nname = \"replay\"\nsource = \"" << idx.string() << "\"\nkey = " << json(bad).dump() << "\n";
     r = cli({"package", "search", "o", "--json"});
     CHECK(json::parse(r.stdout_text).empty());
     CHECK_THAT(r.stderr_text, ContainsSubstring("isn't one Ed25519 public key"));
   }
-  std::ofstream(kHome / "indexes.toml") << "[[index]]\nname = \"replay\"\nsource = \"" << idx.string() << "\"\nkey = \"" << bare << "\"\n";
-  CHECK(json::parse(cli({"package", "search", "o", "--json"}).stdout_text).size() == 2);
+  for (const std::string& good : {bare, bare + " paperboat-index"}) {
+    std::ofstream(kHome / "indexes.toml") << "[[index]]\nname = \"replay\"\nsource = \"" << idx.string() << "\"\nkey = \"" << good << "\"\n";
+    CHECK(json::parse(cli({"package", "search", "o", "--json"}).stdout_text).size() == 2);
+  }
   fs::remove(kHome / "indexes.toml");
 }
 
@@ -2700,9 +2704,18 @@ TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a pub
   r = check({"--platform", (kHome / "platform-indexes.toml").string()});
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("Ship the key in a paperboat release first"));
-  std::ofstream(kHome / "platform-indexes.toml") << "[[index]]\nname = \"check\"\nsource = \"x\"\nkey = \"" << pub.substr(0, pub.find(' ', 12)) << "\"\n";
+  // the key as paperboat reads it: bare or with its .pub comment it is the key; a second key after it never passes
+  for (const std::string& shipped : {pub.substr(0, pub.find(' ', 12)), pub + " more words"}) {
+    std::ofstream(kHome / "platform-indexes.toml") << "[[index]]\nname = \"check\"\nsource = \"x\"\nkey = " << json(shipped).dump() << "\n";
+    r = check({"--platform", (kHome / "platform-indexes.toml").string()});
+    INFO(r.stderr_text);
+    CHECK(r.ok());
+  }
+  std::ofstream(kHome / "platform-indexes.toml") << "[[index]]\nname = \"check\"\nsource = \"x\"\nkey = "
+                                                 << json(pub + "\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").dump() << "\n";
   r = check({"--platform", (kHome / "platform-indexes.toml").string()});
-  CHECK(r.ok());
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("isn't one Ed25519 public key"));
 }
 
 TEST_CASE("the platform reads paperboatlab's index on GitHub (pb#256)", "[cli][index]") {

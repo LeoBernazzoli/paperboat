@@ -10,6 +10,7 @@ key recorded for it there: a Paperboat without it refuses the index, so the key 
 That `paperboat index add` reads the index cleanly is checked by the CI itself. Exits 1 on any failure.
 """
 
+import re
 import subprocess
 import sys
 import tomllib
@@ -41,8 +42,17 @@ def rewritten(root: Path, base: str) -> list[str]:
             for status, path in (line.split("\t", 1) for line in out.splitlines()) if status != "A"]
 
 
-def bare(key: str) -> str:
-    return " ".join(key.split()[:2])
+# One Ed25519 key, its .pub comment allowed (printable, one line) and dropped: as paperboat reads it (kSshEd25519).
+KEY = re.compile(r"(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})( [ -~]*)?")
+
+
+def bare(key: str) -> str | None:
+    m = KEY.fullmatch(key)
+    return m.group(1) if m else None
+
+
+assert bare("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A" * 43 + " a comment") == "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A" * 43
+assert bare("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A" * 43 + "\nssh-ed25519 x") is None
 
 
 def unreleased_key(root: Path, platform: Path) -> list[str]:
@@ -50,7 +60,10 @@ def unreleased_key(root: Path, platform: Path) -> list[str]:
     declared = index.get("signing", {}).get("key", "")
     if not declared:
         return []
-    shipped = [i.get("key", "") for i in tomllib.loads(platform.read_text()).get("index", []) if i.get("name") == index.get("name")]
+    shipped = [i["key"] for i in tomllib.loads(platform.read_text()).get("index", []) if i.get("name") == index.get("name") and i.get("key")]
+    for what, key in [("index.toml's [signing] key", declared)] + [(f"{platform}'s key", k) for k in shipped[:1]]:
+        if bare(key) is None:
+            return [f"{what} isn't one Ed25519 public key (ssh-ed25519 AAAA…, a comment after it at most)"]
     if shipped and bare(shipped[0]) == bare(declared):
         return []
     return [f"index.toml declares [signing] key {bare(declared)[:40]}…, but {platform} doesn't record it for {index.get('name')}: "
