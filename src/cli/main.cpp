@@ -1472,6 +1472,8 @@ void check_for_every_folder(Args& a, const Manifest& m, const std::vector<Packag
                 1);
 }
 
+json last_packages = json::array();  // what the last packages() listed: {name, version}, for the record of an add
+
 // Without --project: the user scope (pb#257), once for every folder, where the runtime has one.
 int packages(Args& a, const std::string& op) {
   const std::string runtime = a.arg(0);
@@ -1519,6 +1521,7 @@ int packages(Args& a, const std::string& op) {
       l >> n >> pv >> uv;
       shadowed.push_back({{"name", n}, {"project", pv}, {"user", uv}});
     }
+  last_packages = pkgs;
   const std::string note = op == "add" ? pk.note : "";
   if (a.json_out)
     return print_json({{"runtime", runtime}, {"project", project.string()}, {"scope", user ? "user" : "project"}, {"packages", pkgs},
@@ -1775,6 +1778,8 @@ json package_plan(const PackageManifest& p, const std::string& project = "") {
     else if (by.empty()) state = "pending", why = "waits for an app or runtime that takes " + a.kind;
     else if (!fits(by[0]->version, a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
     else if (!by[0]->runtime.empty() && project.empty() && by[0]->scope != "user") state = "skipped", why = a.kind + " add-ons go into a project: --project <dir>";
+    else if (!by[0]->runtime.empty() && (a.source.type == "git" || a.source.type == "path"))  // a runtime adds by name or URL, not a checkout
+      state = "skipped", why = "a runtime's " + a.kind + " from " + a.source.type + " isn't installed yet (pb#260): add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "url") state = "unsupported", why = "an archive source installs with the index (pb#256)";
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
     else state = "install", why = "→ " + by[0]->label + (!by[0]->runtime.empty() && project.empty() ? ", for every folder" : "");
@@ -1913,7 +1918,7 @@ bool owned_by(const toml::table& r, const std::string& package) {
 
 json addon_json(const toml::table& r) {
   json j = json::object();
-  for (const char* k : {"kind", "name", "owner", "by", "source", "commit", "project", "added", "why"}) j[k] = r[k].value_or(std::string());
+  for (const char* k : {"kind", "name", "owner", "by", "source", "commit", "version", "project", "added", "why"}) j[k] = r[k].value_or(std::string());
   j["state"] = r["state"].value_or(std::string("installed"));
   j["owners"] = owners_of(r);
   return j;
@@ -1974,7 +1979,7 @@ int addon_add(Args& a) {
   const bool folder = fs::is_directory(source, ec), file = !folder && fs::is_regular_file(source, ec);
   const auto [url, tag] = git_tag(source);
   const bool git = !folder && !file && (valid_git_url(url) || (url.starts_with("file:///") && url.find_first_of(" \t\n") == std::string::npos));
-  std::string name = a.get("--name"), project, commit;
+  std::string name = a.get("--name"), project, commit, version;
   bool runtime_added = false;
   const auto base = [](std::string s) {
     while (!s.empty() && (s.back() == '/' || s.back() == '\\')) s.pop_back();
@@ -1989,6 +1994,8 @@ int addon_add(Args& a) {
     if (name.empty()) name = source.find("://") != std::string::npos ? base(source) : spec(source).first;
     a.pos = {h.runtime, source};
     if (const int code = packages(a, "add"); code != 0) return code;
+    for (const auto& p : last_packages)  // the version it put in: what remove takes out again, and only that
+      if (p["name"] == name) version = p["version"].get<std::string>();
   } else if (h.via == "runtime") {  // a runtime manifest, where the catalog finds it
     if (!file) throw Failure("a runtime add-on is its runtime.toml file", 2);
     Manifest m;
@@ -2045,6 +2052,7 @@ int addon_add(Args& a) {
   std::erase_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name, project); });
   toml::table row{{"kind", kind}, {"name", name}, {"owner", "loose"}, {"by", h.by}, {"source", folder ? fs::absolute(source).string() : source}};
   if (!commit.empty()) row.insert("commit", commit);
+  if (!version.empty()) row.insert("version", version);
   if (!project.empty()) row.insert("project", project);
   char added[32];
   const std::time_t now = std::time(nullptr);
@@ -2072,7 +2080,8 @@ int addon_remove(Args& a) {
   if (std::ranges::none_of(kinds, [&](const KindHandler& k) { return k.kind == kind; })) {
     std::cerr << "nothing takes " << kind << " any more, so nothing removes it: its record goes\n";
   } else if (const KindHandler& h = the_handler(kinds, kind); !h.runtime.empty()) {
-    a.pos = {h.runtime, name};
+    const std::string version = (*it)["version"].value_or(std::string());  // the one it added: never every version there
+    a.pos = {h.runtime, version.empty() ? name : name + "@" + version};
     if (project.empty()) a.opt.erase("--project");  // the user scope
     else a.opt["--project"] = project;
     if (const int code = packages(a, "remove"); code != 0) return code;
@@ -3601,7 +3610,8 @@ void install_waiting(Args& a) {
         pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"));
         src = addon_stage.p.string(), recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag"));
       } else if (get("type") == "registry" && !h.runtime.empty()) {  // a runtime's kind, for every folder (pb#257)
-        src = name + "@" + get("version"), recorded = get("registry") + " " + name + "@" + get("version");
+        const std::string at = get("version").empty() ? "" : "@" + get("version");
+        src = name + at, recorded = get("registry") + " " + name + at;
       } else {
         throw Failure("its " + get("type") + " source can't install here", 2);
       }

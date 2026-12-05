@@ -163,6 +163,8 @@ The installed add-ons: ``<PAPERBOAT_HOME>/packages/installed.toml``
    - ``by``: who installed it;
    - ``source``;
    - ``commit``, for a git source;
+   - ``version``, for a runtime's kind: the version its list showed after the add, which ``addon
+     remove`` takes out (and no other);
    - ``project``, for a project's add-on (none: the user scope, every folder);
    - ``added``.
 
@@ -206,11 +208,14 @@ Every folder: the user scope
 A runtime's kind (``julia-package``, ``modelica-library``) installs **once for every folder** when
 no ``--project`` is given (pb#257), as a toolkit does. ``addon kinds`` shows its scope as ``user``.
 
-- **Where it goes:** each runtime has a user volume under paperboatd's state. Only the package scripts
-  write it, in a lease of their own (``scope = "user"``). Every other lease of the runtime reads it
-  and never writes it.
+- **Where it goes:** each runtime has a user volume under paperboatd's state. The package scripts
+  write it, in a lease of their own (``scope = "user"``). For omc every other lease reads it and never
+  writes it. For Julia it is the shared depot, which every folder's (not read-only) session already
+  has writable, so a folder's own code could change ``@paperboat`` too, as it could change the
+  depot's packages before; an example's session can't.
 - **Julia:** the stacked environment ``@paperboat`` in the shared depot, with
-  ``JULIA_LOAD_PATH = "@:@paperboat:@stdlib"``.
+  ``JULIA_LOAD_PATH = "@:@paperboat:@v#.#:@stdlib"`` (``@v#.#`` is empty in the image; natively it
+  keeps the host user's ``~/.julia/environments/v1.11``, Revise and the like).
 - **Checked first** (the RFC's §7): before anything goes in, the adds run on a scratch copy of what
   every folder has (for Julia, ``Pkg`` resolves them on a copy of ``@paperboat``). A dependency that
   conflicts refuses the add with the resolver's words, and nothing is changed. ``package install``
@@ -269,7 +274,10 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
    why; it never fails the app's install. A runtime's kind installs for every folder when the
    runtime has a user scope; one that hasn't waits for ``--project``.
 ``skipped``
-   A runtime's kind with no user scope goes into a project. Without ``--project`` it is left out.
+   A runtime's kind with no user scope goes into a project. Without ``--project`` it is left out. A
+   runtime's kind from ``git`` or a ``path`` is left out too, with or without ``--project``: a runtime
+   adds by name or URL, not from a checkout, until pb#260. ``paperboat addon add julia-package <git
+   url>`` adds one yourself.
 ``incompatible``
    The declaring app's or runtime's version is outside the add-on's ``host`` range.
 ``conflict``

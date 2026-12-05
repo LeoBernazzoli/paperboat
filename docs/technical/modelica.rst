@@ -26,6 +26,13 @@ Modelica libraries are the ``omc`` runtime's packages (the ``modelica-library`` 
 - ``paperboat package add omc Modelica --project <dir>``: into that project's package volume alone.
   A project's library comes before the user's of the same name.
 - ``paperboat package list omc``: what every folder has; with ``--project <dir>``, what the project has.
+- ``addon remove`` takes out the version that was added (recorded in ``installed.toml``), never every
+  installed version of the library.
+
+**Natively** (omc on the host, no container) every lease keeps the host's ``HOME``, so both the user
+scope and ``--project`` are the host user's own ``~/.openmodelica/libraries``, the folder OMEdit uses
+too; ``package list omc`` with or without ``--project`` lists that one folder. Removing the recorded
+version only is what keeps a version you installed yourself there.
 
 .. note:: TODO: other libraries, versions, and loading your own.
 

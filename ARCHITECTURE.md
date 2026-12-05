@@ -220,14 +220,17 @@ flowchart LR
    `no-new-privileges`, pid/memory/cpu limits, project read-only, rootless user mapping. Only a
    `Policy` weakens it, and each weakening is an event (`policy.weakened`). A `readonly` request (an
    example) holds the project read-only on every backend, natively too (Landlock, `sandbox-exec`), or
-   is refused (docs/control.md).
+   is refused (docs/control.md). The runtime's user volume (pb#257) is mounted read-only (`/work/user`)
+   in every lease of a runtime with a volume per project; only a `scope = "user"` exec lease, with no
+   project, writes it. A `[deps] shared` runtime's user volume is its shared volume, writable by its
+   project leases as before.
 6. **SELinux:** the daemon's own folders (lease, deps, work) are relabelled `:Z`; a user's project is
    never relabelled, so mounting one turns labelling off for that container (`label=disable`).
 7. **No orphans.** Instances carry `paperboat.daemon=<boot id>:<pid>`. A forked cleaner removes them
    when the daemon ends in any way; a new daemon reaps instances whose daemon is gone; a client that
    disconnects releases its leases. Each is tested against podman.
 8. **Warm means a running process.** Station-mode instances stay running for the idle timeout and are
-   reused by key (runtime, mode, backend, project, policy); session and exec instances are never shared.
+   reused by key (runtime, mode, backend, project, policy, read-only, user scope); session and exec instances are never shared.
    A warm instance that ends (its holder sent `shutdown`, a crash) is removed at the next tick, never handed out.
 9. **Clients only speak the protocols.** The CLI's `--json` output is the daemon's objects; an app
    talks to a runtime only through `paperboat-runtime/0`.

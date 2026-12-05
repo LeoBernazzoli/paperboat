@@ -22,7 +22,8 @@ packages (`paperboat package add omc Modelica --project <dir>`, into the package
 `HOME`). Without `--project` (`paperboat addon add modelica-library Modelica`, pb#257) a library goes once into
 omc's user volume, and every session loads it with `loadModel`: `OPENMODELICALIBRARY` lists the project's
 libraries, then the user's (`/work/user`, read-only). Natively omc keeps its own path (`[native] host_env`), where
-`~/.openmodelica/libraries` already serves every folder.
+`~/.openmodelica/libraries` already serves every folder (and `--project` is that same folder natively). `addon remove`
+takes out only the version it added, so other versions there (OMEdit's) stay.
 
 ## Control plane
 
@@ -113,16 +114,21 @@ never the shared one: to reclaim what no project uses any more, run `import Pkg;
 
 **Packages for every folder** (pb#257): `paperboat addon add julia-package <name>` with no `--project` adds it
 to `@paperboat`, a stacked environment in the shared depot (`environments/paperboat`), once. Julia's
-`JULIA_LOAD_PATH` is `@:@paperboat:@stdlib`, so a session in any folder loads it with `using`, after the
+`JULIA_LOAD_PATH` is `@:@paperboat:@v#.#:@stdlib`, so a session in any folder loads it with `using`, after the
 project's own environment, which wins (a project add or list says when the project has a package at another
 version than `@paperboat`). Each add is first resolved on a scratch copy of `@paperboat`; a conflict is refused
 with Pkg's words and `@paperboat` is left as it was. An example reads it from the shared volume like the rest.
 
 **The user volume** (pb#257) holds what is installed once for every folder. A lease acquired with
-`scope = "user"` (exec, no project) has it as its deps volume, writable: only the package scripts run there. For
-a `[deps] shared` runtime (Julia) it is the shared volume itself; any other runtime (omc) has a `user` volume of
-its own beside the projects' ones, which every other lease of it mounts read-only at `/work/user` (natively, the
-same folder, read-only in a read-only lease's sandbox). `runtime prune` never removes it.
+`scope = "user"` (exec, no project) has it as its deps volume, writable, for the package scripts.
+- **A runtime with a volume per project (omc):** the user volume is a `user` folder of its own beside the projects'
+  ones. Every lease of the runtime mounts it read-only at `/work/user` (natively, the same folder, read-only in a
+  read-only lease's sandbox), so only the package scripts write it.
+- **A `[deps] shared` runtime (Julia):** the user volume is the shared volume itself, and every project lease that
+  isn't read-only mounts that read-write, as before P5. So any folder's code can change what every folder has
+  (`@paperboat` too), as it could already change the shared depot's packages; only an example's (read-only) lease
+  can't. Natively, a `/work/user` entry in such a runtime's `[env]` path list is dropped.
+- `runtime prune` never removes it.
 
 **Julia's runtime is precompiled** in the package volume (`compiled/` of the first depot), with a
 workload that serves a session (eval, display, figures, complete, variables, lint), so a session starts

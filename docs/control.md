@@ -21,7 +21,7 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `runtimes.list` | – | `{runtimes: [manifest + backends.<name>.{usable, ready}], errors, backends}` |
 | `pull` | `runtime`, `backend?` | `{runtime, backend, image}`; `pull.progress` events meanwhile |
 | `acquire` | `runtime`, `mode` (`station`\|`session`\|`exec`), `command?` (exec), `project?`, `readonly?`, `scope?`, `work?`, `policy?`, `backend?`, `owner?`, `allow_unpinned?`, `allow_unverified?` | a lease |
-| | `scope: "user"` (exec only, no project): the runtime's **user volume** as its deps, writable: what installs a package once for every folder (pb#257). Every other lease of the runtime reads that volume at `mounts.user`, or, for a `[deps] shared` runtime, has it already (the shared volume is the user volume) | |
+| | `scope: "user"` (exec only, no project): the runtime's **user volume** as its deps, writable: what installs a package once for every folder (pb#257). Every lease of the runtime reads that volume at `mounts.user`. For a `[deps] shared` runtime the shared volume is the user volume: every non-read-only project lease has it read-write already, so any folder can write it | |
 | `release` | `lease`, `stop?` | `{}`; with `stop`, a station runtime ends now instead of staying warm (when no one else holds it) |
 | `ps` | – | `[lease]` |
 | `stats` | `lease` | `{lease, stats: {cpu_percent, memory_bytes, pids}}` (−1 = unavailable) |
@@ -106,8 +106,8 @@ station = ["julia", "--startup-file=no", "--threads=2", "{lib}/serve.jl", "{ipc}
 project = "/work/project"
 deps    = "/work/deps"
 shared_deps = "/work/shared-deps"  # a read-only lease of a [deps] shared runtime: the shared volume, read-only
-user    = "/work/user"             # the runtime's user volume (a scope "user" lease writes it), read-only; none in a
-                                   # [deps] shared runtime, whose shared volume is the user volume
+user    = "/work/user"             # the runtime's user volume, read-only (a scope "user" lease has it as deps too); none
+                                   # in a [deps] shared runtime, whose shared volume is the user volume (natively: dropped)
 work    = "/work/out"
 ipc     = "/run/pb"
 

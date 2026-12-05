@@ -984,16 +984,16 @@ TEST_CASE("package info --from reads a package's manifest", "[cli][package]") {
 }
 
 TEST_CASE("package install --dry-run: each add-on goes to whoever declares its kind, or waits", "[cli][package]") {
-  // no app takes toolkits: that add-on waits; the julia runtime declares julia-package in its runtime.toml, for every
-  // folder (@paperboat, pb#257) or, with --project, into that project
+  // no app takes toolkits: that add-on waits; the julia runtime declares julia-package in its runtime.toml (for every
+  // folder, pb#257), but adds by name or URL: JulixOptim, from git, is skipped until pb#260
   auto j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
   CHECK(j["ok"] == true);
   CHECK(j["dry_run"] == true);
-  CHECK(addon(j, "JulixOptim")["state"] == "install");
-  CHECK_THAT(addon(j, "JulixOptim")["why"].get<std::string>(), ContainsSubstring("every folder"));
+  CHECK(addon(j, "JulixOptim")["state"] == "skipped");  // from git: not yet (pb#260), and the rest installs
+  CHECK_THAT(addon(j, "JulixOptim")["why"].get<std::string>(), ContainsSubstring("pb#260"));
   CHECK(addon(j, "JulixOptim")["handler"]["by"] == "runtime julia");
   j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json", "--project", kHome.string()}).stdout_text);
-  CHECK(addon(j, "JulixOptim")["state"] == "install");
+  CHECK(addon(j, "JulixOptim")["state"] == "skipped");  // into a project neither, until pb#260
   CHECK(addon(j, "optimization")["state"] == "pending");
   CHECK(addon(j, "optimization")["handler"].is_null());
 
@@ -1558,7 +1558,7 @@ TEST_CASE("package install --from git: the package's repository at a tag, its co
 
 // A runtime of the test's own, run natively by sh, whose [packages] keep a file per package in its volume: in the user
 // volume for the user scope (user_start), in the project's otherwise. `user` false: it has no user scope.
-void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std::string>>& env = {}) {
+void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std::string>>& env = {}, bool versioned = false) {
   const fs::path file = kHome / "src" / "libs.runtime.toml";
   fs::create_directories(file.parent_path());
   std::ofstream(file) << "name = \"libsrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
@@ -1574,7 +1574,9 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                       << "add = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; esac; touch \"$L/{name}\"; '\n"
                          "add_version = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; esac; echo {version} > \"$L/{name}\"; '\n"
                          "remove = 'rm \"$L/{name}\"; '\n"
-                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
+                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n"
+                      // a remove that names the version it was given, so a test sees which one went
+                      << (versioned ? "remove_version = 'rm \"$L/{name}\"; echo {version} > \"$L/removed-{name}-{version}\"; '\n" : "");
   const auto r = cli({"addon", "add", "runtime", file.string()}, {}, env);
   INFO(r.stderr_text);
   REQUIRE(r.ok());
@@ -1590,6 +1592,41 @@ json kind_row(const std::string& kind) {
   for (const auto& k : json::parse(cli({"addon", "kinds", "--json"}).stdout_text))
     if (k["kind"] == kind) return k;
   return json();
+}
+
+// Review of pb#294: a runtime's [packages] add by name or URL, never from a checkout folder: an add-on of its kind from
+// git or a path is skipped (until P8, pb#260), and the rest of the package installs, with --project or without.
+TEST_CASE("a runtime's add-on from git or a path is skipped, and the rest of the package installs", "[cli][package-install]") {
+  const fs::path dir = package_folder("julia-path", kRuntime + "[[addon]]\nkind = \"julia-package\"\nname = \"JuliaTiny\"\nsource = { path = \"kits/kit-a\" }\n");
+  const auto plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}).stdout_text);
+  CHECK(plan["ok"] == true);
+  CHECK(addon(plan, "JuliaTiny")["state"] == "skipped");
+  CHECK_THAT(addon(plan, "JuliaTiny")["why"].get<std::string>(), ContainsSubstring("pb#260"));
+  const fs::path project = kHome / "proj-path";
+  fs::create_directories(project);
+  for (const std::vector<std::string>& where : {std::vector<std::string>{}, {"--project", project.string()}}) {
+    std::vector<std::string> args = {"package", "install", "--from", dir.string()};
+    args.insert(args.end(), where.begin(), where.end());
+    const auto r = cli(args);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK_THAT(r.stdout_text, ContainsSubstring("JuliaTiny skipped"));
+    CHECK(record("tinyrt")["owner"] == "julia-path");
+    CHECK(record("JuliaTiny").is_null());
+    REQUIRE(cli({"package", "remove", "julia-path"}).ok());
+  }
+}
+
+// Review of pb#295: the version an add put in is recorded, and remove takes that version only (natively omc's user scope
+// is the host's own ~/.openmodelica/libraries, where other versions of the library may be the user's own).
+TEST_CASE("addon remove of a runtime's add-on takes the version it recorded, not every version", "[cli][package-install]") {
+  libs_runtime(true, kNative, true);
+  REQUIRE(cli({"addon", "add", "demo-lib", "Foo@2"}, {}, kNative).ok());
+  CHECK(record("Foo")["version"] == "1");  // what the runtime's list says it has
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"removed-Foo-1"});
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
 
 TEST_CASE("a runtime's kind without user scope: its add-on without --project is skipped, never failed", "[cli][package-install]") {

@@ -174,6 +174,9 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     m.native_requires = str(*native, "requires", source, true);
     m.native_entry = entries((*native)["entry"].as_table(), source, "native.entry");
     m.native_host_env = strings(native->get("host_env"), source, "native.host_env");
+    for (const auto& k : m.native_host_env)  // only [env]'s own: another name is a typo, doing nothing
+      if (std::ranges::none_of(m.env, [&](const auto& e) { return e.first == k; }))
+        fail(source, "native.host_env", "\"" + k + "\" is not a variable of [env]");
   }
   if (m.image_ref.empty() && m.native_requires.empty()) fail(source, "image", "a runtime needs an [image] or a [native] recipe");
   if (const auto* p = t["packages"].as_table()) {
