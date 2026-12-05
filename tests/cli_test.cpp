@@ -2711,3 +2711,32 @@ TEST_CASE("the platform reads paperboatlab's index on GitHub (pb#256)", "[cli][i
   CHECK((*first)["name"].value_or(std::string()) == "paperboatlab");
   CHECK((*first)["source"].value_or(std::string()) == "https://github.com/paperboatlab/paperboat-index");
 }
+
+TEST_CASE("toolkits.toml made from the index is toolkits.toml: index_from_toolkits.py, then toolkits_from_index.py (pb#256)", "[cli][index]") {
+  const fs::path idx = kHome / "roundtrip", reg = kHome / "roundtrip-toolkits.toml";
+  fs::remove_all(idx);
+  fs::create_directories(kHome);
+  const std::string src = std::string(PAPERBOAT_SOURCE_DIR) + "/toolkits.toml";
+  fs::copy_file(src, reg, fs::copy_options::overwrite_existing);
+  const auto py = [](std::vector<std::string> a) { return ProcessRunner::run_sync(a, {}, {}, std::chrono::seconds(30)); };
+  REQUIRE(py({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/index_from_toolkits.py", src, idx.string()}).ok());
+  std::ofstream(reg) << "# header\n\n[[toolkits]]\nname = \"base\"\nkind = \"base\"\nrepo = \"r\"\ndescription = \"d\"\n";  // the optional ones come back
+  const auto r = py({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/toolkits_from_index.py", idx.string(), reg.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const auto a = toml::parse_file(src), b = toml::parse_file(reg.string());
+  const auto* ka = a["toolkits"].as_array();
+  const auto* kb = b["toolkits"].as_array();
+  REQUIRE(kb->size() == ka->size());
+  for (size_t i = 1; i < ka->size(); ++i) {  // optional ones; their order, sorted by name when new
+    const auto& x = *ka->get(i)->as_table();
+    const toml::table* y = nullptr;
+    for (const auto& n : *kb)
+      if ((*n.as_table())["name"] == x["name"]) y = n.as_table();
+    REQUIRE(y);
+    std::ostringstream sx, sy;
+    sx << x;
+    sy << *y;
+    CHECK(sx.str() == sy.str());
+  }
+}

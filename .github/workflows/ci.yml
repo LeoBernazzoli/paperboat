@@ -16,6 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: scripts/check_toolkits.py
+      - name: toolkits.toml is what paperboat-index makes (pb#256; for one release, then toolkits.toml goes)
+        run: |
+          git clone -q --depth 1 https://github.com/paperboatlab/paperboat-index "$RUNNER_TEMP/index"
+          scripts/toolkits_from_index.py "$RUNNER_TEMP/index"
+          git diff --exit-code toolkits.toml || { echo "::error::toolkits.toml differs from the index: run scripts/toolkits_from_index.py <paperboat-index>"; exit 1; }
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

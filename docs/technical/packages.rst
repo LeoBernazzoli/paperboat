@@ -354,6 +354,10 @@ Every optional toolkit in ``toolkits.toml`` is a free package. ``scripts/index_f
 commit, its ``blocks`` as ``provides`` and its ``needs`` as dependencies. ``base`` is built into
 Simplicial and is not a package.
 
+The index is the source from now on. For one release ``toolkits.toml`` is still shipped for the
+Simplicial builds that read it, made from the index by ``scripts/toolkits_from_index.py <index>``
+(CI fails when they differ); then it goes.
+
 An index's CI runs ``scripts/check_index.py <index> [--base <rev>]``: every pinned git source must
 still be what its tag points at, and with ``--base`` (a pull request's base) an entry that already
 existed there must be unchanged: a published version is never rewritten, a new version is added.

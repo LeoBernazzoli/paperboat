@@ -1,4 +1,6 @@
-# The toolkit registry, the only one: Simplicial's toolkits. The base one is built into Simplicial; each optional one
+# Made from paperboat-index (github.com/paperboatlab/paperboat-index) by scripts/toolkits_from_index.py: publish a
+# toolkit release there, not here. Kept for one release, for the Simplicial builds that still read it (pb#256).
+# The toolkit registry: Simplicial's toolkits. The base one is built into Simplicial; each optional one
 # is its own repository (simplicial-toolkit-<name>). Simplicial's `toolkit install`, `paperboat toolkit list`, the
 # Launcher and the docs site all read this file.
 # `paperboat toolkit install <name>` builds one as a plugin against Simplicial's SDK, so the toolkit
