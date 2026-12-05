@@ -74,11 +74,17 @@ TUI's menu are this list (:doc:`../user/commands`).
 The toolkit registry: ``toolkits.toml``
 ---------------------------------------
 
-One, this repository's: ``paperboat toolkit list``, the Launcher's Toolkits page, Simplicial's
-``toolkit install`` and Toolkits window, and the docs site (one site per toolkit at
-``/toolkits/<name>/``) all read it. Installed, it is ``share/paperboat/toolkits.toml``; Simplicial
-finds it at ``$PAPERBOAT_DATA_DIR``, else beside the ``paperboat`` it was started by (``$PAPERBOAT_BIN``)
-or on ``PATH``, else in a ``paperboat`` checkout next to its own. One ``[[toolkits]]`` each:
+The toolkits are packages in paperboatlab's index now (pb#256, :doc:`packages`): ``paperboat toolkit
+list`` lists each package with a ``toolkit`` add-on, its newest version's description, repo, needs and
+blocks and every version's pin, and ``toolkits.toml``'s entries for the rest (``base``). Simplicial's
+``toolkit install`` and Toolkits window read ``paperboat toolkit list --json``.
+
+For one release ``toolkits.toml`` is still shipped, made from the index
+(``scripts/toolkits_from_index.py``), for the Simplicial builds that read it. The Launcher's Toolkits page
+and the docs site (one site per toolkit at ``/toolkits/<name>/``) read it too. Installed, it is
+``share/paperboat/toolkits.toml``. Simplicial reads it directly at ``$PAPERBOAT_DATA_DIR`` or when its
+``paperboat`` is older. Otherwise it looks beside the ``paperboat`` it was started by (``$PAPERBOAT_BIN``),
+then on ``PATH``, then in a ``paperboat`` checkout next to its own. One ``[[toolkits]]`` each:
 
 - ``name``, ``repo`` (a suggestion only: any repository or folder installs), ``description``
 - ``kind``: ``base`` (built into Simplicial, every station has it) or ``optional``

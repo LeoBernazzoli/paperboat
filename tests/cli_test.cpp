@@ -34,7 +34,12 @@ ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std:
   args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
   env.insert(env.end(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()},
                           {"PAPERBOAT_LAUNCHER_SOCKET", ""}});  // never a running Launcher's (a test's own, given first, wins)
-  if (!data.empty()) env.emplace_back("PAPERBOAT_DATA_DIR", data.string());
+  // by default no platform index: the shipped indexes.toml is paperboatlab's on GitHub, never read by a test (the
+  // other data files aren't in this folder, so they're the build's)
+  const fs::path no_indexes = kHome / "no-indexes";  // made each time: tests remove kHome
+  fs::create_directories(no_indexes);
+  if (!fs::exists(no_indexes / "indexes.toml")) std::ofstream(no_indexes / "indexes.toml") << "";
+  env.emplace_back("PAPERBOAT_DATA_DIR", (data.empty() ? no_indexes : data).string());
   return ProcessRunner::run_sync(args, cwd, env, std::chrono::seconds(30));
 }
 
@@ -2698,4 +2703,73 @@ TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a pub
   std::ofstream(kHome / "platform-indexes.toml") << "[[index]]\nname = \"check\"\nsource = \"x\"\nkey = \"" << pub.substr(0, pub.find(' ', 12)) << "\"\n";
   r = check({"--platform", (kHome / "platform-indexes.toml").string()});
   CHECK(r.ok());
+}
+
+TEST_CASE("the platform reads paperboatlab's index on GitHub (pb#256)", "[cli][index]") {
+  const auto t = toml::parse_file(std::string(PAPERBOAT_SOURCE_DIR) + "/indexes.toml");
+  const auto* first = t["index"].as_array()->get(0)->as_table();
+  CHECK((*first)["name"].value_or(std::string()) == "paperboatlab");
+  CHECK((*first)["source"].value_or(std::string()) == "https://github.com/paperboatlab/paperboat-index");
+}
+
+TEST_CASE("toolkits.toml made from the index is toolkits.toml: index_from_toolkits.py, then toolkits_from_index.py (pb#256)", "[cli][index]") {
+  const fs::path idx = kHome / "roundtrip", reg = kHome / "roundtrip-toolkits.toml";
+  fs::remove_all(idx);
+  fs::create_directories(kHome);
+  const std::string src = std::string(PAPERBOAT_SOURCE_DIR) + "/toolkits.toml";
+  fs::copy_file(src, reg, fs::copy_options::overwrite_existing);
+  const auto py = [](std::vector<std::string> a) { return ProcessRunner::run_sync(a, {}, {}, std::chrono::seconds(30)); };
+  REQUIRE(py({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/index_from_toolkits.py", src, idx.string()}).ok());
+  std::ofstream(reg) << "# header\n\n[[toolkits]]\nname = \"base\"\nkind = \"base\"\nrepo = \"r\"\ndescription = \"d\"\n";  // the optional ones come back
+  const auto r = py({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/toolkits_from_index.py", idx.string(), reg.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const auto a = toml::parse_file(src), b = toml::parse_file(reg.string());
+  const auto* ka = a["toolkits"].as_array();
+  const auto* kb = b["toolkits"].as_array();
+  REQUIRE(kb->size() == ka->size());
+  for (size_t i = 1; i < ka->size(); ++i) {  // optional ones; their order, sorted by name when new
+    const auto& x = *ka->get(i)->as_table();
+    const toml::table* y = nullptr;
+    for (const auto& n : *kb)
+      if ((*n.as_table())["name"] == x["name"]) y = n.as_table();
+    REQUIRE(y);
+    std::ostringstream sx, sy;
+    sx << x;
+    sy << *y;
+    CHECK(sx.str() == sy.str());
+  }
+}
+
+TEST_CASE("toolkit list: the index's toolkit packages over toolkits.toml, with needs, blocks and pins: what Simplicial reads (pb#256)", "[cli][index]") {
+  const fs::path idx = kHome / "kit-index";
+  fs::remove_all(idx);
+  fs::create_directories(idx / "packages" / "control");
+  fs::create_directories(idx / "packages" / "newkit");
+  std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"kits\"\n";
+  const auto entry = [&](const std::string& name, const std::string& v, const std::string& provides, const std::string& deps) {
+    std::ofstream(idx / "packages" / name / (v + ".toml"))
+        << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << v << "\"\ndescription = \"" << name << " " << v
+        << "\"\nrepo = \"https://example.org/" << name << ".git\"\n" << deps << "[[addon]]\nkind = \"toolkit\"\nname = \"" << name
+        << "\"\nsource = { git = \"https://example.org/" << name << ".git\", tag = \"v" << v << "\", commit = \"" << std::string(40, v[0])
+        << "\" }\nprovides = [" << provides << "]\n";
+  };
+  entry("control", "8.0.0", "\"old\"", "");
+  entry("control", "9.0.0", "\"pid\", \"lqr\"", "[dependencies]\noptimization = \"*\"\n");
+  entry("newkit", "1.0.0", "\"thing\"", "");
+  REQUIRE(cli({"index", "add", "kits", idx.string()}).ok());
+  const auto t = json::parse(cli({"toolkit", "list", "--json"}).stdout_text);
+  cli({"index", "remove", "kits"});
+  std::map<std::string, json> by;
+  for (const auto& k : t) by[k["name"]] = k;
+  REQUIRE(t.size() == 6);
+  CHECK(t[0]["name"] == "base");  // toolkits.toml's order, the index's new ones after
+  CHECK(t[5]["name"] == "newkit");
+  CHECK(by["control"]["description"] == "control 9.0.0");
+  CHECK(by["control"]["blocks"] == json{"pid", "lqr"});
+  CHECK(by["control"]["needs"] == json{"optimization"});
+  CHECK(by["control"]["commits"] == json{{"v8.0.0", std::string(40, '8')}, {"v9.0.0", std::string(40, '9')}});
+  CHECK(by["newkit"]["kind"] == "optional");
+  CHECK(by["opencv"]["commits"].size() > 0);  // not in this index: toolkits.toml's, pins and all
+  CHECK(by["opencv"]["blocks"].size() > 0);
 }

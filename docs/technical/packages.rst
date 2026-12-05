@@ -316,8 +316,9 @@ Two lists are read together:
 - the platform's, ``indexes.toml`` beside ``apps.toml``;
 - yours, ``<PAPERBOAT_HOME>/indexes.toml`` (``index add`` and ``index remove``).
 
-paperboatlab's own index is one entry in the platform's list once its home is decided (pb#256), and
-there is none by default until then. A folder is read where it is. A git repository is cloned into
+paperboatlab's own index is the platform's one entry: the repository
+`paperboatlab/paperboat-index <https://github.com/paperboatlab/paperboat-index>`_ (its README has the
+format and how to publish a version; its CI checks every pull request and signs ``main``). A folder is read where it is. A git repository is cloned into
 ``<PAPERBOAT_HOME>/cache/indexes/<name>`` and fetched again when the copy is an hour old, or by
 ``index update``. When the fetch fails (offline), the last copy is used and said, with the time it
 was fetched ("offline: using the cache from …"), and the network isn't tried again for 10 minutes. An
@@ -352,6 +353,10 @@ Every optional toolkit in ``toolkits.toml`` is a free package. ``scripts/index_f
 <toolkits.toml> <folder>`` writes one entry per pinned release tag: a ``toolkit`` add-on at that
 commit, its ``blocks`` as ``provides`` and its ``needs`` as dependencies. ``base`` is built into
 Simplicial and is not a package.
+
+The index is the source from now on. For one release ``toolkits.toml`` is still shipped for the
+Simplicial builds that read it, made from the index by ``scripts/toolkits_from_index.py <index>``
+(CI fails when they differ); then it goes.
 
 An index's CI runs ``scripts/check_index.py <index> [--base <rev>]``: every pinned git source must
 still be what its tag points at, and with ``--base`` (a pull request's base) an entry that already
