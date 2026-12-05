@@ -1449,6 +1449,29 @@ bool safe_name(const std::string& s) {
   });
 }
 
+std::string tail_of(const std::string& out) { return out.size() > 1500 ? out.substr(out.size() - 1500) : out; }
+
+// The RFC's check (§7; the owner, 2026-12-05): what goes in for every folder is added to a scratch copy first (the
+// runtime's user_check), all of a package's together, so a conflict refuses them all and changes nothing.
+void check_for_every_folder(Args& a, const Manifest& m, const std::vector<PackageAdd>& adds) {
+  const auto check = check_command(*m.packages, adds);
+  if (!check || adds.empty()) return;
+  std::string names;
+  for (const auto& x : adds) names += (names.empty() ? "" : ", ") + x.name;
+  if (!a.json_out) std::cerr << "checking " << names << " against what every folder has (" << m.name << ")…\n";
+  json args = {{"runtime", m.name}, {"command", check->first}, {"policy", check->second}, {"scope", "user"}};
+  if (a.has("--backend")) args["backend"] = a.get("--backend");
+  const auto [code, out] = run_in(a, args);
+  if (code == 0) return;
+  std::string why;  // the runtime's own words where it gives them (CONFLICT lines), else the end of its output
+  std::istringstream in(out);
+  for (std::string line; std::getline(in, line);)
+    if (line.starts_with("CONFLICT ")) why += line.substr(9) + "\n";
+  throw Failure(names + " can't go in for every folder: it conflicts with what every folder has, or can't be resolved; nothing was changed:\n" +
+                    (why.empty() ? tail_of(out) : why),
+                1);
+}
+
 // Without --project: the user scope (pb#257), once for every folder, where the runtime has one.
 int packages(Args& a, const std::string& op) {
   const std::string runtime = a.arg(0);
@@ -1470,6 +1493,7 @@ int packages(Args& a, const std::string& op) {
     std::tie(name, version) = spec(a.arg(1));
     if (!safe_name(name) || (!version.empty() && !safe_name(version))) throw Failure("which package? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   }
+  if (user && op == "add" && !a.has("checked")) check_for_every_folder(a, m, {{name, version, url}});
   const auto [cmd, policy] = package_command(pk, op, name, version, url, user);
   const std::string where = user ? "every folder" : project.string();
   if (!a.json_out && op != "list")
@@ -1480,8 +1504,8 @@ int packages(Args& a, const std::string& op) {
   else args["project"] = project.string();
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   const auto [code, out] = run_in(a, args);
-  if (code != 0) throw Failure("paperboat " + a.cmd->name + " failed (exit " + std::to_string(code) + "):\n" + (out.size() > 1500 ? out.substr(out.size() - 1500) : out));
-  json pkgs = json::array();
+  if (code != 0) throw Failure("paperboat " + a.cmd->name + " failed (exit " + std::to_string(code) + "):\n" + tail_of(out));
+  json pkgs = json::array(), shadowed = json::array();
   std::istringstream in(out);
   for (std::string line; std::getline(in, line);)
     if (line.starts_with("PKG ")) {
@@ -1489,11 +1513,22 @@ int packages(Args& a, const std::string& op) {
       std::string n, v;
       l >> n >> v;
       pkgs.push_back({{"name", n}, {"version", v}});
+    } else if (line.starts_with("SHADOW ")) {  // the project's version of what every folder has too: the project's wins here
+      std::istringstream l(line.substr(7));
+      std::string n, pv, uv;
+      l >> n >> pv >> uv;
+      shadowed.push_back({{"name", n}, {"project", pv}, {"user", uv}});
     }
   const std::string note = op == "add" ? pk.note : "";
   if (a.json_out)
-    return print_json({{"runtime", runtime}, {"project", project.string()}, {"scope", user ? "user" : "project"}, {"packages", pkgs}, {"note", note}}), 0;
+    return print_json({{"runtime", runtime}, {"project", project.string()}, {"scope", user ? "user" : "project"}, {"packages", pkgs},
+                       {"shadowed", shadowed}, {"note", note}}),
+           0;
   if (!note.empty()) std::cerr << note << "\n";
+  for (const auto& s : shadowed)
+    std::cerr << "in " << project.string() << ", the project's " << s["name"].get<std::string>() << " " << s["project"].get<std::string>()
+              << " wins over " << s["user"].get<std::string>() << ", which every folder has; if a package for every folder fails to load here, "
+              << "add it to the project too\n";
   if (pkgs.empty()) return std::cout << (user ? "No packages for every folder.\n" : "No packages in " + project.string() + ".\n"), 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& p : pkgs) rows.push_back({p["name"], p["version"]});
@@ -2790,6 +2825,20 @@ int package_install(Args& a) {
                     2);
   }
 
+  // what goes in for every folder, checked together on a scratch copy per runtime before anything is applied (§7)
+  std::map<std::string, std::vector<PackageAdd>> for_everyone;
+  if (project.empty()) {
+    const auto kinds = declared_kinds();
+    for (std::size_t i = 0; i < p.addons.size(); ++i) {
+      const Addon& x = p.addons[i];
+      if (plan["addons"][i]["state"] != "install" || x.source.type != "registry") continue;  // a git or path source isn't one a runtime adds
+      for (const auto& k : kinds)
+        if (k.kind == x.kind && !k.runtime.empty() && k.scope == "user") for_everyone[k.runtime].push_back({x.name, x.source.version, false});
+    }
+    StdoutToStderr quiet;
+    for (const auto& [runtime, adds] : for_everyone) check_for_every_folder(a, with_packages(runtime), adds);
+  }
+
   struct Done {
     std::string kind, name, where, source, commit;
   };
@@ -2847,6 +2896,7 @@ int package_install(Args& a) {
         sub.json_out = false;
         if (in_project) sub.opt["--project"] = project;
         else sub.opt.erase("--project");
+        if (!for_everyone.empty()) sub.opt["checked"] = "1";  // checked above, with the package's others
         if (const int code = addon_add(sub); code != 0) throw Failure(x.kind + " " + x.name + " failed (exit " + std::to_string(code) + ")", code);
         {  // the package's until the end, never yours, even if this is cut short here
           State m = load_all();

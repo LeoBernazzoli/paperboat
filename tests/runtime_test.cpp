@@ -848,6 +848,61 @@ TEST_CASE("julia: a package added for every folder loads in every folder's sessi
   }
 }
 
+// The RFC's check (§7; the owner, 2026-12-05): a package for every folder whose dependency can't be had beside what
+// @paperboat has is refused by Pkg's resolver on a scratch copy, and @paperboat stays as it was. A project with its own
+// version of something @paperboat has wins in its folder, and the add says so.
+TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a project's own version is said (pb#257)", "[runtime]") {
+  if (!usable("julia", "podman")) SKIP("julia on podman is not available here");
+  Daemon d;
+  d.start();
+  const fs::path depot = d.state / "deps" / "julia-1-11" / "shared";
+  const auto repo = [&](const fs::path& dir, const std::string& project, const std::string& code) {
+    fs::create_directories(dir / "src");
+    std::ofstream(dir / "Project.toml") << project;
+    std::ofstream(dir / "src" / (dir.filename().string() + ".jl")) << code;
+    for (std::vector<std::string> args : {std::vector<std::string>{"init", "-q"}, {"add", "."}, {"commit", "-q", "-m", "x"}}) {
+      args.insert(args.begin(), {"git", "-C", dir.string(), "-c", "user.name=t", "-c", "user.email=t@t"});
+      REQUIRE(ProcessRunner::run_sync(args, {}, {}, 30s).ok());
+    }
+  };
+  const std::string dep_uuid = "a1b2c3d4-0000-4000-8000-000000000257";
+  repo(depot / "src" / "PbDep", "name = \"PbDep\"\nuuid = \"" + dep_uuid + "\"\nversion = \"1.0.0\"\n", "module PbDep\nv() = 1\nend\n");
+  repo(depot / "src" / "PbNeedsTwo",
+       "name = \"PbNeedsTwo\"\nuuid = \"a1b2c3d4-0000-4000-8000-000000000258\"\nversion = \"0.1.0\"\n[deps]\nPbDep = \"" + dep_uuid + "\"\n[compat]\nPbDep = \"2\"\n",
+       "module PbNeedsTwo\nusing PbDep\nend\n");
+  const auto paperboat = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
+    args.insert(args.end(), {"--backend", "podman", "--socket", d.socket.string()});
+    return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+  };
+  auto r = paperboat({"addon", "add", "julia-package", "file:///work/deps/src/PbDep", "--name", "PbDep"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const fs::path env = depot / "environments" / "paperboat";
+  std::stringstream before;
+  before << std::ifstream(env / "Manifest.toml").rdbuf();
+  r = paperboat({"addon", "add", "julia-package", "file:///work/deps/src/PbNeedsTwo", "--name", "PbNeedsTwo"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("nothing was changed"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("PbDep"));
+  std::stringstream after;
+  after << std::ifstream(env / "Manifest.toml").rdbuf();
+  CHECK(after.str() == before.str());  // @paperboat as it was
+
+  // a project with its own PbDep, 1.1.0: it wins there, and the add says so
+  const fs::path project = d.root / "proj";
+  repo(project / "PbDep", "name = \"PbDep\"\nuuid = \"" + dep_uuid + "\"\nversion = \"1.1.0\"\n", "module PbDep\nv() = 11\nend\n");
+  r = paperboat({"addon", "add", "julia-package", "file:///work/project/PbDep", "--name", "PbDep", "--project", project.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("the project's PbDep 1.1.0 wins over 1.0.0"));
+  auto control = d.client();
+  const json l = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", "podman"}, {"project", project.string()}});
+  RuntimeClient rt(l["ipc"].get<std::string>(), std::chrono::seconds(180));
+  CHECK(text(rt.request("eval", {{"code", "using PbDep; PbDep.v()"}})) == "11");  // the project's
+}
+
 // pb#111 review: each daemon's lease sockets are its own, even with another daemon's socket in the same folder.
 TEST_CASE("two daemons with sockets in one folder keep their leases' sockets apart", "[runtime]") {
   const auto runtime = GENERATE(from_range(sessions()));

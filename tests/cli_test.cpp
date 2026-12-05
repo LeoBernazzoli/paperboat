@@ -1562,11 +1562,18 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
   const fs::path file = kHome / "src" / "libs.runtime.toml";
   fs::create_directories(file.parent_path());
   std::ofstream(file) << "name = \"libsrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
-                         "[native]\nrequires = \"sh\"\n"
+                         "[native]\nrequires = \"sh\"\n[env]\nUL = \"/work/user/libs\"\n"
                          "[packages]\nkind = \"demo-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
                          "start = 'L=\"$PAPERBOAT_DEPS/libs\"; mkdir -p \"$L\"; '\n"
-                      << (user ? "user_start = 'L=\"$PAPERBOAT_DEPS/libs\"; mkdir -p \"$L\"; '\n" : "")
-                      << "add = 'touch \"$L/{name}\"; '\nadd_version = 'echo {version} > \"$L/{name}\"; '\nremove = 'rm \"$L/{name}\"; '\n"
+                      << (user ? "user_start = 'L=\"$PAPERBOAT_DEPS/libs\"; mkdir -p \"$L\"; '\n"
+                                 // the check: the adds on a scratch copy; a name starting Bad conflicts, as a resolver would say
+                                 "user_check = 'S=$(mktemp -d); cp -R \"$L/.\" \"$S\"; L=$S; '\n"
+                                 // a project's library whose version differs from the user's of that name
+                                 "shadows = 'for f in \"$L\"/*; do [ -f \"$f\" ] || continue; n=${f##*/}; [ -f \"$UL/$n\" ] && [ \"$(cat \"$f\")\" != \"$(cat \"$UL/$n\")\" ] && echo \"SHADOW $n $(cat \"$f\") $(cat \"$UL/$n\")\"; done; '\n"
+                               : "")
+                      << "add = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; esac; touch \"$L/{name}\"; '\n"
+                         "add_version = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; esac; echo {version} > \"$L/{name}\"; '\n"
+                         "remove = 'rm \"$L/{name}\"; '\n"
                          "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
   const auto r = cli({"addon", "add", "runtime", file.string()}, {}, env);
   INFO(r.stderr_text);
@@ -1662,6 +1669,50 @@ TEST_CASE("a runtime's kind goes to the user scope without --project, once for e
   REQUIRE(cli({"package", "remove", "lib-bits"}, {}, kNative).ok());
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());
 
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
+// The RFC's check (§7; the owner, 2026-12-05): what goes in for every folder is added to a scratch copy first, so a
+// conflict refuses the whole add, or a package's every add-on, and changes nothing. A project's own version of a
+// library the user also has wins in that folder, and is said.
+TEST_CASE("for every folder, the adds are checked on a scratch copy first; a conflict changes nothing (pb#257)", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  REQUIRE(cli({"addon", "add", "demo-lib", "Foo@2"}, {}, kNative).ok());
+  auto r = cli({"addon", "add", "demo-lib", "BadOne"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("Unsatisfiable requirements detected for BadOne"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("nothing was changed"));
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});
+  CHECK(record("BadOne").is_null());
+
+  // a package: its add-ons checked together before any goes in
+  const fs::path dir = package_folder("lib-clash", "[[addon]]\nkind = \"demo-lib\"\nname = \"Good\"\nsource = { registry = \"Demo\", version = \"1\" }\n"
+                                                   "[[addon]]\nkind = \"demo-lib\"\nname = \"BadTwo\"\nsource = { registry = \"Demo\", version = \"1\" }\n");
+  r = cli({"package", "install", "--from", dir.string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("BadTwo"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("nothing was changed"));
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});
+  CHECK(packages_installed().empty());
+
+  // a project with its own Foo: it wins there, and Paperboat says so
+  const fs::path project = kHome / "proj-shadow";
+  fs::create_directories(project);
+  r = cli({"addon", "add", "demo-lib", "Foo@1", "--project", project.string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("Foo 1"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("wins"));
+  const auto listed = json::parse(cli({"package", "list", "libsrt", "--project", project.string(), "--json"}, {}, kNative).stdout_text);
+  REQUIRE(listed["shadowed"].size() == 1);
+  CHECK(listed["shadowed"][0] == json{{"name", "Foo"}, {"project", "1"}, {"user", "2"}});
+  CHECK(json::parse(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text)["shadowed"].empty());
+
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Foo", "--project", project.string()}, {}, kNative).ok());
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }

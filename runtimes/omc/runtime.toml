@@ -35,6 +35,8 @@ kind           = "modelica-library"  # the add-on kind this runtime installs for
 registry       = "OpenModelica index"
 run            = ["sh", "-c", "{script}"]
 start          = '''L="$HOME/.openmodelica/libraries"; '''
+# a project's library at another version than the user's: the project's wins in its folder (it comes first); said
+shadows        = '''U=/work/user/.openmodelica/libraries; [ -d "$L" ] && [ -d "$U" ] && for d in "$L"/*/; do [ -d "$d" ] || continue; d=${d%/}; d=${d##*/}; n=${d%% *}; for e in "$U/$n "*/; do [ -d "$e" ] || continue; e=${e%/}; e=${e##*/}; [ "$e" = "$d" ] || echo "SHADOW $n ${d#* } ${e#* }"; done; done; '''
 user_start     = '''L="$HOME/.openmodelica/libraries"; '''  # for every folder: HOME is the user volume in a user-scope lease
 add            = '''printf '%s\n' 'if not installPackage({name}, "", exactMatch=false) then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; '''
 add_version    = '''printf '%s\n' 'if not installPackage({name}, "{version}", exactMatch=true) then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; '''

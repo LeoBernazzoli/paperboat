@@ -375,7 +375,9 @@ TEST_CASE("each shipped runtime's [packages] runs what the CLI ran before, byte 
              {"remove", "Pkg_1", "1.2.3", false}, {"add", "https://example.org/x/Tiny.jl.git", "", true}}) {
       if (url && std::string(lang) != "julia") continue;  // only Pkg adds from a URL
       INFO(lang << " " << op << " " << name << "@" << version);
-      const auto [cmd, policy] = package_command(*m->packages, op, name, version, url);
+      Packages without = *m->packages;  // what a project shadows (pb#257) is said after the op: the rest is as before
+      without.scripts.erase("shadows");
+      const auto [cmd, policy] = package_command(without, op, name, version, url);
       const auto [cmd0, policy0] = before(lang, op, name, version, url);
       CHECK(cmd == cmd0);
       CHECK(policy == policy0);
@@ -406,6 +408,37 @@ TEST_CASE("[packages] user_start: the user scope's scripts, the project's parts 
   REQUIRE(julia.packages->user());
   CHECK(julia.packages->scripts.at("user_start").find(R"(Pkg.activate("paperboat"; shared=true)") != std::string::npos);
   CHECK(std::ranges::find(julia.env, std::pair<std::string, std::string>{"JULIA_LOAD_PATH", "@:@paperboat:@stdlib"}) != julia.env.end());
+}
+
+// The RFC's check (§7, the owner 2026-12-05): before anything goes into the user scope, the adds run on a scratch copy
+// (user_check switches to it), so a conflict changes nothing. A project's add-ons that differ from the user's are said
+// (shadows: SHADOW <name> <project's> <user's> lines), as the project wins in its folder.
+TEST_CASE("[packages] user_check and shadows: the adds on a scratch copy first; what a project shadows", "[manifest]") {
+  const std::string base = std::string(kMinimal) + "[packages]\nrun = ['sh', '-c', '{script}']\nstart = 'P; '\nuser_start = 'U; '\n"
+                                                   "add = 'add {name}; '\nadd_version = 'addv {name} {version}; '\nremove = 'rm {name}; '\nlist = 'ls'\n";
+  const Manifest none = parse_manifest(base);
+  CHECK_FALSE(check_command(*none.packages, {{"X", "", false}}));  // nothing to check with
+  CHECK(package_command(*none.packages, "list", "", "", false).first.back() == "P; ls");
+  const Manifest m = parse_manifest(base + "user_check = 'SCRATCH; '\nshadows = 'SH; '\n");
+  const auto check = check_command(*m.packages, {{"X", "", false}, {"Y", "1.2", false}});
+  REQUIRE(check);
+  CHECK(check->first == std::vector<std::string>{"sh", "-c", "U; SCRATCH; add X; addv Y 1.2; "});
+  CHECK(check->second == nlohmann::json{{"network", true}});
+  // a project's ops say what it shadows (before the list, which may exit); the user scope's don't
+  CHECK(package_command(*m.packages, "add", "X", "", false).first.back() == "P; add X; SH; ls");
+  CHECK(package_command(*m.packages, "list", "", "", false).first.back() == "P; SH; ls");
+  CHECK(package_command(*m.packages, "add", "X", "", false, true).first.back() == "U; add X; ls");
+  CHECK_THROWS_WITH(parse_manifest(std::string(kMinimal) + "[packages]\nrun = ['sh']\nadd = 'a'\nremove = 'r'\nlist = 'l'\nuser_check = 'x'\n"),
+                    ContainsSubstring("packages.user_start"));
+  // the shipped ones: Julia resolves on a copy of @paperboat; both say what a project shadows
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  const auto& julia = *c.resolve("julia")->packages;
+  CHECK(julia.scripts.at("user_check").find("mktempdir()") != std::string::npos);
+  CHECK(julia.scripts.at("user_check_end").find("CONFLICT") != std::string::npos);  // Pkg's words, not its stack
+  CHECK(check_command(*parse_manifest(base + "user_check = 'S; '\nuser_check_end = 'E'\n").packages, {{"X", "", false}})->first.back() == "U; S; add X; E");
+  CHECK(julia.scripts.contains("shadows"));
+  CHECK(c.resolve("omc")->packages->scripts.contains("shadows"));
 }
 
 TEST_CASE("[deps] shared: one package volume for every project; off by default", "[manifest]") {
