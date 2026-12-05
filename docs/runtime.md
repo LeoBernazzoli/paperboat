@@ -108,6 +108,11 @@ folder) reads the shared volume and never writes it: what it adds goes to a volu
 `JULIA_DEPOT_PATH`. `paperboat runtime prune` removes the volumes each folder had before Julia's were shared, and
 never the shared one: to reclaim what no project uses any more, run `import Pkg; Pkg.gc()` in a Julia session.
 
+**Packages for every folder** (pb#257): `paperboat addon add julia-package <name>` with no `--project` adds it
+to `@paperboat`, a stacked environment in the shared depot (`environments/paperboat`), once. Julia's
+`JULIA_LOAD_PATH` is `@:@paperboat:@stdlib`, so a session in any folder loads it with `using`, after the
+project's own environment, which wins. An example reads it from the shared volume like the rest.
+
 **The user volume** (pb#257) holds what is installed once for every folder. A lease acquired with
 `scope = "user"` (exec, no project) has it as its deps volume, writable: only the package scripts run there. For
 a `[deps] shared` runtime (Julia) it is the shared volume itself; any other runtime (omc) has a `user` volume of

@@ -984,12 +984,13 @@ TEST_CASE("package info --from reads a package's manifest", "[cli][package]") {
 }
 
 TEST_CASE("package install --dry-run: each add-on goes to whoever declares its kind, or waits", "[cli][package]") {
-  // no app takes toolkits: that add-on waits; the julia runtime declares julia-package in its runtime.toml, and a
-  // runtime's kind goes into a project (pb#255: skipped without --project)
+  // no app takes toolkits: that add-on waits; the julia runtime declares julia-package in its runtime.toml, for every
+  // folder (@paperboat, pb#257) or, with --project, into that project
   auto j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
   CHECK(j["ok"] == true);
   CHECK(j["dry_run"] == true);
-  CHECK(addon(j, "JulixOptim")["state"] == "skipped");
+  CHECK(addon(j, "JulixOptim")["state"] == "install");
+  CHECK_THAT(addon(j, "JulixOptim")["why"].get<std::string>(), ContainsSubstring("every folder"));
   CHECK(addon(j, "JulixOptim")["handler"]["by"] == "runtime julia");
   j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json", "--project", kHome.string()}).stdout_text);
   CHECK(addon(j, "JulixOptim")["state"] == "install");
@@ -1116,7 +1117,7 @@ TEST_CASE("addon kinds: every declared kind, who handles it and its scope", "[cl
   CHECK(find("app")["by"] == "paperboat");
   CHECK(find("runtime")["by"] == "paperboat");
   CHECK(find("julia-package")["by"] == "runtime julia");
-  CHECK(find("julia-package")["scope"] == "project");
+  CHECK(find("julia-package")["scope"] == "user");  // @paperboat (pb#257)
   CHECK(find("demo-kit")["by"] == "app demo");
   CHECK(find("demo-kit")["label"] == "Demo kits");
   CHECK(find("demo-kit")["scope"] == "user");
@@ -1263,10 +1264,7 @@ TEST_CASE("addon add: where each kind's add-on can't go, it says why and records
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("no installed app or runtime takes demo-kit"));
   CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat addon kinds"));
-  // a runtime's kind is per project
-  r = cli({"addon", "add", "julia-package", "Plots"});
-  CHECK(r.exit_code == 2);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("--project"));
+  // a runtime's kind with no user scope is per project: "a runtime's kind without user scope" below
   // the handler failing: its exit code, nothing recorded
   handler_app("demo-kit");
   std::ofstream(kHome / "apps" / "demo" / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\ninstall = [\"kit\", \"fail\"]\n";
@@ -1558,14 +1556,114 @@ TEST_CASE("package install --from git: the package's repository at a tag, its co
   remove_app("demo");
 }
 
-TEST_CASE("package install: a runtime's add-on without --project is skipped, never failed", "[cli][package-install]") {
-  const fs::path dir = package_folder("julia-bits", "[[addon]]\nkind = \"julia-package\"\nname = \"Example\"\nsource = { registry = \"General\", version = \"0.5.4\" }\n");
-  const auto r = cli({"package", "install", "--from", dir.string()});
+// A runtime of the test's own, run natively by sh, whose [packages] keep a file per package in its volume: in the user
+// volume for the user scope (user_start), in the project's otherwise. `user` false: it has no user scope.
+void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std::string>>& env = {}) {
+  const fs::path file = kHome / "src" / "libs.runtime.toml";
+  fs::create_directories(file.parent_path());
+  std::ofstream(file) << "name = \"libsrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \"sh\"\n"
+                         "[packages]\nkind = \"demo-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                         "start = 'L=\"$PAPERBOAT_DEPS/libs\"; mkdir -p \"$L\"; '\n"
+                      << (user ? "user_start = 'L=\"$PAPERBOAT_DEPS/libs\"; mkdir -p \"$L\"; '\n" : "")
+                      << "add = 'touch \"$L/{name}\"; '\nadd_version = 'echo {version} > \"$L/{name}\"; '\nremove = 'rm \"$L/{name}\"; '\n"
+                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
+  const auto r = cli({"addon", "add", "runtime", file.string()}, {}, env);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+}
+const std::vector<std::pair<std::string, std::string>> kNative = {{"PAPERBOAT_BACKENDS", "native"}};
+std::vector<std::string> names_in(const std::string& out) {
+  const json j = json::parse(out);  // kept: a range over a temporary's member dangles
+  std::vector<std::string> n;
+  for (const auto& p : j["packages"]) n.push_back(p["name"]);
+  return n;
+}
+json kind_row(const std::string& kind) {
+  for (const auto& k : json::parse(cli({"addon", "kinds", "--json"}).stdout_text))
+    if (k["kind"] == kind) return k;
+  return json();
+}
+
+TEST_CASE("a runtime's kind without user scope: its add-on without --project is skipped, never failed", "[cli][package-install]") {
+  libs_runtime(false);
+  CHECK(kind_row("demo-lib")["scope"] == "project");
+  const fs::path dir = package_folder("lib-bits", "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Demo\", version = \"1\" }\n");
+  auto r = cli({"package", "install", "--from", dir.string()});
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   CHECK_THAT(r.stdout_text, ContainsSubstring("--project"));
-  CHECK(addons().empty());
-  REQUIRE(cli({"package", "remove", "julia-bits"}).ok());
+  CHECK(addons("demo-lib").empty());
+  REQUIRE(cli({"package", "remove", "lib-bits"}).ok());
+  r = cli({"addon", "add", "demo-lib", "Foo"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("--project"));
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
+// User scope (pb#257): a runtime whose [packages] has user_start installs once for every folder, through a user-scope
+// lease, when no --project is given; --project still puts it in that project alone.
+TEST_CASE("a runtime's kind goes to the user scope without --project, once for every folder (pb#257)", "[cli][package-install]") {
+  libs_runtime();
+  const fs::path project = kHome / "proj";
+  fs::create_directories(project);
+  CHECK(kind_row("demo-lib")["scope"] == "user");
+  CHECK(kind_row("julia-package")["scope"] == "user");  // the shipped julia runtime has @paperboat
+
+  auto r = cli({"addon", "add", "demo-lib", "Foo"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("every folder"));
+  CHECK(record("Foo")["project"] == "");
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});
+  CHECK(names_in(cli({"package", "list", "libsrt", "--project", project.string(), "--json"}, {}, kNative).stdout_text).empty());  // the project's own
+
+  // --project: that folder alone, as before
+  REQUIRE(cli({"addon", "add", "demo-lib", "Bar", "--project", project.string()}, {}, kNative).ok());
+  CHECK(names_in(cli({"package", "list", "libsrt", "--project", project.string(), "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Bar"});
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Bar", "--project", project.string()}, {}, kNative).ok());
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());
+  CHECK(addons("demo-lib").empty());
+
+  // the old words with no --project: the user scope too
+  r = cli({"package", "add", "libsrt", "Baz"}, {}, kNative);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat addon add demo-lib Baz"));
+  CHECK(record("Baz")["project"] == "");
+  REQUIRE(cli({"package", "remove", "libsrt", "Baz"}, {}, kNative).ok());
+  CHECK(addons("demo-lib").empty());
+
+  // a package's add-on of that kind: installed for every folder, the package's, removed with it
+  const fs::path dir = package_folder("lib-bits", "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Demo\", version = \"1\" }\n");
+  const auto plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}).stdout_text);
+  CHECK(plan["addons"][0]["state"] == "install");
+  r = cli({"package", "install", "--from", dir.string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(record("Foo")["owner"] == "lib-bits");
+  CHECK(record("Foo")["project"] == "");
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});
+  REQUIRE(cli({"package", "remove", "lib-bits"}, {}, kNative).ok());
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());
+  CHECK(addons("demo-lib").empty());
+
+  // installed before the runtime that takes its kind: it waits, then goes in for every folder when the runtime comes
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+  r = cli({"package", "install", "--from", dir.string()});
+  REQUIRE(r.ok());
+  CHECK(record("Foo")["state"] == "pending");
+  libs_runtime(true, kNative);
+  CHECK(record("Foo")["state"] != "pending");
+  CHECK(record("Foo")["owner"] == "lib-bits");
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});
+  REQUIRE(cli({"package", "remove", "lib-bits"}, {}, kNative).ok());
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());
+
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
 
 TEST_CASE("an add-on waiting for its kind installs when an app that takes it is installed", "[cli][package-install]") {
@@ -2030,9 +2128,10 @@ TEST_CASE("package update keeps a package's project add-ons in their project", "
   const fs::path project = kHome / "proj";
   fs::create_directories(project);
   // recorded as installed in the project (a runtime's install needs paperboatd; the record is what update reads)
-  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
   {
-    std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)
+    fs::create_directories(kHome / "packages");
+    std::ofstream(kHome / "packages" / "installed.toml")
+        << "[[package]]\nname = 'upproj'\nversion = '1.0.0'\nsource = '" << dir.string() << "'\ninstalled = '2026-12-05T00:00:00Z'\n"
         << "\n[[addon]]\nkind = 'julia-package'\nname = 'Example'\nowner = 'upproj'\nowners = ['upproj']\nby = 'runtime julia'\nsource = 'General Example@0.5.4'\n"
            "project = '" << project.string() << "'\n";
   }

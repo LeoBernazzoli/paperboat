@@ -142,7 +142,12 @@ the catalog). From the Julia one:
   (``add``, ``add_version`` when a version is given, ``add_url`` for a URL, which only a runtime with it
   accepts, ``remove``, ``remove_version``) + ``list``, with ``{name}`` and ``{version}`` filled in; ``list``
   prints ``PKG <name> <version>`` lines. ``writes_project`` makes the project writable for add and remove
-  (Julia's Project.toml). What the Launcher shows: ``registry`` (its name), ``source``, ``shelf`` (``{name,
+  (Julia's Project.toml). ``user_start`` gives the runtime a **user scope** (pb#257): what is added
+  without ``--project`` goes in once for every folder, through a lease that has the runtime's user volume
+  writable as its deps (Julia: ``Pkg.activate("paperboat"; shared=true)``, the stacked ``@paperboat``
+  environment). The script is then ``user_start`` + the op's part + ``list``, each part's ``user_`` form
+  (``user_add``, ``user_remove``, ``user_list``, …) where one is given; a ``user_`` part without
+  ``user_start`` is refused. What the Launcher shows: ``registry`` (its name), ``source``, ``shelf`` (``{name,
   note}`` to start from), ``search`` (``julia-general``: the CLI searches General), and ``note``, said
   after each add.
 

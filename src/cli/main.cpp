@@ -1449,13 +1449,16 @@ bool safe_name(const std::string& s) {
   });
 }
 
+// Without --project: the user scope (pb#257), once for every folder, where the runtime has one.
 int packages(Args& a, const std::string& op) {
   const std::string runtime = a.arg(0);
-  if (runtime.empty() || !a.has("--project")) throw Failure("usage: paperboat " + a.cmd->name + " " + a.cmd->args, 2);
-  const fs::path project = fs::absolute(a.get("--project"));
-  if (!fs::is_directory(project)) throw Failure("no project folder " + project.string(), 2);
+  if (runtime.empty()) throw Failure("usage: paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   const Manifest m = with_packages(runtime);
   const Packages& pk = *m.packages;
+  const bool user = !a.has("--project");
+  if (user && !pk.user()) throw Failure(m.name + " packages go into a project: paperboat " + a.cmd->name + " " + a.cmd->args, 2);
+  const fs::path project = user ? fs::path() : fs::absolute(a.get("--project"));
+  if (!user && !fs::is_directory(project)) throw Failure("no project folder " + project.string(), 2);
   std::string name, version;
   // a git URL too where the runtime adds from one, as Pkg does; it goes into the script, so only a URL's characters
   const bool url = pk.scripts.contains("add_url") && op == "add" && a.arg(1).find("://") != std::string::npos;
@@ -1467,11 +1470,14 @@ int packages(Args& a, const std::string& op) {
     std::tie(name, version) = spec(a.arg(1));
     if (!safe_name(name) || (!version.empty() && !safe_name(version))) throw Failure("which package? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   }
-  const auto [cmd, policy] = package_command(pk, op, name, version, url);
+  const auto [cmd, policy] = package_command(pk, op, name, version, url, user);
+  const std::string where = user ? "every folder" : project.string();
   if (!a.json_out && op != "list")
-    std::cerr << (op == "add" ? "adding " : "removing ") << a.arg(1) << (op == "add" ? " to " : " from ") << project.string() << " (" << runtime
+    std::cerr << (op == "add" ? "adding " : "removing ") << a.arg(1) << (op == "add" ? " for " : " from ") << where << " (" << runtime
               << (op == "add" ? ", network allowed for this step" : "") << ")…\n";
-  json args = {{"runtime", runtime}, {"project", project.string()}, {"command", cmd}, {"policy", policy}};
+  json args = {{"runtime", runtime}, {"command", cmd}, {"policy", policy}};
+  if (user) args["scope"] = "user";
+  else args["project"] = project.string();
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   const auto [code, out] = run_in(a, args);
   if (code != 0) throw Failure("paperboat " + a.cmd->name + " failed (exit " + std::to_string(code) + "):\n" + (out.size() > 1500 ? out.substr(out.size() - 1500) : out));
@@ -1485,9 +1491,10 @@ int packages(Args& a, const std::string& op) {
       pkgs.push_back({{"name", n}, {"version", v}});
     }
   const std::string note = op == "add" ? pk.note : "";
-  if (a.json_out) return print_json({{"runtime", runtime}, {"project", project.string()}, {"packages", pkgs}, {"note", note}}), 0;
+  if (a.json_out)
+    return print_json({{"runtime", runtime}, {"project", project.string()}, {"scope", user ? "user" : "project"}, {"packages", pkgs}, {"note", note}}), 0;
   if (!note.empty()) std::cerr << note << "\n";
-  if (pkgs.empty()) return std::cout << "No packages in " << project.string() << ".\n", 0;
+  if (pkgs.empty()) return std::cout << (user ? "No packages for every folder.\n" : "No packages in " + project.string() + ".\n"), 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& p : pkgs) rows.push_back({p["name"], p["version"]});
   print_table({"PACKAGE", "VERSION"}, rows);
@@ -1671,7 +1678,7 @@ std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::
     if (m.packages && !m.packages->kind.empty() && catalog.resolve(m.name) == &m) {
       KindHandler k;
       k.kind = m.packages->kind, k.label = m.name + " " + m.version + " runtime", k.by = "runtime " + m.name, k.version = m.version;
-      k.scope = "project", k.runtime = m.name;
+      k.scope = m.packages->user() ? "user" : "project", k.runtime = m.name;  // user: @paperboat and the like (pb#257)
       add(std::move(k));
     }
   std::error_code ec;
@@ -1715,7 +1722,7 @@ PackageManifest package_from(const std::string& from) {
 std::vector<toml::table> load_state();
 bool same_addon(const toml::table& r, const std::string& kind, const std::string& name, const std::string& project);
 
-// `project`: where a runtime's kind goes (--project); "" skips those add-ons, as user scope comes with pb#257.
+// `project`: where a runtime's kind goes (--project); "": the user scope where the runtime has one (pb#257), else skipped.
 json package_plan(const PackageManifest& p, const std::string& project = "") {
   const auto kinds = declared_kinds();
   const auto rows = load_state();
@@ -1732,10 +1739,10 @@ json package_plan(const PackageManifest& p, const std::string& project = "") {
     else if (by.size() > 1) state = "conflict", why = a.kind + " is declared by both " + by[0]->by + " and " + by[1]->by + ": one of them must go";
     else if (by.empty()) state = "pending", why = "waits for an app or runtime that takes " + a.kind;
     else if (!fits(by[0]->version, a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
-    else if (!by[0]->runtime.empty() && project.empty()) state = "skipped", why = a.kind + " add-ons go into a project: --project <dir>";
+    else if (!by[0]->runtime.empty() && project.empty() && by[0]->scope != "user") state = "skipped", why = a.kind + " add-ons go into a project: --project <dir>";
     else if (a.source.type == "url") state = "unsupported", why = "an archive source installs with the index (pb#256)";
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
-    else state = "install", why = "→ " + by[0]->label;
+    else state = "install", why = "→ " + by[0]->label + (!by[0]->runtime.empty() && project.empty() ? ", for every folder" : "");
     if (state == "install") {
       const std::string where = by[0]->runtime.empty() ? "" : project;
       for (const auto& r : rows)
@@ -1940,9 +1947,10 @@ int addon_add(Args& a) {
     return s.ends_with(".git") ? s.substr(0, s.size() - 4) : s;
   };
 
-  if (!h.runtime.empty()) {  // a runtime's kind: into one project, through its [packages] scripts
-    if (!a.has("--project")) throw Failure(kind + " add-ons go into a project: paperboat addon add " + kind + " <name> --project <dir>", 2);
-    project = fs::absolute(a.get("--project")).string();
+  if (!h.runtime.empty()) {  // a runtime's kind: into one project, or for every folder (pb#257), through its [packages] scripts
+    if (!a.has("--project") && h.scope != "user")
+      throw Failure(kind + " add-ons go into a project: paperboat addon add " + kind + " <name> --project <dir>", 2);
+    if (a.has("--project")) project = fs::absolute(a.get("--project")).string();
     if (name.empty()) name = source.find("://") != std::string::npos ? base(source) : spec(source).first;
     a.pos = {h.runtime, source};
     if (const int code = packages(a, "add"); code != 0) return code;
@@ -2030,7 +2038,8 @@ int addon_remove(Args& a) {
     std::cerr << "nothing takes " << kind << " any more, so nothing removes it: its record goes\n";
   } else if (const KindHandler& h = the_handler(kinds, kind); !h.runtime.empty()) {
     a.pos = {h.runtime, name};
-    a.opt["--project"] = project;
+    if (project.empty()) a.opt.erase("--project");  // the user scope
+    else a.opt["--project"] = project;
     if (const int code = packages(a, "remove"); code != 0) return code;
   } else if (h.via == "runtime") {
     std::error_code ec;
@@ -2214,7 +2223,8 @@ int package_old_form(Args& a, const std::string& op) {
   const Manifest m = with_packages(runtime);
   const std::string kind = m.packages->kind;
   if (kind.empty()) return packages(a, op);
-  std::cerr << "paperboat: the new form is `paperboat addon " << op << " " << kind << " " << a.arg(1) << " --project " << a.get("--project") << "`\n";
+  std::cerr << "paperboat: the new form is `paperboat addon " << op << " " << kind << " " << a.arg(1)
+            << (a.has("--project") ? " --project " + a.get("--project") : "") << "`\n";
   if (op == "remove") {
     const std::string project = a.has("--project") ? fs::absolute(a.get("--project")).string() : "";
     const auto rows = load_state();
@@ -2792,7 +2802,7 @@ int package_install(Args& a) {
         const Addon& x = p.addons[i];
         const json& step = plan["addons"][i];
         const std::string state = step["state"].get<std::string>();
-        const bool in_project = !step["handler"].is_null() && step["handler"]["by"].get<std::string>().starts_with("runtime ");
+        const bool in_project = !project.empty() && !step["handler"].is_null() && step["handler"]["by"].get<std::string>().starts_with("runtime ");
         const std::string where = in_project ? project : "";
         if (state == "adopt" || state == "share") {
           (state == "adopt" ? adopted : shared).push_back({x.kind, x.name, where, "", ""});
@@ -3516,7 +3526,7 @@ void install_waiting(Args& a) {
     const auto owners = owners_of(r);
     if (std::ranges::count_if(kinds, [&](const KindHandler& k) { return k.kind == kind; }) != 1) continue;
     const KindHandler& h = the_handler(kinds, kind);
-    if (!h.runtime.empty()) continue;  // a runtime's kind goes into a project: its package, installed again with --project
+    if (!h.runtime.empty() && h.scope != "user") continue;  // into a project only: its package, installed again with --project
     const auto* from = r["from"].as_table();
     const auto get = [&](const char* k) { return from ? (*from)[k].value_or(std::string()) : std::string(); };
     Cleanup package_stage, addon_stage;
@@ -3540,6 +3550,8 @@ void install_waiting(Args& a) {
         addon_stage.p = paths::home() / "cache" / "addons" / ("pkg-" + kind + "-" + name);
         pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"));
         src = addon_stage.p.string(), recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag"));
+      } else if (get("type") == "registry" && !h.runtime.empty()) {  // a runtime's kind, for every folder (pb#257)
+        src = name + "@" + get("version"), recorded = get("registry") + " " + name + "@" + get("version");
       } else {
         throw Failure("its " + get("type") + " source can't install here", 2);
       }

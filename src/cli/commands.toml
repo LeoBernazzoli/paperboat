@@ -178,21 +178,21 @@ group = "Runtimes"
 [[command]]
 id = "package.list"
 name = "package list"
-args = "[<runtime> --project <dir>]"
+args = "[<runtime> [--project <dir>]]"
 desc = "The Paperboat packages installed, or a project's runtime packages"
 group = "Packages"
 
 [[command]]
 id = "package.add"
 name = "package add"
-args = "<runtime> <package>[@<version>] --project <dir>"
-desc = "Add a package to a project (Julia: or a git URL); the new form is addon add"
+args = "<runtime> <package>[@<version>] [--project <dir>]"
+desc = "Add a package to a project, or for every folder without --project (Julia: or a git URL); the new form is addon add"
 group = "Packages"
 
 [[command]]
 id = "package.remove"
 name = "package remove"
-args = "<package> | <runtime> <package> --project <dir>"
+args = "<package> | <runtime> <package> [--project <dir>]"
 desc = "Remove a Paperboat package and its add-ons (or a project's runtime package: addon remove)"
 group = "Packages"
 
