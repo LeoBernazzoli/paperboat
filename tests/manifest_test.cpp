@@ -11,6 +11,8 @@
 #include <fstream>
 #include <tuple>
 
+#include <unistd.h>
+
 using namespace paperboat;
 using Catch::Matchers::ContainsSubstring;
 using json = nlohmann::json;
@@ -60,7 +62,8 @@ std::pair<std::vector<std::string>, json> before(const std::string& lang, const 
       const std::string glob = "\"$L/" + name + " " + version + "\"*";
       body += "ls -d " + glob + " >/dev/null 2>&1 || { echo 'no " + name + (version.empty() ? "" : " " + version) + " installed'; exit 1; }; rm -rf " + glob + " || exit 1; ";
     }
-    body += "[ -d \"$L\" ] && for d in \"$L\"/*/; do d=${d%/}; d=${d##*/}; echo \"PKG ${d%% *} ${d#* }\"; done; exit 0";
+    // since pb#257: a folder with no library lists none, not "*" (the glob that matched nothing)
+    body += "[ -d \"$L\" ] && for d in \"$L\"/*/; do [ -d \"$d\" ] || continue; d=${d%/}; d=${d##*/}; echo \"PKG ${d%% *} ${d#* }\"; done; exit 0";
     cmd = {"sh", "-c", body};
   } else {
     // a venv in the project's package volume, made inside the image so wheels match its libc
@@ -274,6 +277,68 @@ entry.session = ["sh", "{lib}/x"]
   CHECK(has(b->command(spec), "DEPOT=/state/deps/n:/state/deps/shared:"));
   spec.user = "/state/deps/user";  // the user's packages (pb#257): the user mount natively too
   CHECK(has(b->command(spec), "LIBS=/state/deps/user/libraries"));
+}
+
+// pb#257: a variable naming a container's folders (omc's library path) means nothing on the host, where the
+// program's own default is right: [native] host_env leaves those to the host.
+TEST_CASE("[native] host_env: natively the host's own values of those variables; in a container the manifest's", "[backend]") {
+  const std::string text = R"(
+name = "n"
+version = "1"
+protocol = "p"
+modes = ["session"]
+[image]
+ref = "example.org/n:1"
+[entry]
+session = ["x"]
+[env]
+LIBS = "/work/deps/libs:/work/user/libs"
+KEPT = "/work/deps/k"
+[native]
+requires = "sh"
+entry.session = ["sh"]
+host_env = ["LIBS"]
+)";
+  const Manifest m = parse_manifest(text);
+  CHECK(m.native_host_env == std::vector<std::string>{"LIBS"});
+  LaunchSpec spec;
+  spec.manifest = &m;
+  spec.mode = "session";
+  spec.deps = "/state/deps/n";
+  spec.user = "/state/deps/user";
+  const auto native = make_native_backend(fs::temp_directory_path())->command(spec);
+  CHECK(std::ranges::none_of(native, [](const std::string& a) { return a.starts_with("LIBS="); }));
+  CHECK(has(native, "KEPT=/state/deps/n/k"));
+  spec.name = "pb-n";
+  CHECK(has(make_oci_backend("podman", "/usr/bin/podman")->command(spec), "LIBS=/work/deps/libs:/work/user/libs"));
+  CHECK_THROWS_WITH(parse_manifest(text + "\n[x]\n").native_host_env.empty(), ContainsSubstring("unknown key"));
+  std::string bad = text;
+  bad.replace(bad.find("host_env = [\"LIBS\"]"), 19, "host_env = \"LIBS\"");
+  CHECK_THROWS_WITH(parse_manifest(bad), ContainsSubstring("native.host_env"));
+}
+
+// pb#257: omc's libraries for every folder, on its library path after the project's; natively, the host's own path
+TEST_CASE("omc: the user's libraries after the project's on its library path; natively its own", "[catalog]") {
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  const Manifest* m = c.resolve("omc");
+  REQUIRE(m);
+  REQUIRE(m->packages->user());
+  CHECK(m->packages->scripts.at("user_start") == m->packages->scripts.at("start"));  // HOME is the user volume there
+  CHECK(std::ranges::find(m->env, std::pair<std::string, std::string>{"OPENMODELICALIBRARY",
+                                                                       "/work/deps/.openmodelica/libraries:/work/user/.openmodelica/libraries"}) != m->env.end());
+  CHECK(std::ranges::find(m->native_host_env, "OPENMODELICALIBRARY") != m->native_host_env.end());
+  // the last library removed: the list is empty, never a "*" (the glob that matched nothing)
+  const fs::path home = fs::temp_directory_path() / ("pb-omc-list-" + std::to_string(::getpid()));
+  fs::create_directories(home / ".openmodelica" / "libraries");
+  std::ofstream(home / ".openmodelica" / "libraries" / "index.json") << "{}";
+  const auto list = package_command(*m->packages, "list", "", "", false, true).first;
+  const auto empty = ProcessRunner::run_sync(list, {}, {{"HOME", home.string()}});
+  CHECK(empty.ok());
+  CHECK(empty.stdout_text.find("PKG") == std::string::npos);
+  fs::create_directories(home / ".openmodelica" / "libraries" / "Modelica 4.0.0");
+  CHECK(ProcessRunner::run_sync(list, {}, {{"HOME", home.string()}}).stdout_text == "PKG Modelica 4.0.0\n");
+  fs::remove_all(home);
 }
 
 // omc's server is unauthenticated TCP on the loopback: natively, only where no one else uses the computer (pb#184)

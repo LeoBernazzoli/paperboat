@@ -19,7 +19,10 @@ the result's `text/plain` is omc's reply as it wrote it (`true`, `"…"`, `{…}
 time, so requests from every connection run in arrival order; it can't stop a call, so `interrupt` ends
 the session. Its working directory is `/`: `cd("/work/out")` before a build. Modelica libraries are its
 packages (`paperboat package add omc Modelica --project <dir>`, into the package volume, which is omc's
-`HOME`).
+`HOME`). Without `--project` (`paperboat addon add modelica-library Modelica`, pb#257) a library goes once into
+omc's user volume, and every session loads it with `loadModel`: `OPENMODELICALIBRARY` lists the project's
+libraries, then the user's (`/work/user`, read-only). Natively omc keeps its own path (`[native] host_env`), where
+`~/.openmodelica/libraries` already serves every folder.
 
 ## Control plane
 

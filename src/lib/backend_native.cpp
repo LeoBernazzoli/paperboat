@@ -6,6 +6,7 @@
 #include "paperboat/backend.hpp"
 #include "paperboat/sandbox.hpp"
 
+#include <algorithm>
 #include <csignal>
 #include <fstream>
 #include <map>
@@ -98,7 +99,7 @@ class NativeBackend final : public Backend {
     for (const auto& [k, v] : m.env) {
       // The image's identity variables describe the container, not this host: a native runtime keeps
       // the user's (HOME=/tmp would send juliaup and pip to the wrong place).
-      if (k == "HOME" || k == "USER" || k == "PATH") continue;
+      if (k == "HOME" || k == "USER" || k == "PATH" || std::ranges::find(m.native_host_env, k) != m.native_host_env.end()) continue;
       std::string value = v;
       for (const auto& [mount, inside] : m.mounts) {
         const std::string host = mount == "ipc" ? spec.ipc.string() : mount == "project" ? spec.project.string()

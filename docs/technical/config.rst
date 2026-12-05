@@ -135,7 +135,8 @@ the catalog). From the Julia one:
 - ``[env]``, ``[limits]`` (``memory``, ``cpus``, ``pids``), ``[capabilities]``
   (``transports``, ``granularities``), ``[healthcheck]`` (``hello_timeout``)
 - ``[native]``: ``requires`` (the program on the host) and ``entry.<mode>``, to run without a
-  container
+  container; ``host_env``, the ``[env]`` variables left to the host there (beside ``HOME``, ``USER``
+  and ``PATH``), because they name the container's folders (omc's ``OPENMODELICALIBRARY``)
 - ``[packages]``: how ``paperboat package`` adds, removes and lists a project's packages; a runtime
   without it has none. ``kind`` is the add-on kind it installs for Paperboat packages
   (``julia-package``; :doc:`packages`). ``run`` (the command, ``{script}`` filled in) runs ``start`` + the op's part

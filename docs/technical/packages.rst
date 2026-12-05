@@ -203,8 +203,8 @@ folders``, ``package search`` and ``package info julia`` are unchanged. Simplici
 Every folder: the user scope
 ----------------------------
 
-A runtime's kind (``julia-package``) installs **once for every folder** when no ``--project`` is
-given (pb#257), as a toolkit does. ``addon kinds`` shows its scope as ``user``.
+A runtime's kind (``julia-package``, ``modelica-library``) installs **once for every folder** when
+no ``--project`` is given (pb#257), as a toolkit does. ``addon kinds`` shows its scope as ``user``.
 
 - **Where it goes:** each runtime has a user volume under paperboatd's state. Only the package scripts
   write it, in a lease of their own (``scope = "user"``). Every other lease of the runtime reads it
@@ -213,6 +213,9 @@ given (pb#257), as a toolkit does. ``addon kinds`` shows its scope as ``user``.
   ``JULIA_LOAD_PATH = "@:@paperboat:@stdlib"``. A session's project comes first, so a package or
   version the project has wins over the user's. If a project pins a dependency at a version the user
   package can't use, that package may fail to load there: add it to the project instead.
+- **Modelica (omc):** the user volume's ``.openmodelica/libraries``, on ``OPENMODELICALIBRARY``
+  after the project's, read-only in sessions. Natively omc's own ``~/.openmodelica/libraries`` is
+  already the user's.
 - **One project:** ``--project <dir>`` still installs into that project alone, as before.
 - **Records:** ``installed.toml`` records a user-scope add-on with no ``project``. ``paperboat
   package list julia`` lists the user scope's packages; ``--project <dir>`` lists a project's.

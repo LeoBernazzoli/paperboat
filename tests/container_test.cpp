@@ -257,6 +257,27 @@ echo added
   }
 }
 
+// pb#257: a Modelica library for every folder, written by a user-scope lease, loads in any folder's omc session
+TEST_CASE("a Modelica library in the user volume loads in every folder's omc session (pb#257)", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  d.start();
+  auto c = d.client();
+  const char* add = "mkdir -p \"$HOME/.openmodelica/libraries/PbTiny\" && printf 'package PbTiny\\n  model M Real x(start=1); equation der(x) = -x; end M;\\nend PbTiny;\\n' > \"$HOME/.openmodelica/libraries/PbTiny/package.mo\" && echo added";
+  const auto [code, out] = exec(*c, {{"runtime", "omc"}, {"scope", "user"}, {"command", {"sh", "-c", add}}});
+  INFO(out << d.log());
+  REQUIRE(code == 0);
+  for (const char* folder : {"a", "b"}) {
+    const fs::path project = d.root / folder;
+    fs::create_directories(project);
+    const json lease = c->call("acquire", {{"runtime", "omc"}, {"mode", "session"}, {"project", project.string()}, {"owner", "test"}});
+    RuntimeClient rt(lease["ipc"].get<std::string>(), 5min);
+    CHECK(rt.request("eval", {{"code", "loadModel(PbTiny)"}})["data"]["text/plain"] == "true");
+    CHECK(rt.request("eval", {{"code", "getClassNames(PbTiny)"}})["data"]["text/plain"] == "{M}");
+    c->call("release", {{"lease", lease["id"]}});
+  }
+}
+
 TEST_CASE("a client that goes away releases its runtime", "[podman]") {
   NEED_PODMAN();
   Daemon d;
