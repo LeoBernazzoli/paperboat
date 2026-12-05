@@ -60,7 +60,8 @@ struct Manifest {
 
   // mode -> argv inside the image; {ipc} {project} {deps} {work} {lib} {lease} are filled in at start
   std::map<std::string, std::vector<std::string>> entry;
-  // project | deps | work | ipc | lib -> path inside the container. lib: the runtime library shipped
+  // project | deps | shared_deps | user | work | ipc | lib -> path inside the container (user: the runtime's user
+  // volume, read-only, pb#257). lib: the runtime library shipped
   // beside the manifest (<manifest folder>/lib), mounted read-only
   std::map<std::string, std::string> mounts;
   std::vector<std::pair<std::string, std::string>> env;

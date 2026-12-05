@@ -254,6 +254,7 @@ modes = ["session"]
 HOME = "/tmp"
 USER = "omc"
 DEPOT = "/work/deps:/work/shared-deps:"
+LIBS = "/work/user/libraries"
 [native]
 requires = "sh"
 entry.session = ["sh", "{lib}/x"]
@@ -271,6 +272,8 @@ entry.session = ["sh", "{lib}/x"]
   CHECK(cmd.back() == "/state/lib/n/x");
   spec.shared_deps = "/state/deps/shared";  // a read-only lease of a shared runtime
   CHECK(has(b->command(spec), "DEPOT=/state/deps/n:/state/deps/shared:"));
+  spec.user = "/state/deps/user";  // the user's packages (pb#257): the user mount natively too
+  CHECK(has(b->command(spec), "LIBS=/state/deps/user/libraries"));
 }
 
 // omc's server is unauthenticated TCP on the loopback: natively, only where no one else uses the computer (pb#184)

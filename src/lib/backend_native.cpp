@@ -30,9 +30,12 @@ const std::vector<std::string> kScrubbed = {"PYTHONPATH", "PYTHONHOME", "PYTHONS
                                             "JULIA_PROJECT", "JULIA_DEPOT_PATH", "JULIA_LOAD_PATH", "LD_LIBRARY_PATH",
                                             "LD_PRELOAD", "DYLD_LIBRARY_PATH"};
 
-// A read-only lease reads, never writes, its project and a shared package volume behind its own.
+// A read-only lease reads, never writes, its project, a shared package volume behind its own and the user's packages.
 std::vector<fs::path> readonly_of(const LaunchSpec& spec) {
-  return spec.shared_deps.empty() ? std::vector<fs::path>{spec.project} : std::vector<fs::path>{spec.project, spec.shared_deps};
+  std::vector<fs::path> r{spec.project};
+  for (const fs::path& p : {spec.shared_deps, spec.user})
+    if (!p.empty()) r.push_back(p);
+  return r;
 }
 
 // The folders a read-only project's runtime may still write: the lease's own, and the temporary folder
@@ -100,7 +103,8 @@ class NativeBackend final : public Backend {
       for (const auto& [mount, inside] : m.mounts) {
         const std::string host = mount == "ipc" ? spec.ipc.string() : mount == "project" ? spec.project.string()
                                  : mount == "deps" ? spec.deps.string() : mount == "lib" ? spec.lib.string()
-                                 : mount == "shared_deps" ? spec.shared_deps.string() : spec.work.string();
+                                 : mount == "shared_deps" ? spec.shared_deps.string() : mount == "user" ? spec.user.string()
+                                 : spec.work.string();
         // a folder this lease hasn't (the shared volume, when its own is the shared one) leaves a path list
         if (host.empty())
           for (auto at = value.find(inside + ":"); at != std::string::npos; at = value.find(inside + ":")) value.erase(at, inside.size() + 1);

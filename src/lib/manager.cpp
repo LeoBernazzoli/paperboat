@@ -144,6 +144,10 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   if (req.mode != "exec" && !req.command.empty()) throw std::runtime_error("only exec mode takes a command");
 
   if (req.readonly && req.project.empty()) throw std::runtime_error("a read-only lease needs a project");
+  if (!req.scope.empty() && req.scope != "user") throw std::runtime_error("unknown scope \"" + req.scope + "\" (user, or none)");
+  const bool user = req.scope == "user";
+  if (user && req.mode != "exec") throw std::runtime_error("a user-scope lease is exec only: it runs a package script");
+  if (user && (!req.project.empty() || req.readonly)) throw std::runtime_error("a user-scope lease has no project: it writes every folder's packages");
   if (req.readonly && req.policy.writable_project)
     throw std::runtime_error("a read-only project can't also be writable (policy.writable_project)");
 
@@ -175,7 +179,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
 
   std::ostringstream key;
   key << m->id() << '|' << req.mode << '|' << backend->name() << '|' << project.string() << '|' << to_json(req.policy).dump()
-      << (req.readonly ? "|readonly" : "");
+      << (req.readonly ? "|readonly" : "") << (user ? "|user" : "");
 
   // A warm station-mode instance for the same key is reused; one still starting is waited for.
   if (req.mode == "station") {
@@ -246,10 +250,14 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   // a runtime whose packages are shared (a Julia depot) has one volume for every project: what one installed, the
   // next finds (and its precompiled code), each project's environment staying in its folder. A read-only lease
   // (an example) reads it only, behind a volume of its own that takes what it adds: never every project's.
+  // The user volume (pb#257) holds what is installed once for every folder: the shared one where there is one (Julia's
+  // @paperboat environment lives in the depot), else a volume of its own that every other lease reads at /work/user.
   const fs::path volumes = options_.state / "deps" / sanitize(m->name + "-" + major_minor(m->version));
+  const fs::path user_volume = volumes / (m->deps_shared ? "shared" : "user");
   const bool shared = m->deps_shared && !project.empty() && !req.readonly;
   const fs::path shared_deps = m->deps_shared && !project.empty() && req.readonly ? volumes / "shared" : fs::path();
-  l.deps = volumes / (shared ? std::string("shared") : project_hash(project) + (shared_deps.empty() ? "" : "-ro"));
+  l.deps = user ? user_volume : volumes / (shared ? std::string("shared") : project_hash(project) + (shared_deps.empty() ? "" : "-ro"));
+  const fs::path user_ro = user || m->deps_shared ? fs::path() : user_volume;
   l.ipc = options_.ipc.empty() ? l.dir / "ipc" : options_.ipc / l.id;
   l.started = Clock::now();
   l.holders.insert(client);
@@ -257,6 +265,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   fs::create_directories(l.work);
   fs::create_directories(l.deps);
   if (!shared_deps.empty()) fs::create_directories(shared_deps);
+  if (!user_ro.empty()) fs::create_directories(user_ro);
   if (shared) {  // its projects, one a line, for volumes() (Packages' folders); each once
     std::ifstream in(l.deps / "projects.txt");
     bool listed = false;
@@ -274,6 +283,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   spec.project = project;
   spec.deps = l.deps;
   spec.shared_deps = shared_deps;
+  spec.user = user_ro;
   spec.work = l.work;
   spec.ipc = l.ipc;
   spec.policy = req.policy;
