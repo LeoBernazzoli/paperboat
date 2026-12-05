@@ -163,6 +163,8 @@ The installed add-ons: ``<PAPERBOAT_HOME>/packages/installed.toml``
    - ``by``: who installed it;
    - ``source``;
    - ``commit``, for a git source;
+   - ``version``, for a runtime's kind: the version its list showed after the add, which ``addon
+     remove`` takes out (and no other);
    - ``project``, for a project's add-on (none: the user scope, every folder);
    - ``added``.
 

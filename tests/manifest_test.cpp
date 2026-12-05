@@ -322,6 +322,10 @@ host_env = ["LIBS"]
   spec.name = "pb-n";
   CHECK(has(make_oci_backend("podman", "/usr/bin/podman")->command(spec), "LIBS=/work/deps/libs:/work/user/libs"));
   CHECK_THROWS_WITH(parse_manifest(text + "\n[x]\n").native_host_env.empty(), ContainsSubstring("unknown key"));
+  // a name that isn't one of [env]'s is a typo: refused
+  std::string typo = text;
+  typo.replace(typo.find("host_env = [\"LIBS\"]"), 19, "host_env = [\"LIB\"]");
+  CHECK_THROWS_WITH(parse_manifest(typo), ContainsSubstring("native.host_env") && ContainsSubstring("LIB"));
   std::string bad = text;
   bad.replace(bad.find("host_env = [\"LIBS\"]"), 19, "host_env = \"LIBS\"");
   CHECK_THROWS_WITH(parse_manifest(bad), ContainsSubstring("native.host_env"));

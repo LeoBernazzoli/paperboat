@@ -1558,7 +1558,7 @@ TEST_CASE("package install --from git: the package's repository at a tag, its co
 
 // A runtime of the test's own, run natively by sh, whose [packages] keep a file per package in its volume: in the user
 // volume for the user scope (user_start), in the project's otherwise. `user` false: it has no user scope.
-void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std::string>>& env = {}) {
+void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std::string>>& env = {}, bool versioned = false) {
   const fs::path file = kHome / "src" / "libs.runtime.toml";
   fs::create_directories(file.parent_path());
   std::ofstream(file) << "name = \"libsrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
@@ -1567,7 +1567,9 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                          "start = 'L=\"$PAPERBOAT_DEPS/libs\"; mkdir -p \"$L\"; '\n"
                       << (user ? "user_start = 'L=\"$PAPERBOAT_DEPS/libs\"; mkdir -p \"$L\"; '\n" : "")
                       << "add = 'touch \"$L/{name}\"; '\nadd_version = 'echo {version} > \"$L/{name}\"; '\nremove = 'rm \"$L/{name}\"; '\n"
-                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
+                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n"
+                      // a remove that names the version it was given, so a test sees which one went
+                      << (versioned ? "remove_version = 'rm \"$L/{name}\"; echo {version} > \"$L/removed-{name}-{version}\"; '\n" : "");
   const auto r = cli({"addon", "add", "runtime", file.string()}, {}, env);
   INFO(r.stderr_text);
   REQUIRE(r.ok());
@@ -1606,6 +1608,18 @@ TEST_CASE("a runtime's add-on from git or a path is skipped, and the rest of the
     CHECK(record("JuliaTiny").is_null());
     REQUIRE(cli({"package", "remove", "julia-path"}).ok());
   }
+}
+
+// Review of pb#295: the version an add put in is recorded, and remove takes that version only (natively omc's user scope
+// is the host's own ~/.openmodelica/libraries, where other versions of the library may be the user's own).
+TEST_CASE("addon remove of a runtime's add-on takes the version it recorded, not every version", "[cli][package-install]") {
+  libs_runtime(true, kNative, true);
+  REQUIRE(cli({"addon", "add", "demo-lib", "Foo@2"}, {}, kNative).ok());
+  CHECK(record("Foo")["version"] == "1");  // what the runtime's list says it has
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"removed-Foo-1"});
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
 
 TEST_CASE("a runtime's kind without user scope: its add-on without --project is skipped, never failed", "[cli][package-install]") {
