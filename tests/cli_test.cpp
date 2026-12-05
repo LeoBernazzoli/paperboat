@@ -1568,6 +1568,7 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                       << (user ? "user_start = 'L=\"$PAPERBOAT_DEPS/libs\"; mkdir -p \"$L\"; '\n"
                                  // the check: the adds on a scratch copy; a name starting Bad conflicts, as a resolver would say
                                  "user_check = 'S=$(mktemp -d); cp -R \"$L/.\" \"$S\"; L=$S; '\n"
+                                 "user_check_end = 'true'\n"
                                  // a project's library whose version differs from the user's of that name
                                  "shadows = 'for f in \"$L\"/*; do [ -f \"$f\" ] || continue; n=${f##*/}; [ -f \"$UL/$n\" ] && [ \"$(cat \"$f\")\" != \"$(cat \"$UL/$n\")\" ] && echo \"SHADOW $n $(cat \"$f\") $(cat \"$UL/$n\")\"; done; '\n"
                                : "")

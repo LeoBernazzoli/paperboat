@@ -304,6 +304,12 @@ TEST_CASE("omc: a project's own version of a user library is said by its package
   CHECK(code == 0);
   CHECK_THAT(out, ContainsSubstring("SHADOW PbLib 1.0.0 2.0.0"));
   CHECK_THAT(out, ContainsSubstring("PKG PbLib 1.0.0"));
+  // the user has the project's version too: nothing is shadowed, so nothing is said
+  REQUIRE(exec(*c, {{"runtime", "omc"}, {"scope", "user"}, {"command", {"sh", "-c", lib("1.0.0")}}}).first == 0);
+  const auto [code2, out2] = exec(*c, {{"runtime", "omc"}, {"project", project.string()}, {"command", package_command(*omc->packages, "list", "", "", false).first}});
+  INFO(out2);
+  CHECK(code2 == 0);
+  CHECK_THAT(out2, !ContainsSubstring("SHADOW"));
 }
 
 TEST_CASE("a client that goes away releases its runtime", "[podman]") {

@@ -117,7 +117,7 @@ never the shared one: to reclaim what no project uses any more, run `import Pkg;
 to `@paperboat`, a stacked environment in the shared depot (`environments/paperboat`), once. Julia's
 `JULIA_LOAD_PATH` is `@:@paperboat:@v#.#:@stdlib`, so a session in any folder loads it with `using`, after the
 project's own environment, which wins (a project add or list says when the project has a package at another
-version than `@paperboat`). Each add is first resolved on a scratch copy of `@paperboat`; a conflict is refused
+version than `@paperboat`). Each add is first resolved (not precompiled) on a scratch copy of `@paperboat`; a conflict is refused
 with Pkg's words and `@paperboat` is left as it was. An example reads it from the shared volume like the rest.
 
 **The user volume** (pb#257) holds what is installed once for every folder. A lease acquired with

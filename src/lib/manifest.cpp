@@ -211,6 +211,9 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
       if (!pk.scripts.contains(k)) fail(source, std::string("packages.") + k, "missing");
     for (const auto& [k, v] : pk.scripts)
       if (k.starts_with("user_") && !pk.user()) fail(source, "packages.user_start", "missing: " + k + " is for the user scope, which starts with it");
+    if (pk.scripts.contains("user_check") != pk.scripts.contains("user_check_end"))  // one opens what the other closes
+      fail(source, pk.scripts.contains("user_check") ? "packages.user_check_end" : "packages.user_check",
+           "missing: user_check and user_check_end go together (the check's start and its end)");
     m.packages = std::move(pk);
   }
   if (const auto* hc = t["healthcheck"].as_table())

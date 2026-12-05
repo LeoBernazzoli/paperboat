@@ -219,7 +219,8 @@ no ``--project`` is given (pb#257), as a toolkit does. ``addon kinds`` shows its
   ``JULIA_LOAD_PATH = "@:@paperboat:@v#.#:@stdlib"`` (``@v#.#`` is empty in the image; natively it
   keeps the host user's ``~/.julia/environments/v1.11``, Revise and the like).
 - **Checked first** (the RFC's §7): before anything goes in, the adds run on a scratch copy of what
-  every folder has (for Julia, ``Pkg`` resolves them on a copy of ``@paperboat``). A dependency that
+  every folder has (for Julia, ``Pkg`` resolves them on a copy of ``@paperboat``, without precompiling: the real add
+  precompiles, and reuses what the check downloaded). A dependency that
   conflicts refuses the add with the resolver's words, and nothing is changed. ``package install``
   checks all of a package's add-ons of one runtime together, before any of its add-ons goes in.
 - **A project's own version wins in its folder:** a session's project comes first on the load path.

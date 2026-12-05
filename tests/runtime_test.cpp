@@ -20,6 +20,7 @@
 #include <map>
 #include <mutex>
 #include <numeric>
+#include <tuple>
 
 using namespace test;
 using namespace paperboat;
@@ -889,6 +890,45 @@ TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a p
   std::stringstream after;
   after << std::ifstream(env / "Manifest.toml").rdbuf();
   CHECK(after.str() == before.str());  // @paperboat as it was
+
+  // a package's add-ons go in together or not at all: PbFine resolves, PbNeedsTwo doesn't, so neither goes in. They
+  // come by name from a registry of the test's own in the depot, as a package's add-ons do (from General)
+  repo(depot / "src" / "PbFine", "name = \"PbFine\"\nuuid = \"a1b2c3d4-0000-4000-8000-000000000259\"\nversion = \"0.1.0\"\n", "module PbFine\nend\n");
+  const auto tree = [](const fs::path& dir) {
+    const auto t = ProcessRunner::run_sync({"git", "-C", dir.string(), "rev-parse", "HEAD^{tree}"}, {}, {}, 30s);
+    REQUIRE(t.ok());
+    return t.stdout_text.substr(0, 40);
+  };
+  const fs::path reg = depot / "registries" / "PbLocal";
+  fs::create_directories(reg);
+  std::ofstream(reg / "Registry.toml") << "name = \"PbLocal\"\nuuid = \"a1b2c3d4-0000-4000-8000-0000000002aa\"\n[packages]\n"
+                                       << dep_uuid << " = { name = \"PbDep\", path = \"P/PbDep\" }\n"
+                                       << "a1b2c3d4-0000-4000-8000-000000000258 = { name = \"PbNeedsTwo\", path = \"P/PbNeedsTwo\" }\n"
+                                       << "a1b2c3d4-0000-4000-8000-000000000259 = { name = \"PbFine\", path = \"P/PbFine\" }\n";
+  for (const auto& [name, uuid, version] : {std::tuple<std::string, std::string, std::string>{"PbDep", dep_uuid, "1.0.0"},
+                                            {"PbNeedsTwo", "a1b2c3d4-0000-4000-8000-000000000258", "0.1.0"},
+                                            {"PbFine", "a1b2c3d4-0000-4000-8000-000000000259", "0.1.0"}}) {
+    const fs::path e = reg / "P" / name;
+    fs::create_directories(e);
+    std::ofstream(e / "Package.toml") << "name = \"" << name << "\"\nuuid = \"" << uuid << "\"\nrepo = \"file:///work/deps/src/" << name << "\"\n";
+    std::ofstream(e / "Versions.toml") << "[\"" << version << "\"]\ngit-tree-sha1 = \"" << tree(depot / "src" / name) << "\"\n";
+  }
+  std::ofstream(reg / "P" / "PbNeedsTwo" / "Deps.toml") << "[\"0\"]\nPbDep = \"" << dep_uuid << "\"\n";
+  std::ofstream(reg / "P" / "PbNeedsTwo" / "Compat.toml") << "[\"0\"]\nPbDep = \"2\"\n";
+  const fs::path pkg = d.root / "pkg-two";
+  fs::create_directories(pkg);
+  std::ofstream(pkg / "paperboat-package.toml")
+      << "paperboat-package = 1\n[package]\nname = \"pb-two\"\nversion = \"1.0.0\"\n"
+         "[[addon]]\nkind = \"julia-package\"\nname = \"PbFine\"\nsource = { registry = \"PbLocal\", version = \"0.1.0\" }\n"
+         "[[addon]]\nkind = \"julia-package\"\nname = \"PbNeedsTwo\"\nsource = { registry = \"PbLocal\", version = \"0.1.0\" }\n";
+  r = paperboat({"package", "install", "--from", pkg.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("PbFine, PbNeedsTwo can't go in for every folder"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("nothing was changed"));
+  std::stringstream after_two;
+  after_two << std::ifstream(env / "Manifest.toml").rdbuf();
+  CHECK(after_two.str() == before.str());  // PbFine isn't in @paperboat either
 
   // a project with its own PbDep, 1.1.0: it wins there, and the add says so
   const fs::path project = d.root / "proj";
