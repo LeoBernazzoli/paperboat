@@ -1560,12 +1560,14 @@ TEST_CASE("package install --from git: the package's repository at a tag, its co
 // volume for the user scope (user_start), in the project's otherwise. `user` false: it has no user scope.
 void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std::string>>& env = {}, bool versioned = false) {
   const fs::path file = kHome / "src" / "libs.runtime.toml";
+  const std::string dir = versioned ? "vlibs" : "libs";
   fs::create_directories(file.parent_path());
   std::ofstream(file) << "name = \"libsrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
                          "[native]\nrequires = \"sh\"\n"
                          "[packages]\nkind = \"demo-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
-                         "start = 'L=\"$PAPERBOAT_DEPS/libs\"; mkdir -p \"$L\"; '\n"
-                      << (user ? "user_start = 'L=\"$PAPERBOAT_DEPS/libs\"; mkdir -p \"$L\"; '\n" : "")
+                      // the versioned one keeps its own folder: its remove leaves a marker there, which no other test should list
+                      << "start = 'L=\"$PAPERBOAT_DEPS/" << dir << "\"; mkdir -p \"$L\"; '\n"
+                      << (user ? "user_start = 'L=\"$PAPERBOAT_DEPS/" + dir + "\"; mkdir -p \"$L\"; '\n" : std::string())
                       << "add = 'touch \"$L/{name}\"; '\nadd_version = 'echo {version} > \"$L/{name}\"; '\nremove = 'rm \"$L/{name}\"; '\n"
                          "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n"
                       // a remove that names the version it was given, so a test sees which one went
@@ -1619,7 +1621,6 @@ TEST_CASE("addon remove of a runtime's add-on takes the version it recorded, not
   REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"removed-Foo-1"});
   CHECK(cli({"daemon", "stop"}).ok());
-  fs::remove_all(kHome / "state" / "deps" / "libsrt-0.1");  // its marker: the next test's user volume starts empty
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
 
