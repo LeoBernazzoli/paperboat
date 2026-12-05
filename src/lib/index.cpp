@@ -43,6 +43,7 @@ Index load_index(const fs::path& root, const std::string& only, const IndexLimit
   i.description = t["description"].value_or(std::string());
   if (!std::regex_match(i.name, kName)) throw IndexError(head.string() + ": name: '" + i.name + "' isn't an index name (a-z, 0-9 and -)");
   i.signing_key = t["signing"]["key"].value_or(std::string());
+  i.serial = t["serial"].value_or(std::int64_t{0});
   if (t.contains("signing") && !signature_checked)  // a signed index is never read unchecked
     throw IndexError(head.string() + ": this index is signed, but no key is recorded for it here: paperboat index remove " + i.name +
                      ", then index add it again to trust the key it declares (or add it with --key)");

@@ -2582,9 +2582,32 @@ bool refresh_index(const IndexSource& s, bool force) {
 // `ssh-keygen -Y sign -n paperboat-index` over it. Checked against the key recorded for the index (never one the index
 // itself brings, except to trust it on first add). A signature that doesn't verify refuses the whole index; an entry not
 // listed, or not matching, is skipped and said.
-const std::regex kSshEd25519(R"(ssh-ed25519 [A-Za-z0-9+/]+=*( [^\n]*)?)");
+// An Ed25519 public key as given (`.pub` text: a comment after it is allowed and dropped), and as recorded: exactly one
+// key, nothing else, so a hand-edited indexes.toml can't slip a second line into allowed_signers.
+const std::regex kSshEd25519(R"(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}( [ -~]*)?)");
+const std::regex kRecordedKey(R"(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})");
+std::string bare_key(const std::string& k) { return k.substr(0, k.find(' ', 12)); }
+
+// The highest serial each signed index has shown here (<home>/index-serials.toml): an older signed snapshot, replayed
+// (a package's version taken back, a removed one returning), is refused. `index remove` forgets it.
+fs::path serials_file() { return paths::home() / "index-serials.toml"; }
+std::int64_t seen_serial(const std::string& index) {
+  std::error_code ec;
+  if (!fs::exists(serials_file(), ec)) return 0;
+  return toml::parse_file(serials_file().string())[index].value_or(std::int64_t{0});
+}
+void set_serial(const std::string& index, std::optional<std::int64_t> serial) {
+  std::error_code ec;
+  toml::table t = fs::exists(serials_file(), ec) ? toml::parse_file(serials_file().string()) : toml::table{};
+  if (serial) t.insert_or_assign(index, *serial);
+  else t.erase(index);
+  const fs::path tmp = serials_file().string() + ".new";
+  std::ofstream(tmp) << "# The highest serial each signed index has shown here: an older one is refused (pb#256)\n" << t << "\n";
+  fs::rename(tmp, serials_file());
+}
 
 std::map<std::string, std::string> verified_sums(const IndexSource& s, const fs::path& dir) {
+  if (!std::regex_match(s.key, kRecordedKey)) throw Failure("index " + s.name + ": the key recorded for it isn't one Ed25519 public key: refused", 2);
   std::error_code ec;
   for (const char* f : {"SHA256SUMS", "SHA256SUMS.sig"})
     if (!fs::is_regular_file(dir / f, ec) || fs::is_symlink(dir / f, ec))
@@ -2612,6 +2635,11 @@ Index read_index(const IndexSource& s, const std::string& only = "") {
   if (s.key.empty()) return load_index(dir, only);
   const auto sums = verified_sums(s, dir);
   Index i = load_index(dir, only, {}, true);
+  if (i.serial <= 0) throw Failure("index " + s.name + " is signed without a serial: refused", 2);
+  if (const auto seen = seen_serial(s.name); i.serial < seen)
+    throw Failure("index " + s.name + ": serial " + std::to_string(i.serial) + " is older than " + std::to_string(seen) +
+                  ", already seen here: an old snapshot replayed, refused", 2);
+  else if (i.serial > seen) set_serial(s.name, i.serial);
   std::erase_if(i.entries, [&](const IndexEntry& e) {
     const std::string rel = (fs::path("packages") / e.name() / e.file.filename()).generic_string();
     const auto it = sums.find(rel);
@@ -3523,6 +3551,7 @@ int index_add(Args& a) {
   if (std::ranges::any_of(all, [&](const IndexSource& s) { return s.name == name; })) throw Failure("there is an index " + name + " already", 2);
   IndexSource s{name, source, false, a.get("--key")};
   if (a.has("--key") && !std::regex_match(s.key, kSshEd25519)) throw Failure("--key: '" + s.key + "' isn't an Ed25519 public key (ssh-ed25519 AAAA…)", 2);
+  s.key = bare_key(s.key);
   std::error_code ec;
   if (fs::exists(source, ec)) s.source = fs::absolute(source).string();
   else if (!valid_git_url(source) && !(source.starts_with("file:///") && source.find_first_of(" \t\n") == std::string::npos))
@@ -3533,7 +3562,7 @@ int index_add(Args& a) {
       const std::string declared = toml::parse_file((index_dir(s) / "index.toml").string())["signing"]["key"].value_or(std::string());
       if (!declared.empty()) {
         if (!std::regex_match(declared, kSshEd25519)) throw Failure("its [signing] key isn't an Ed25519 public key", 2);
-        s.key = declared;
+        s.key = bare_key(declared);
         std::cerr << "paperboat: index " << name << " is signed: trusting the key it declares, from now on (" << declared << ")\n";
       }
     }
@@ -3557,6 +3586,7 @@ int index_remove(Args& a) {
   if (it->platform) throw Failure(name + " is the platform's own index: it can't be removed", 2);
   std::error_code ec;
   if (git_index(it->source)) fs::remove_all(index_dir(*it), ec);
+  if (seen_serial(name)) set_serial(name, std::nullopt);
   all.erase(it);
   save_user_indexes(all);
   if (a.json_out) return print_json({{"name", name}, {"removed", true}}), 0;

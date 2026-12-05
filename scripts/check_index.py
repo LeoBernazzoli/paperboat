@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""usage: scripts/check_index.py <index folder> [--base <git rev>] : the checks a Paperboat index's CI runs (pb#256)
+"""usage: scripts/check_index.py <index folder> [--base <git rev>] [--platform <indexes.toml>] : the checks a Paperboat
+index's CI runs (pb#256)
 
 Each add-on's pinned git source must still be what its tag points at (a tag gone or moved fails: the install
 would be refused). With --base (the index is a git repository, e.g. a PR's base), a packages/<name>/<version>.toml
 that already existed at that revision must be unchanged: a published version is never rewritten, add a new one.
+With --platform (a paperboat release's indexes.toml), an index.toml that declares a [signing] key must find that same
+key recorded for it there: a Paperboat without it refuses the index, so the key ships in a release first.
 That `paperboat index add` reads the index cleanly is checked by the CI itself. Exits 1 on any failure.
 """
 
@@ -38,12 +41,30 @@ def rewritten(root: Path, base: str) -> list[str]:
             for status, path in (line.split("\t", 1) for line in out.splitlines()) if status != "A"]
 
 
+def bare(key: str) -> str:
+    return " ".join(key.split()[:2])
+
+
+def unreleased_key(root: Path, platform: Path) -> list[str]:
+    index = tomllib.loads((root / "index.toml").read_text())
+    declared = index.get("signing", {}).get("key", "")
+    if not declared:
+        return []
+    shipped = [i.get("key", "") for i in tomllib.loads(platform.read_text()).get("index", []) if i.get("name") == index.get("name")]
+    if shipped and bare(shipped[0]) == bare(declared):
+        return []
+    return [f"index.toml declares [signing] key {bare(declared)[:40]}…, but {platform} doesn't record it for {index.get('name')}: "
+            "a Paperboat without it would refuse this index. Ship the key in a paperboat release first."]
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) not in (1, 3) or (len(argv) == 3 and argv[1] != "--base"):
+    opts = dict(zip(argv[1::2], argv[2::2]))
+    if len(argv) % 2 != 1 or not set(opts) <= {"--base", "--platform"}:
         print(__doc__.splitlines()[0], file=sys.stderr)
         return 2
     root = Path(argv[0])
-    bad = pins(root) + (rewritten(root, argv[2]) if len(argv) == 3 else [])
+    bad = pins(root) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
+    bad += unreleased_key(root, Path(opts["--platform"])) if "--platform" in opts else []
     print(*bad, sep="\n", file=sys.stderr) if bad else print("index ok")
     return 1 if bad else 0
 

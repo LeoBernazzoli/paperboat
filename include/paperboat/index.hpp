@@ -1,7 +1,7 @@
 #pragma once
 
 // A Paperboat index (pb#256): where packages are found by name. A folder (or a git repository cloned into one) with
-//   index.toml                              paperboat-index = 1, name, description; [signing] key, when signed
+//   index.toml                              paperboat-index = 1, name, description; serial and [signing] key, when signed
 //   packages/<name>/<version>.toml          a package manifest (paperboat-package.toml) for that version
 // Several indexes are read together; the platform's default one is only an entry in a list. Nothing here knows where
 // an index lives. A signed index's SHA256SUMS.sig is checked by the CLI, against the key it recorded (load_index's
@@ -34,6 +34,7 @@ struct Index {
   std::vector<IndexEntry> entries;
   std::vector<std::string> warnings;  // the entries skipped, and why: one bad entry never hides the rest
   std::string signing_key;            // what index.toml's [signing] key says (the key it is signed with), if any
+  std::int64_t serial = 0;            // index.toml's `serial`: a signed index's goes up with every signing, so an older one is refused
 
   // The highest version of `package` in `range` (the version rule), or none. Pre-releases only when the range names one.
   const PackageManifest* newest(const std::string& package, const std::string& range) const;
