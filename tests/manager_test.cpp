@@ -795,7 +795,7 @@ TEST_CASE("a user-scope lease writes the runtime's user volume; every other leas
 
   const json ou = lease("omc", "exec", {}, "user");
   CHECK(fs::path(ou["deps"].get<std::string>()).filename() == "user");
-  CHECK(user_of(ou).empty());  // its user volume is its deps: written, not mounted twice
+  CHECK(user_of(ou) == fs::path(ou["deps"].get<std::string>()));  // its deps, and /work/user too: one path in every lease
   const json oa = lease("omc", "session", a), ob = lease("omc", "session", bb), oro = lease("omc", "session", a, "", true), on = lease("omc", "exec", {});
   CHECK(oa["deps"] != ou["deps"]);  // each project keeps its own
   for (const auto& l : {oa, ob, oro, on}) CHECK(user_of(l) == fs::path(ou["deps"].get<std::string>()));  // and reads the user's

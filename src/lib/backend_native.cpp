@@ -99,15 +99,32 @@ class NativeBackend final : public Backend {
       // The image's identity variables describe the container, not this host: a native runtime keeps
       // the user's (HOME=/tmp would send juliaup and pip to the wrong place).
       if (k == "HOME" || k == "USER" || k == "PATH") continue;
-      std::string value = v;
+      const auto host_of = [&](const std::string& mount) {
+        return mount == "ipc" ? spec.ipc.string() : mount == "project" ? spec.project.string()
+               : mount == "deps" ? spec.deps.string() : mount == "lib" ? spec.lib.string()
+               : mount == "shared_deps" ? spec.shared_deps.string() : mount == "user" ? spec.user.string()
+               : spec.work.string();
+      };
+      // a folder this lease hasn't (the shared volume, when its own is the shared one; the user volume of a shared
+      // runtime): each path-list entry in it is dropped whole, never left as a path at the host's root
+      std::string value;
+      bool dropped = false, kept = false;
+      std::size_t from = 0;
+      for (;;) {
+        const std::size_t colon = v.find(':', from);
+        const std::string entry = v.substr(from, colon == std::string::npos ? std::string::npos : colon - from);
+        const bool gone = std::ranges::any_of(m.mounts, [&](const auto& mi) {
+          return host_of(mi.first).empty() && (entry == mi.second || entry.starts_with(mi.second + "/"));
+        });
+        if (gone) dropped = true;
+        else value += (kept ? ":" : "") + entry, kept = true;
+        if (colon == std::string::npos) break;
+        from = colon + 1;
+      }
+      if (dropped && value.empty()) continue;  // nothing of it is here
       for (const auto& [mount, inside] : m.mounts) {
-        const std::string host = mount == "ipc" ? spec.ipc.string() : mount == "project" ? spec.project.string()
-                                 : mount == "deps" ? spec.deps.string() : mount == "lib" ? spec.lib.string()
-                                 : mount == "shared_deps" ? spec.shared_deps.string() : mount == "user" ? spec.user.string()
-                                 : spec.work.string();
-        // a folder this lease hasn't (the shared volume, when its own is the shared one) leaves a path list
-        if (host.empty())
-          for (auto at = value.find(inside + ":"); at != std::string::npos; at = value.find(inside + ":")) value.erase(at, inside.size() + 1);
+        const std::string host = host_of(mount);
+        if (host.empty()) continue;
         for (auto at = value.find(inside); at != std::string::npos; at = value.find(inside, at + host.size()))
           value.replace(at, inside.size(), host);
       }

@@ -109,10 +109,15 @@ folder) reads the shared volume and never writes it: what it adds goes to a volu
 never the shared one: to reclaim what no project uses any more, run `import Pkg; Pkg.gc()` in a Julia session.
 
 **The user volume** (pb#257) holds what is installed once for every folder. A lease acquired with
-`scope = "user"` (exec, no project) has it as its deps volume, writable: only the package scripts run there. For
-a `[deps] shared` runtime (Julia) it is the shared volume itself; any other runtime (omc) has a `user` volume of
-its own beside the projects' ones, which every other lease of it mounts read-only at `/work/user` (natively, the
-same folder, read-only in a read-only lease's sandbox). `runtime prune` never removes it.
+`scope = "user"` (exec, no project) has it as its deps volume, writable, for the package scripts.
+- **A runtime with a volume per project (omc):** the user volume is a `user` folder of its own beside the projects'
+  ones. Every lease of the runtime mounts it read-only at `/work/user` (natively, the same folder, read-only in a
+  read-only lease's sandbox), so only the package scripts write it.
+- **A `[deps] shared` runtime (Julia):** the user volume is the shared volume itself, and every project lease that
+  isn't read-only mounts that read-write, as before P5. So any folder's code can change what every folder has
+  (`@paperboat` too), as it could already change the shared depot's packages; only an example's (read-only) lease
+  can't. Natively, a `/work/user` entry in such a runtime's `[env]` path list is dropped.
+- `runtime prune` never removes it.
 
 **Julia's runtime is precompiled** in the package volume (`compiled/` of the first depot), with a
 workload that serves a session (eval, display, figures, complete, variables, lint), so a session starts

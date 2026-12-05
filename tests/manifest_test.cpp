@@ -274,6 +274,16 @@ entry.session = ["sh", "{lib}/x"]
   CHECK(has(b->command(spec), "DEPOT=/state/deps/n:/state/deps/shared:"));
   spec.user = "/state/deps/user";  // the user's packages (pb#257): the user mount natively too
   CHECK(has(b->command(spec), "LIBS=/state/deps/user/libraries"));
+  // a lease without that mount (a shared runtime's): an entry in it is dropped whole, never left as a path at the root
+  spec.user.clear();
+  const auto none = b->command(spec);
+  CHECK(std::ranges::none_of(none, [](const std::string& a) { return a.starts_with("LIBS="); }));  // nothing left of it
+  CHECK(has(none, "DEPOT=/state/deps/n:/state/deps/shared:"));
+  Manifest two = m;
+  two.env = {{"LIBS", "/work/deps/a:/work/user/x"}, {"MORE", "/work/user/x:/work/deps/b"}};
+  spec.manifest = &two;
+  CHECK(has(b->command(spec), "LIBS=/state/deps/n/a"));
+  CHECK(has(b->command(spec), "MORE=/state/deps/n/b"));
 }
 
 // omc's server is unauthenticated TCP on the loopback: natively, only where no one else uses the computer (pb#184)
