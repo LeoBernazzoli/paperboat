@@ -110,7 +110,7 @@ never the shared one: to reclaim what no project uses any more, run `import Pkg;
 
 **Packages for every folder** (pb#257): `paperboat addon add julia-package <name>` with no `--project` adds it
 to `@paperboat`, a stacked environment in the shared depot (`environments/paperboat`), once. Julia's
-`JULIA_LOAD_PATH` is `@:@paperboat:@stdlib`, so a session in any folder loads it with `using`, after the
+`JULIA_LOAD_PATH` is `@:@paperboat:@v#.#:@stdlib`, so a session in any folder loads it with `using`, after the
 project's own environment, which wins. An example reads it from the shared volume like the rest.
 
 **The user volume** (pb#257) holds what is installed once for every folder. A lease acquired with

@@ -984,16 +984,16 @@ TEST_CASE("package info --from reads a package's manifest", "[cli][package]") {
 }
 
 TEST_CASE("package install --dry-run: each add-on goes to whoever declares its kind, or waits", "[cli][package]") {
-  // no app takes toolkits: that add-on waits; the julia runtime declares julia-package in its runtime.toml, for every
-  // folder (@paperboat, pb#257) or, with --project, into that project
+  // no app takes toolkits: that add-on waits; the julia runtime declares julia-package in its runtime.toml (for every
+  // folder, pb#257), but adds by name or URL: JulixOptim, from git, is skipped until pb#260
   auto j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
   CHECK(j["ok"] == true);
   CHECK(j["dry_run"] == true);
-  CHECK(addon(j, "JulixOptim")["state"] == "install");
-  CHECK_THAT(addon(j, "JulixOptim")["why"].get<std::string>(), ContainsSubstring("every folder"));
+  CHECK(addon(j, "JulixOptim")["state"] == "skipped");  // from git: not yet (pb#260), and the rest installs
+  CHECK_THAT(addon(j, "JulixOptim")["why"].get<std::string>(), ContainsSubstring("pb#260"));
   CHECK(addon(j, "JulixOptim")["handler"]["by"] == "runtime julia");
   j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json", "--project", kHome.string()}).stdout_text);
-  CHECK(addon(j, "JulixOptim")["state"] == "install");
+  CHECK(addon(j, "JulixOptim")["state"] == "skipped");  // into a project neither, until pb#260
   CHECK(addon(j, "optimization")["state"] == "pending");
   CHECK(addon(j, "optimization")["handler"].is_null());
 
@@ -1583,6 +1583,29 @@ json kind_row(const std::string& kind) {
   for (const auto& k : json::parse(cli({"addon", "kinds", "--json"}).stdout_text))
     if (k["kind"] == kind) return k;
   return json();
+}
+
+// Review of pb#294: a runtime's [packages] add by name or URL, never from a checkout folder: an add-on of its kind from
+// git or a path is skipped (until P8, pb#260), and the rest of the package installs, with --project or without.
+TEST_CASE("a runtime's add-on from git or a path is skipped, and the rest of the package installs", "[cli][package-install]") {
+  const fs::path dir = package_folder("julia-path", kRuntime + "[[addon]]\nkind = \"julia-package\"\nname = \"JuliaTiny\"\nsource = { path = \"kits/kit-a\" }\n");
+  const auto plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}).stdout_text);
+  CHECK(plan["ok"] == true);
+  CHECK(addon(plan, "JuliaTiny")["state"] == "skipped");
+  CHECK_THAT(addon(plan, "JuliaTiny")["why"].get<std::string>(), ContainsSubstring("pb#260"));
+  const fs::path project = kHome / "proj-path";
+  fs::create_directories(project);
+  for (const std::vector<std::string>& where : {std::vector<std::string>{}, {"--project", project.string()}}) {
+    std::vector<std::string> args = {"package", "install", "--from", dir.string()};
+    args.insert(args.end(), where.begin(), where.end());
+    const auto r = cli(args);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK_THAT(r.stdout_text, ContainsSubstring("JuliaTiny skipped"));
+    CHECK(record("tinyrt")["owner"] == "julia-path");
+    CHECK(record("JuliaTiny").is_null());
+    REQUIRE(cli({"package", "remove", "julia-path"}).ok());
+  }
 }
 
 TEST_CASE("a runtime's kind without user scope: its add-on without --project is skipped, never failed", "[cli][package-install]") {

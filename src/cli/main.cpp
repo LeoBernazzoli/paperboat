@@ -1740,6 +1740,8 @@ json package_plan(const PackageManifest& p, const std::string& project = "") {
     else if (by.empty()) state = "pending", why = "waits for an app or runtime that takes " + a.kind;
     else if (!fits(by[0]->version, a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
     else if (!by[0]->runtime.empty() && project.empty() && by[0]->scope != "user") state = "skipped", why = a.kind + " add-ons go into a project: --project <dir>";
+    else if (!by[0]->runtime.empty() && (a.source.type == "git" || a.source.type == "path"))  // a runtime adds by name or URL, not a checkout
+      state = "skipped", why = "a runtime's " + a.kind + " from " + a.source.type + " isn't installed yet (pb#260): add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "url") state = "unsupported", why = "an archive source installs with the index (pb#256)";
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
     else state = "install", why = "→ " + by[0]->label + (!by[0]->runtime.empty() && project.empty() ? ", for every folder" : "");
@@ -3551,7 +3553,8 @@ void install_waiting(Args& a) {
         pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"));
         src = addon_stage.p.string(), recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag"));
       } else if (get("type") == "registry" && !h.runtime.empty()) {  // a runtime's kind, for every folder (pb#257)
-        src = name + "@" + get("version"), recorded = get("registry") + " " + name + "@" + get("version");
+        const std::string at = get("version").empty() ? "" : "@" + get("version");
+        src = name + at, recorded = get("registry") + " " + name + at;
       } else {
         throw Failure("its " + get("type") + " source can't install here", 2);
       }

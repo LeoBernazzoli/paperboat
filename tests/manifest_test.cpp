@@ -350,7 +350,7 @@ TEST_CASE("[packages] user_start: the user scope's scripts, the project's parts 
   const Manifest julia = load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "julia" / "runtime.toml");
   REQUIRE(julia.packages->user());
   CHECK(julia.packages->scripts.at("user_start").find(R"(Pkg.activate("paperboat"; shared=true)") != std::string::npos);
-  CHECK(std::ranges::find(julia.env, std::pair<std::string, std::string>{"JULIA_LOAD_PATH", "@:@paperboat:@stdlib"}) != julia.env.end());
+  CHECK(std::ranges::find(julia.env, std::pair<std::string, std::string>{"JULIA_LOAD_PATH", "@:@paperboat:@v#.#:@stdlib"}) != julia.env.end());
 }
 
 TEST_CASE("[deps] shared: one package volume for every project; off by default", "[manifest]") {
