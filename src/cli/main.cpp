@@ -2605,10 +2605,10 @@ bool refresh_index(const IndexSource& s, bool force) {
 // `ssh-keygen -Y sign -n paperboat-index` over it. Checked against the key recorded for the index (never one the index
 // itself brings, except to trust it on first add). A signature that doesn't verify refuses the whole index; an entry not
 // listed, or not matching, is skipped and said.
-// An Ed25519 public key as given (`.pub` text: a comment after it is allowed and dropped), and as recorded: exactly one
-// key, nothing else, so a hand-edited indexes.toml can't slip a second line into allowed_signers.
+// An Ed25519 public key, wherever it comes from (--key, [signing] key, indexes.toml): exactly one key, `.pub` text with
+// its comment allowed (printable, one line) and dropped, so a hand-edited indexes.toml can't slip a second line into
+// allowed_signers. Recorded and used bare (bare_key). scripts/check_index.py reads it the same way.
 const std::regex kSshEd25519(R"(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}( [ -~]*)?)");
-const std::regex kRecordedKey(R"(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})");
 std::string bare_key(const std::string& k) { return k.substr(0, k.find(' ', 12)); }
 
 // The highest serial each signed index has shown here (<home>/index-serials.toml): an older signed snapshot, replayed
@@ -2630,14 +2630,14 @@ void set_serial(const std::string& index, std::optional<std::int64_t> serial) {
 }
 
 std::map<std::string, std::string> verified_sums(const IndexSource& s, const fs::path& dir) {
-  if (!std::regex_match(s.key, kRecordedKey)) throw Failure("index " + s.name + ": the key recorded for it isn't one Ed25519 public key: refused", 2);
+  if (!std::regex_match(s.key, kSshEd25519)) throw Failure("index " + s.name + ": the key recorded for it isn't one Ed25519 public key: refused", 2);
   std::error_code ec;
   for (const char* f : {"SHA256SUMS", "SHA256SUMS.sig"})
     if (!fs::is_regular_file(dir / f, ec) || fs::is_symlink(dir / f, ec))
       throw Failure("index " + s.name + " isn't signed (no " + f + "), but a key is recorded for it: refused", 2);
   const fs::path allowed = paths::home() / "cache" / ("allowed-signers-" + std::to_string(::getpid()));
   fs::create_directories(allowed.parent_path());
-  std::ofstream(allowed) << "paperboat-index namespaces=\"paperboat-index\" " << s.key << "\n";
+  std::ofstream(allowed) << "paperboat-index namespaces=\"paperboat-index\" " << bare_key(s.key) << "\n";
   const auto r = ProcessRunner::run_sync({"sh", "-c", "exec ssh-keygen -Y verify -f \"$1\" -I paperboat-index -n paperboat-index -s \"$2\" < \"$3\"",
                                           "sh", allowed.string(), (dir / "SHA256SUMS.sig").string(), (dir / "SHA256SUMS").string()},
                                          {}, {}, std::chrono::seconds(30));

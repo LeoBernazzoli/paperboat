@@ -356,7 +356,8 @@ Simplicial and is not a package.
 
 The index is the source from now on. For one release ``toolkits.toml`` is still shipped for the
 Simplicial builds that read it, made from the index by ``scripts/toolkits_from_index.py <index>``
-(CI fails when they differ); then it goes.
+(CI fails when they differ); then it goes. That CI step reads paperboat-index's live ``main``, so a
+toolkit release published there fails paperboat's CI until ``toolkits.toml`` is regenerated.
 
 An index's CI runs ``scripts/check_index.py <index> [--base <rev>]``: every pinned git source must
 still be what its tag points at, and with ``--base`` (a pull request's base) an entry that already
@@ -388,8 +389,10 @@ What is checked:
 - An entry that isn't listed, or doesn't match its line, is skipped and said.
 - An index that declares ``[signing]`` but has no key recorded here is refused, never read unchecked.
 - A key given for an index that isn't signed is refused.
-- A recorded key must be exactly one ``ssh-ed25519`` key (a comment given with ``--key`` is dropped);
-  anything else in ``indexes.toml``, a second key after a newline say, refuses the index.
+- A key, wherever it comes from (``--key``, ``[signing] key``, ``indexes.toml``), must be exactly one
+  ``ssh-ed25519`` key. A ``.pub`` comment after it, on the same line, is allowed and dropped, and the key
+  is recorded and used bare. Anything else refuses the index, a second key after a newline say.
+  ``check_index.py --platform`` reads it the same way.
 - ``index.toml``'s ``serial`` (``sign_index.py`` raises it at every signing, to at least the time) must
   not be lower than the highest this Paperboat has seen for the index
   (``<PAPERBOAT_HOME>/index-serials.toml``): an older signed snapshot, replayed to take a version back
