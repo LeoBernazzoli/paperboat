@@ -2740,3 +2740,36 @@ TEST_CASE("toolkits.toml made from the index is toolkits.toml: index_from_toolki
     CHECK(sx.str() == sy.str());
   }
 }
+
+TEST_CASE("toolkit list: the index's toolkit packages over toolkits.toml, with needs, blocks and pins: what Simplicial reads (pb#256)", "[cli][index]") {
+  const fs::path idx = kHome / "kit-index";
+  fs::remove_all(idx);
+  fs::create_directories(idx / "packages" / "control");
+  fs::create_directories(idx / "packages" / "newkit");
+  std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"kits\"\n";
+  const auto entry = [&](const std::string& name, const std::string& v, const std::string& provides, const std::string& deps) {
+    std::ofstream(idx / "packages" / name / (v + ".toml"))
+        << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << v << "\"\ndescription = \"" << name << " " << v
+        << "\"\nrepo = \"https://example.org/" << name << ".git\"\n" << deps << "[[addon]]\nkind = \"toolkit\"\nname = \"" << name
+        << "\"\nsource = { git = \"https://example.org/" << name << ".git\", tag = \"v" << v << "\", commit = \"" << std::string(40, v[0])
+        << "\" }\nprovides = [" << provides << "]\n";
+  };
+  entry("control", "8.0.0", "\"old\"", "");
+  entry("control", "9.0.0", "\"pid\", \"lqr\"", "[dependencies]\noptimization = \"*\"\n");
+  entry("newkit", "1.0.0", "\"thing\"", "");
+  REQUIRE(cli({"index", "add", "kits", idx.string()}).ok());
+  const auto t = json::parse(cli({"toolkit", "list", "--json"}).stdout_text);
+  cli({"index", "remove", "kits"});
+  std::map<std::string, json> by;
+  for (const auto& k : t) by[k["name"]] = k;
+  REQUIRE(t.size() == 6);
+  CHECK(t[0]["name"] == "base");  // toolkits.toml's order, the index's new ones after
+  CHECK(t[5]["name"] == "newkit");
+  CHECK(by["control"]["description"] == "control 9.0.0");
+  CHECK(by["control"]["blocks"] == json{"pid", "lqr"});
+  CHECK(by["control"]["needs"] == json{"optimization"});
+  CHECK(by["control"]["commits"] == json{{"v8.0.0", std::string(40, '8')}, {"v9.0.0", std::string(40, '9')}});
+  CHECK(by["newkit"]["kind"] == "optional");
+  CHECK(by["opencv"]["commits"].size() > 0);  // not in this index: toolkits.toml's, pins and all
+  CHECK(by["opencv"]["blocks"].size() > 0);
+}

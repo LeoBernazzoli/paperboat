@@ -1060,16 +1060,39 @@ int session_stop(Args& a) {
   return 0;
 }
 
+json index_toolkits();
+
 int toolkit_list(Args& a) {
   // base is built into Simplicial; the others are plugins Simplicial's `toolkit install` puts in <home>/toolkits/<name>
   const bool simplicial = !installed("simplicial").is_null();
   json out = json::array();
-  for (const auto& e : entries(load_toml("toolkits.toml"), "toolkits")) {
-    const std::string name = e["name"].value_or(std::string()), kind = e["kind"].value_or(std::string());
+  // the index's toolkit packages (pb#256) over toolkits.toml's, which is kept for one release; Simplicial reads this JSON
+  json from_index = index_toolkits();
+  const auto strings = [](const toml::node_view<const toml::node>& n) {
+    json v = json::array();
+    if (const auto* arr = n.as_array())
+      for (const auto& x : *arr) v.push_back(x.value_or(std::string()));
+    return v;
+  };
+  const auto add = [&](json t) {
     std::error_code ec;
-    out.push_back({{"name", name}, {"kind", kind}, {"repo", e["repo"].value_or(std::string())}, {"description", e["description"].value_or(std::string())},
-                   {"installed", simplicial && (kind == "base" || fs::is_directory(paths::home() / "toolkits" / name, ec))}});
+    t["installed"] = simplicial && (t["kind"] == "base" || fs::is_directory(paths::home() / "toolkits" / t["name"].get<std::string>(), ec));
+    out.push_back(std::move(t));
+  };
+  for (const auto& e : entries(load_toml("toolkits.toml"), "toolkits")) {
+    const std::string name = e["name"].value_or(std::string());
+    if (from_index.contains(name)) {
+      add(from_index[name]);
+      from_index.erase(name);
+      continue;
+    }
+    json commits = json::object();
+    if (const auto* c = e["commits"].as_table())
+      for (const auto& [tag, sha] : *c) commits[std::string(tag.str())] = sha.value_or(std::string());
+    add({{"name", name}, {"kind", e["kind"].value_or(std::string())}, {"repo", e["repo"].value_or(std::string())},
+         {"description", e["description"].value_or(std::string())}, {"needs", strings(e["needs"])}, {"blocks", strings(e["blocks"])}, {"commits", commits}});
   }
+  for (auto& [name, t] : from_index.items()) add(t);
   if (a.json_out) return print_json(out), 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& x : out) rows.push_back({x["name"], x["kind"], x["installed"].get<bool>() ? "installed" : "available", x["description"]});
@@ -2986,6 +3009,33 @@ const LoadedIndex* owner_of(const std::vector<LoadedIndex>& indexes, const std::
         std::ranges::any_of(li.index.entries, [&](const IndexEntry& e) { return e.name() == name; }))
       return &li;
   return nullptr;
+}
+
+// Each package of the indexes with a toolkit add-on, as toolkits.toml lists it (pb#256): the newest version's repo,
+// description, dependencies (needs) and provides (blocks), and every version's tag and commit. A name is its owner's.
+json index_toolkits() {
+  json out = json::object();
+  const auto indexes = load_indexes();
+  for (const auto& li : indexes) {
+    std::vector<const PackageManifest*> kits;
+    for (const auto& e : li.index.entries)
+      if (owner_of(indexes, e.name()) == &li && std::ranges::any_of(e.manifest.addons, [](const Addon& x) { return x.kind == "toolkit"; }))
+        kits.push_back(&e.manifest);
+    std::ranges::sort(kits, [](const auto* x, const auto* y) { return compare_versions(x->version, y->version) < 0; });
+    for (const auto* m : kits) {
+      json& t = out[m->name];
+      if (!t.contains("commits")) t["commits"] = json::object();
+      json needs = json::array();
+      for (const auto& [dep, range] : m->dependencies) needs.push_back(dep);
+      for (const auto& x : m->addons)
+        if (x.kind == "toolkit") {
+          if (!x.source.tag.empty()) t["commits"][x.source.tag] = x.source.commit;
+          t.update({{"name", m->name}, {"kind", "optional"}, {"repo", m->repo.empty() ? x.source.git : m->repo}, {"description", m->description},
+                    {"needs", needs}, {"blocks", x.provides}});
+        }
+    }
+  }
+  return out;
 }
 
 // The newest version of `name` in `range` from the index it belongs to (owner_of), never from another.
