@@ -1897,7 +1897,9 @@ TEST_CASE("package add <runtime> <name> is the registry's beside a folder of tha
   r = cli({"package", "add", "libsrt", "./Foo"}, {}, kNative, here);
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
-  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"folder-Foo", "Foo"});
+  auto both = names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text);
+  std::ranges::sort(both);  // the runtime lists in its glob's order, which is the locale's
+  CHECK(both == std::vector<std::string>{"Foo", "folder-Foo"});
   REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
