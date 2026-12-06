@@ -126,13 +126,13 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   // an app's window: the system's dialogs (window.paperboatShell), never the CLI (window.paperboat)
   expect(await w.evaluate(() => [typeof (window as {paperboatShell?: unknown}).paperboatShell, typeof (window as {paperboat?: unknown}).paperboat])).toEqual(['object', 'undefined']);
 
-  const row = page.locator('table.t tr', {hasText: 'demo-47410'});
+  const row = page.locator('table.table tr', {hasText: 'demo-47410'});
   await expect(row).toContainText('running');
   await expect(card).toContainText('running · :47410');
   await shot('apps-running');
   // its last window closed, the app's server ends
   await w.close();
-  await expect(page.locator('table.t tr', {hasText: 'demo-47410'})).toHaveCount(0, {timeout: 15_000});
+  await expect(page.locator('table.table tr', {hasText: 'demo-47410'})).toHaveCount(0, {timeout: 15_000});
   await expect(page.getByText('Nothing is running.')).toBeVisible();
 });
 
@@ -158,7 +158,7 @@ test('apps: closed and opened again at once, the new window works (pb#99)', asyn
 });
 
 test("the Active sessions row's Open, just after its window closed: a working window too (pb#99)", async () => {
-  const card = page.locator('.acard.app-demo'), row = page.locator('table.t tr', {hasText: 'demo-47410'});
+  const card = page.locator('.acard.app-demo'), row = page.locator('table.table tr', {hasText: 'demo-47410'});
   let opened = app.waitForEvent('window');
   await card.getByRole('button', {name: 'Open'}).click();
   const w = await opened;
@@ -180,7 +180,7 @@ test("the Active sessions row's Open, just after its window closed: a working wi
 test("a hub example's row Open, just after its window closed: waits out the stop of its app, not of its group (pb#99)", async () => {
   execFileSync(bin, ['example', 'open', 'hubs/lab', '--no-open'], {env: {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
     PAPERBOAT_DATA_DIR: data, PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'), PAPERBOAT_BACKENDS: 'native'}, timeout: 30_000});
-  const row = page.locator('table.t tr', {hasText: 'demo-47410'}), key = row.getByRole('button', {name: 'Open', exact: true});
+  const row = page.locator('table.table tr', {hasText: 'demo-47410'}), key = row.getByRole('button', {name: 'Open', exact: true});
   let opened = app.waitForEvent('window');
   await key.press('Enter');
   const w = await opened;
@@ -307,7 +307,9 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await page.locator('.item-row', {hasText: 'demo'}).click();
   await page.getByRole('tab', {name: /Running/}).click();
   const card = page.locator('.dbody .detail-card').first();
-  await expect(card.locator('table.t tbody tr')).toHaveCount(3);
+  await expect(card.locator('table.table tbody tr')).toHaveCount(3);
+  // the kit's .table (paperboat-ui#169): the head in muted sans over a hairline; the launcher keeps no table style of its own
+  expect(await card.locator('table.table th').first().evaluate(e => [getComputedStyle(e).borderBottomStyle, getComputedStyle(e).fontWeight])).toEqual(['solid', '400']);
   // earlier tests' toasts sit over the panel at the least width: dismiss them, for the screenshots
   const dismiss = page.locator('.toast').getByRole('button', {name: 'Dismiss'});
   while (await dismiss.count()) await dismiss.first().click({timeout: 2000}).catch(() => {});

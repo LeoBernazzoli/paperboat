@@ -35,12 +35,6 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
 .be span { font-family: var(--font-mono); } .be small { color: var(--text-muted); } .be .no { color: var(--text-muted); }
 
 .dbody { padding: var(--panel-pad); display: flex; flex-direction: column; gap: var(--gutter); }  /* the cards under the head */
-table.t { width: 100%; border-collapse: collapse; }
-table.t th { font: var(--size-2xs) var(--font-sans); color: var(--text-muted); text-align: left; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); white-space: nowrap; font-weight: 400; }
-table.t td { padding: 7px var(--space-4); border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
-table.t tr:last-child td { border-bottom: 0; }
-table.t .mono { font-size: var(--size-xs); }
-table.t tr.sel td { background: color-mix(in srgb, var(--accent) var(--tint), transparent); }
 .acts { display: flex; gap: var(--space-1); justify-content: flex-end; align-items: center; }
 .owner { display: flex; align-items: center; gap: var(--space-2); } .owner b { font-weight: 600; } .owner small { display: block; font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 /* Running (paperboat#60): the table fits its card. The owner's column takes what the others leave and cuts its name
