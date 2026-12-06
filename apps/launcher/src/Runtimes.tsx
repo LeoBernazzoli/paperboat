@@ -101,13 +101,13 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
       <div className="detail-card">
         <div className="detail-card-head"><b>Running now</b><span className="label">instances of this runtime</span></div>
         {live.length === 0 ? <div className="empty-note">None running. An app starts one when it needs it.</div> : (
-          <div className="held-wrap"><table className="t held">
+          <div className="held-wrap"><table className="table held">
             <thead><tr><th>Held by</th><th>Mode</th><th>State</th><th>CPU</th><th>Memory</th><th>Processes</th><th>Isolation</th><th></th></tr></thead>
             <tbody>{live.map(l => {
               const st = stats[l.id];
               const app = ownerApp(l.owner);
               return (
-                <tr key={l.id} className={logs?.id === l.id ? 'sel' : ''}>
+                <tr key={l.id} aria-selected={logs?.id === l.id || undefined}>
                   <td><div className="owner">{(APPS as readonly string[]).includes(app) && <AppMark app={app as (typeof APPS)[number]} size={20} idle />}
                     <span title={`${l.owner}\n${l.project || l.id}`}><b>{app || l.owner}</b><small><span>{home(l.project || '') || l.id}</span><time>&nbsp;· {Math.floor((l.uptime_s ?? 0) / 60)} m</time></small></span></div></td>
                   <td className="mono">{l.mode === 'session' ? 'kernel' : l.mode}</td>
