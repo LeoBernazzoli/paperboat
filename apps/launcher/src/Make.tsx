@@ -64,9 +64,13 @@ export function MakeDialog({client, status, act, show, onShow, onClose}: {
     if (j.state !== 'done') return void show({title: `Couldn't read ${dir}`, detail: j.error, state: 'failed'});
     const d = j.result as Dry;
     setHub(from), setSource(dir), setWhere(from ? 'hub' : 'folder');
-    setFiles(d.files.map(f => ({path: f.file.startsWith(`${dir}/`) ? f.file.slice(dir.length + 1) : f.file, abs: f.file, takes: f.label, chosen: !!f.kind,
+    // a hub's own packages/ aren't files to make from again (review of #339)
+    const mine = from ? d.files.filter(f => !f.file.startsWith(`${dir}/packages/`)) : d.files;
+    setFiles(mine.map(f => ({path: f.file.startsWith(`${dir}/`) ? f.file.slice(dir.length + 1) : f.file, abs: f.file, takes: f.label, chosen: !!f.kind,
       kind: f.kind, by: f.by})));
   };
+  /** Back to a folder of your own: nothing chosen yet. */
+  const noHub = () => (setHub(null), setSource(''), setFiles([]), setWhere('folder'));
   const chosen = files.filter(f => f.chosen && f.takes);
 
   // what it becomes: the add-ons make would write, named as it names them (a runtime's: MyTools)
@@ -106,7 +110,8 @@ export function MakeDialog({client, status, act, show, onShow, onClose}: {
     const inHub = where === 'hub' && hub;
     const dir = inHub ? `${hub.path}/packages/${name}` : `${folder}/${name}`;
     const place = inHub ? `${hub.name}/packages/${name}` : dir;
-    const n = becomes.length, addons = `${n} add-on${n === 1 ? '' : 's'}`;
+    // one add-on per kind, as make writes them (not the preview's, which may not be back yet)
+    const n = kinds.length, addons = `${n} add-on${n === 1 ? '' : 's'}`;
     const line = `package make ${q(name)} ${chosen.map(f => q(f.abs)).join(' ')} ${inHub ? `--hub ${q(hub.path)}` : `--to ${q(folder!)}`} --license ${q(lic)}`;
     setBusy(true);
     const id = show({title: `Making ${name}`, detail: `paperboat ${line}`, state: 'working'});
@@ -138,7 +143,7 @@ export function MakeDialog({client, status, act, show, onShow, onClose}: {
     <MakePackageDialog launcher files={files} onToggle={p => setFiles(fs => fs.map(f => (f.path === p ? {...f, chosen: !f.chosen} : f)))}
       from={<>
         {hubs.length > 0 && <Select label="Hub" size="sm" value={hub?.id ?? ''} options={[{value: '', label: hub ? 'A folder' : 'A hub…'}, ...hubs.map(h => ({value: h.id, label: h.name}))]}
-          onChange={v => { const h = hubs.find(x => x.id === v); if (h) void read(h.path, h); }} />}
+          onChange={v => { const h = hubs.find(x => x.id === v); if (h) void read(h.path, h); else noHub(); }} />}
         <Key size="sm" kind="quiet" onClick={() => void pickFiles()}>Choose a folder…</Key>
         {source && !hub && <small className="make-source">{source}</small>}
       </>}

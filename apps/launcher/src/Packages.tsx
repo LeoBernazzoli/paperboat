@@ -166,7 +166,7 @@ function Detail({client, pkg, installed, items, status, run}: {client: Client; p
             // a hub's: its folder in the hub, which nobody checked (unverified)
             ['Source', p?.hub ? `hub:${p.hub.name} ${p.source.startsWith(`${p.hub.path}/`) ? p.source.slice(p.hub.path.length + 1) : p.source}`
               : p?.source ?? (e && `index:${e.index} ${e.name}@${e.version}`)],
-            ['Installed', p?.installed && `${p.installed.slice(0, 10)}${pkg.pinnedBy ? `, with ${pkg.pinnedBy.label}` : ''}`],
+            ['Installed', p?.installed && `${p.installed.slice(0, 10)}${pkg.pinnedBy ? `, with ${pkg.pinnedBy.label}` : p?.hub ? ', when the hub opened' : ''}`],
             ['Used by', p?.used_by?.length ? <UsedBy apps={p.used_by} /> : undefined],
             ['Kinds', !installed && [...new Set(pkg.addons.map(a => a.kind))].filter(k => !status.kinds.some(x => x.kind === k)).map(k => `${k} waits for an app or runtime that takes it`).join(' · ')],
           ]} />

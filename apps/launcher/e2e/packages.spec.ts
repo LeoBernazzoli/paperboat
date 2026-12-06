@@ -199,7 +199,12 @@ test('Make a package…: a folder\'s files under their folders, each with what t
   await expect(d.getByRole('group', {name: 'lib'})).toContainText('Demo kits');
   await expect(d.getByRole('group', {name: 'data'})).toContainText('nothing takes .csv');
   await expect(d.getByRole('group', {name: 'data'}).getByRole('checkbox')).toBeDisabled();
+  // a name the CLI refuses, refused here first with why: Make never on for one that then fails (review of #339)
+  await d.getByRole('textbox', {name: 'Name'}).fill('My_Tools');
+  await expect(d.getByRole('alert')).toHaveText("My_Tools isn't a package name: a-z, 0-9 and -");
+  await expect(d.getByRole('button', {name: 'Make package'})).toBeDisabled();
   await d.getByRole('textbox', {name: 'Name'}).fill('mytools');
+  await expect(d.getByRole('alert')).toHaveCount(0);
   await expect(d.locator('.make-becomes')).toContainText('mytools');
   await expect(d.locator('.make-becomes')).toContainText('2 .kit');
   await expect(d.getByRole('button', {name: 'Make package'})).toBeDisabled();  // no folder to make it in yet
@@ -258,6 +263,42 @@ test("From your hubs: a hub's package in its own group, with the hub's name; it 
   await expect(bay).toContainText('updates with the hub');
   await expect(bay).toContainText('unverified');
   await expect(bay).toContainText('hub:Pump study packages/pumpkit');
+  await expect(bay).toContainText(', when the hub opened');
   await expect(bay.getByRole('button', {name: 'Remove'})).toBeVisible();
   await shot('from-hub');
+});
+
+test("Make from a hub: the hub's files, not its packages/; made in the hub and installed from it; back to a folder", async () => {
+  // Malachite, as far as the Launcher asks it: `hub list` (its commands.toml's), the one hub of the test before
+  const hub = join(home, 'pump-study'), malachite = join(home, 'apps/malachite');
+  mkdirSync(join(malachite, 'bin'), {recursive: true});
+  writeFileSync(join(home, 'apps/malachite.toml'), 'version = "0.1.0"\nfrom = ""\n');
+  writeFileSync(join(malachite, 'commands.toml'), 'cli = "bin/malachite"\n\n[[command]]\nid = "hub.list"\nname = "hub list"\nargs = ""\n' +
+    'desc = "The hubs on this computer"\ngroup = "Hubs"\n');
+  writeFileSync(join(malachite, 'bin/malachite'), `#!/bin/sh\n[ "$1 $2" = "hub list" ] && echo '${JSON.stringify([{id: 'h1', name: 'Pump study', path: hub}])}'\nexit 0\n`);
+  chmodSync(join(malachite, 'bin/malachite'), 0o755);
+  mkdirSync(join(hub, 'lib'), {recursive: true});
+  writeFileSync(join(hub, 'lib/valve.kit'), 'valve\n');
+  await page.getByRole('button', {name: 'Make a package…'}).click();
+  const d = page.getByRole('dialog', {name: 'Make a package'});
+  await d.getByRole('button', {name: 'Hub'}).click();
+  await page.getByRole('menu', {name: 'Hub'}).getByText('Pump study').click();
+  await expect(d.getByRole('group', {name: 'lib'})).toContainText('valve.kit');
+  await expect(d.locator('.make-files')).not.toContainText('pump.kit');  // packages/pumpkit: made before, not a file of yours
+  await d.getByRole('textbox', {name: 'Name'}).fill('valves');
+  await expect(d.locator('.make-where')).toContainText('Pump study');
+  await shot('make-hub');
+  await d.getByRole('button', {name: 'Make package'}).click();
+  await expect(page.locator('.toast', {hasText: 'valves 0.1.0 made'})).toContainText('in Pump study/packages/valves · installed for you · 1 add-on');
+  expect(existsSync(join(hub, 'packages/valves/demo-kit/valve.kit'))).toBe(true);
+  await expect(page.getByRole('group', {name: 'From your hubs'})).toContainText('valves');
+  // A folder again: the hub's files go, and Make waits for yours
+  await page.getByRole('button', {name: 'Make a package…'}).click();
+  await d.getByRole('button', {name: 'Hub'}).click();
+  await page.getByRole('menu', {name: 'Hub'}).getByText('Pump study').click();
+  await expect(d.getByRole('group', {name: 'lib'})).toBeVisible();
+  await d.getByRole('button', {name: 'Hub'}).click();
+  await page.getByRole('menu', {name: 'Hub'}).getByText('A folder').click();
+  await expect(d.getByRole('group', {name: 'lib'})).toHaveCount(0);
+  await d.getByRole('button', {name: 'Cancel'}).click();
 });
