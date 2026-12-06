@@ -147,11 +147,11 @@ Packages
 
    * - Command
      - What it does
-   * - ``package list [<runtime> --project <dir>]``
+   * - ``package list [<runtime> [--project <dir>]]``
      - The Paperboat packages installed, or a project's runtime packages
-   * - ``package add <runtime> <package>[@<version>] --project <dir>``
-     - Add a package to a project (Julia: or a git URL); the new form is ``addon add``
-   * - ``package remove <package> | <runtime> <package> --project <dir>``
+   * - ``package add <runtime> <package>[@<version>] [--project <dir>]``
+     - Add a package to a project, or for every folder without --project (Julia: or a git URL); the new form is ``addon add``
+   * - ``package remove <package> | <runtime> <package> [--project <dir>]``
      - Remove a Paperboat package and its add-ons (or a project's runtime package: ``addon remove``)
    * - ``package folders [<runtime>]``
      - The folders that have packages

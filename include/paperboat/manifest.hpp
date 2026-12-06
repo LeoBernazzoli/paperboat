@@ -41,8 +41,11 @@ struct Packages {
   std::vector<std::pair<std::string, std::string>> shelf;  // {name, note}: a few to start from
   bool writes_project = false;        // add and remove change the project's own files: it is writable for them
   std::vector<std::string> run;
-  // start, list, add, add_version (a version given), add_url (a URL given: allowed only with it), remove, remove_version
+  // start, list, add, add_version (a version given), add_url (a URL given: allowed only with it), remove, remove_version.
+  // The user scope (pb#257): user_start, and user_<part> for any part it does differently
   std::map<std::string, std::string> scripts;
+  // installs once for every folder too: through a user-scope lease, into the runtime's user volume
+  bool user() const { return scripts.contains("user_start"); }
 };
 
 struct Manifest {
@@ -89,9 +92,10 @@ struct Manifest {
 };
 
 // What `paperboat package <op>` (add, remove, list) runs for `name` (a URL when `url`) and the policy it needs:
-// the network for an add only, the project writable for add and remove where writes_project.
+// the network for an add only, the project writable for add and remove where writes_project. `user`: in the user scope
+// (pb#257), user_start then each part's user_ form where there is one; no project is written.
 std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packages& pk, const std::string& op, const std::string& name,
-                                                                    const std::string& version, bool url);
+                                                                    const std::string& version, bool url, bool user = false);
 
 // Parse a runtime.toml. Every error names the file and the key.
 Manifest parse_manifest(std::string_view toml, const fs::path& source = "<memory>");

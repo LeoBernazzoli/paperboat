@@ -226,6 +226,37 @@ TEST_CASE("a user-scope lease writes the user volume; every folder reads it, non
   }
 }
 
+// @paperboat (pb#257): a Julia package added for every folder, in a user-scope lease, loads with `using` in any folder's
+// runtime, behind the folder's own environment. A local package written into the environment by hand: no registry, offline.
+TEST_CASE("a Julia package in @paperboat loads with using in every folder (pb#257)", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  d.start();
+  auto c = d.client();
+  const char* add = R"sh(
+set -e
+u=6b3a9f8e-2c1d-4e5f-9a7b-3c2d1e0f9a8b
+mkdir -p /work/deps/dev/PbHello/src /work/deps/environments/paperboat
+printf 'name = "PbHello"\nuuid = "%s"\nversion = "0.1.0"\n' $u > /work/deps/dev/PbHello/Project.toml
+printf 'module PbHello\ngreet() = "hello from every folder"\nend\n' > /work/deps/dev/PbHello/src/PbHello.jl
+printf '[deps]\nPbHello = "%s"\n' $u > /work/deps/environments/paperboat/Project.toml
+printf 'manifest_format = "2.0"\n\n[[deps.PbHello]]\npath = "/work/deps/dev/PbHello"\nuuid = "%s"\nversion = "0.1.0"\n' $u > /work/deps/environments/paperboat/Manifest.toml
+echo added
+)sh";
+  const auto [code, out] = exec(*c, {{"runtime", "julia@1.11"}, {"scope", "user"}, {"command", {"sh", "-c", add}}});
+  INFO(out << d.log());
+  REQUIRE(code == 0);
+  for (const char* folder : {"a", "b"}) {
+    const fs::path project = d.root / folder;
+    fs::create_directories(project);
+    const auto [uc, uout] = exec(*c, {{"runtime", "julia@1.11"}, {"project", project.string()},
+                                      {"command", {"julia", "--startup-file=no", "--project=/work/project", "-e", "using PbHello; println(PbHello.greet())"}}});
+    INFO(uout);
+    CHECK(uc == 0);
+    CHECK_THAT(uout, ContainsSubstring("hello from every folder"));
+  }
+}
+
 TEST_CASE("a client that goes away releases its runtime", "[podman]") {
   NEED_PODMAN();
   Daemon d;

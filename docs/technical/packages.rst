@@ -127,7 +127,8 @@ package, index or account:
    paperboat addon kinds                                     # the kinds, who takes each, and the scope
    paperboat addon add toolkit ~/src/my-toolkit              # a folder, given to the handler as it is
    paperboat addon add toolkit https://github.com/me/tk.git@v0.2.0 --name tk
-   paperboat addon add julia-package Plots --project ~/work  # a runtime's kind: into one project
+   paperboat addon add julia-package Plots                   # a runtime's kind: for every folder (user scope)
+   paperboat addon add julia-package Plots --project ~/work  # … or into one project
    paperboat addon add runtime ~/ros2/runtime.toml           # a runtime manifest, into the catalog
    paperboat addon list [<kind>] [--loose]
    paperboat addon remove toolkit tk
@@ -162,7 +163,7 @@ The installed add-ons: ``<PAPERBOAT_HOME>/packages/installed.toml``
    - ``by``: who installed it;
    - ``source``;
    - ``commit``, for a git source;
-   - ``project``, for a project's add-on;
+   - ``project``, for a project's add-on (none: the user scope, every folder);
    - ``added``.
 
    ``paperboat addon`` and ``paperboat package`` write it; don't edit it by hand. ``addon remove``
@@ -186,17 +187,46 @@ reports, one line each, with the command that fixes it:
 nothing behind them. It never deletes an add-on. It never drops a record a package brought (it says
 to install the package again), nor one whose app's ``addons.toml`` it had to skip: those kinds are
 unknown for now, not gone. It exits 1 while something is left to fix, so a
-script can check it. A runtime's kind is per project, and each project's own files (Julia's
-``Project.toml``) say what it has.
+script can check it. A runtime's kind isn't checked: each project's own files (Julia's
+``Project.toml``), and the user scope's environment, say what they have.
 
 The old words
 -------------
 
-``paperboat package add|remove <runtime> <name> --project <dir>`` still works, says its new form
-(``paperboat addon add|remove <kind> <name> --project <dir>``), and records what it adds. A runtime
+``paperboat package add|remove <runtime> <name> [--project <dir>]`` still works, says its new form
+(``paperboat addon add|remove <kind> <name> [--project <dir>]``), and records what it adds. Without
+``--project`` it is the user scope, as below. A runtime
 given with its version (``julia@1.11``) keeps the old behaviour. ``package list``, ``package
 folders``, ``package search`` and ``package info julia`` are unchanged. Simplicial's own
 ``toolkit install`` keeps working too; ``package doctor --fix`` records what it installed.
+
+Every folder: the user scope
+----------------------------
+
+A runtime's kind (``julia-package``) installs **once for every folder** when no ``--project`` is
+given (pb#257), as a toolkit does. ``addon kinds`` shows its scope as ``user``.
+
+- **Where it goes:** each runtime has a user volume under paperboatd's state. The package scripts
+  write it, in a lease of their own (``scope = "user"``). For omc every other lease reads it and never
+  writes it. For Julia it is the shared depot, which every folder's (not read-only) session already
+  has writable, so a folder's own code could change ``@paperboat`` too, as it could change the
+  depot's packages before; an example's session can't.
+- **Julia:** the stacked environment ``@paperboat`` in the shared depot, with
+  ``JULIA_LOAD_PATH = "@:@paperboat:@v#.#:@stdlib"`` (``@v#.#`` is empty in the image; natively it keeps the host user's ``~/.julia/environments/v1.11``, Revise and the like). A session's project comes first, so a package or
+  version the project has wins over the user's. If a project pins a dependency at a version the user
+  package can't use, that package may fail to load there: add it to the project instead.
+- **One project:** ``--project <dir>`` still installs into that project alone, as before.
+- **Records:** ``installed.toml`` records a user-scope add-on with no ``project``. ``paperboat
+  package list julia`` lists the user scope's packages; ``--project <dir>`` lists a project's.
+- **Packages:** ``package install`` without ``--project`` sends a package's add-ons of such a kind to
+  the user scope (``install … , for every folder`` in the plan), and ``package remove`` takes them
+  out again.
+
+.. code-block:: text
+
+   paperboat addon add julia-package Example                 # in every folder's sessions: using Example
+   paperboat package list julia                              # what every folder has
+   paperboat addon remove julia-package Example
 
 Installing a package
 --------------------
@@ -228,11 +258,13 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
    installs when an app or runtime that takes the kind is installed (``app install``, or ``addon add
    runtime``). Two packages waiting for the same add-on share one waiting record, so it installs once
    and both own it. It then becomes the package's like the others. One that fails keeps waiting and says
-   why; it never fails the app's install. A runtime's kind still needs ``--project``, so such an
-   add-on doesn't install by itself.
+   why; it never fails the app's install. A runtime's kind installs for every folder when the
+   runtime has a user scope; one that hasn't waits for ``--project``.
 ``skipped``
-   A runtime's kind (``julia-package``) goes into a project. Without ``--project`` it is left out,
-   until user-wide add-ons come (pb#257).
+   A runtime's kind with no user scope goes into a project. Without ``--project`` it is left out. A
+   runtime's kind from ``git`` or a ``path`` is left out too, with or without ``--project``: a runtime
+   adds by name or URL, not from a checkout, until pb#260. ``paperboat addon add julia-package <git
+   url>`` adds one yourself.
 ``incompatible``
    The declaring app's or runtime's version is outside the add-on's ``host`` range.
 ``conflict``

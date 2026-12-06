@@ -331,6 +331,28 @@ TEST_CASE("each shipped runtime's [packages] runs what the CLI ran before, byte 
   CHECK(c.resolve("python")->packages->note.find("aren't recorded in the project") != std::string::npos);
 }
 
+// User scope (pb#257): user_start says a runtime has one, and how its scripts start there; user_add, user_remove and
+// user_list (and their _version, _url forms) replace the project's part where they are given.
+TEST_CASE("[packages] user_start: the user scope's scripts, the project's parts unless user_ ones replace them", "[manifest]") {
+  const std::string base = std::string(kMinimal) + "[packages]\nrun = ['sh', '-c', '{script}']\nwrites_project = true\nstart = 'P; '\n"
+                                                   "add = 'add {name}; '\nremove = 'rm {name}; '\nlist = 'ls'\n";
+  const Manifest none = parse_manifest(base);
+  CHECK_FALSE(none.packages->user());
+  const Manifest m = parse_manifest(base + "user_start = 'U; '\nuser_list = 'ls-user'\n");
+  CHECK(m.packages->user());
+  const auto [cmd, policy] = package_command(*m.packages, "add", "X", "", false, true);
+  CHECK(cmd == std::vector<std::string>{"sh", "-c", "U; add X; ls-user"});
+  CHECK(policy == nlohmann::json{{"network", true}});  // no project to write
+  CHECK(package_command(*m.packages, "list", "", "", false, true).first.back() == "U; ls-user");
+  CHECK(package_command(*m.packages, "add", "X", "", false).first.back() == "P; add X; ls");  // a project's, as before
+  CHECK_THROWS_WITH(parse_manifest(base + "user_add = 'x'\n"), ContainsSubstring("packages.user_start"));  // a user_ part needs it
+  // Julia's: @paperboat, the shared depot's stacked environment, after the project's and before the standard library
+  const Manifest julia = load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "julia" / "runtime.toml");
+  REQUIRE(julia.packages->user());
+  CHECK(julia.packages->scripts.at("user_start").find(R"(Pkg.activate("paperboat"; shared=true)") != std::string::npos);
+  CHECK(std::ranges::find(julia.env, std::pair<std::string, std::string>{"JULIA_LOAD_PATH", "@:@paperboat:@v#.#:@stdlib"}) != julia.env.end());
+}
+
 TEST_CASE("[deps] shared: one package volume for every project; off by default", "[manifest]") {
   CHECK_FALSE(parse_manifest(kMinimal).deps_shared);
   CHECK(parse_manifest(std::string(kMinimal) + "[deps]\nshared = true\n").deps_shared);

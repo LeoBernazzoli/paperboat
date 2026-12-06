@@ -1,7 +1,8 @@
 # Julia 1.11. The image holds the toolchain only; packages live in the deps volume (/work/deps, first on
 # JULIA_DEPOT_PATH; the trailing ":" keeps the image's own depot behind it), one for every project ([deps] shared),
 # as ~/.julia is: what one folder installed and precompiled (JulixPlot, the runtime's own image), the next finds.
-# Each project's environment (Project.toml, Manifest.toml) stays in its folder. A read-only lease (an example) has a
+# Each project's environment (Project.toml, Manifest.toml) stays in its folder. What is installed for every folder (pb#257)
+# is the stacked environment @paperboat in that depot (environments/paperboat), after the project's on the load path. A read-only lease (an example) has a
 # volume of its own first and the shared one read-only behind it (/work/shared-deps): it never changes every project's.
 # session and station speak paperboat-runtime/0 through lib/ (the PaperboatRuntime package, stdlib only),
 # which the daemon mounts at /opt/pb. Its precompiled image goes in the deps volume (lib/serve.jl).
@@ -22,6 +23,7 @@ station = ["julia", "--startup-file=no", "--threads=2", "{lib}/serve.jl", "{ipc}
 [env]
 HOME             = "/tmp"
 JULIA_DEPOT_PATH = "/work/deps:/work/shared-deps:"  # a read-only lease: its own, then the shared one
+JULIA_LOAD_PATH  = "@:@paperboat:@v#.#:@stdlib"  # the project's first (it wins), the user's, Julia's default (natively ~/.julia's), the stdlib
 GKSwstype        = "100"         # GR (Plots) draws headless, never opening a window
 
 [deps]
@@ -57,6 +59,8 @@ add_version    = '''Pkg.add(Pkg.PackageSpec(name="{name}", version="{version}"))
 add_url        = '''Pkg.add(url="{name}"); '''
 remove         = '''Pkg.offline(true); Pkg.rm("{name}"); '''
 list           = '''for p in values(Pkg.dependencies()); p.is_direct_dep && println("PKG ", p.name, " ", something(p.version, "")); end'''
+# for every folder (pb#257): @paperboat in the shared depot, which a user-scope lease has writable as /work/deps
+user_start     = '''import Pkg; Pkg.activate("paperboat"; shared=true, io=devnull); '''
 
 [native]
 requires = "julia"

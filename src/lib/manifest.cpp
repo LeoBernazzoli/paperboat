@@ -176,7 +176,9 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   }
   if (m.image_ref.empty() && m.native_requires.empty()) fail(source, "image", "a runtime needs an [image] or a [native] recipe");
   if (const auto* p = t["packages"].as_table()) {
-    static const std::vector<std::string> parts = {"start", "list", "add", "add_version", "add_url", "remove", "remove_version"};
+    static const std::vector<std::string> parts = {"start", "list", "add", "add_version", "add_url", "remove", "remove_version",
+                                                   "user_start", "user_list", "user_add", "user_add_version", "user_add_url",
+                                                   "user_remove", "user_remove_version"};
     Packages pk;
     for (const auto& [k, v] : *p) {
       const std::string key(k.str()), at = "packages." + key;
@@ -203,6 +205,8 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     if (pk.run.empty()) fail(source, "packages.run", "missing");
     for (const char* k : {"add", "remove", "list"})
       if (!pk.scripts.contains(k)) fail(source, std::string("packages.") + k, "missing");
+    for (const auto& [k, v] : pk.scripts)
+      if (k.starts_with("user_") && !pk.user()) fail(source, "packages.user_start", "missing: " + k + " is for the user scope, which starts with it");
     m.packages = std::move(pk);
   }
   if (const auto* hc = t["healthcheck"].as_table())
@@ -246,16 +250,18 @@ nlohmann::json to_json(const Manifest& m) {
 }
 
 std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packages& pk, const std::string& op, const std::string& name,
-                                                                    const std::string& version, bool url) {
+                                                                    const std::string& version, bool url, bool user) {
   nlohmann::json policy = nlohmann::json::object();
   if (op == "add") policy["network"] = true;
-  if (op != "list" && pk.writes_project) policy["writable_project"] = true;
-  std::string script = pk.scripts.contains("start") ? pk.scripts.at("start") : "";
+  if (op != "list" && pk.writes_project && !user) policy["writable_project"] = true;
+  const auto has = [&](const std::string& k) { return pk.scripts.contains(k) || (user && pk.scripts.contains("user_" + k)); };
+  const auto part_of = [&](const std::string& k) { return user && pk.scripts.contains("user_" + k) ? pk.scripts.at("user_" + k) : pk.scripts.at(k); };
+  std::string script = has("start") ? part_of("start") : "";
   if (op != "list") {
-    const std::string part = url ? "add_url" : version.empty() || !pk.scripts.contains(op + "_version") ? op : op + "_version";
-    script += expand({pk.scripts.at(part)}, {{"name", name}, {"version", version}})[0];
+    const std::string part = url ? "add_url" : version.empty() || !has(op + "_version") ? op : op + "_version";
+    script += expand({part_of(part)}, {{"name", name}, {"version", version}})[0];
   }
-  script += pk.scripts.at("list");
+  script += part_of("list");
   return {expand(pk.run, {{"script", script}}), policy};
 }
 

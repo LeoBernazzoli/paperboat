@@ -811,6 +811,43 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   CHECK(bad.exit_code == 2);
 }
 
+// pb#257, the user scope: `addon add julia-package` with no --project puts the package in @paperboat, once, and a
+// session in any folder (Julix's, Malachite's) loads it with `using`. Natively the depot is the same shared volume.
+TEST_CASE("julia: a package added for every folder loads in every folder's session (pb#257)", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
+  INFO("julia on " << backend);
+  Daemon d;
+  d.start();
+  // the package's repository where the user-scope lease can see it: in the user volume (Julia's shared depot)
+  const fs::path depot = d.state / "deps" / "julia-1-11" / "shared", tiny = depot / "src" / "TinyEvery";
+  fs::create_directories(tiny / "src");
+  std::ofstream(tiny / "Project.toml") << "name = \"TinyEvery\"\nuuid = \"4f1d6c2a-7b3e-4a9d-8c5f-2e1b0a9d8c7e\"\nversion = \"0.1.0\"\n";
+  std::ofstream(tiny / "src" / "TinyEvery.jl") << "module TinyEvery\nhello() = 257\nend\n";
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", tiny.string(), "-c", "user.name=t", "-c", "user.email=t@t"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, 30s).ok());
+  };
+  git({"init", "-q"});
+  git({"add", "."});
+  git({"commit", "-q", "-m", "tiny"});
+  const std::string url = "file://" + (backend == "podman" ? std::string("/work/deps/src/TinyEvery") : tiny.string());
+  const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "addon", "add", "julia-package", url, "--name", "TinyEvery",
+                                            "--backend", backend, "--socket", d.socket.string()},
+                                           {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+  INFO(add.stdout_text << add.stderr_text);
+  REQUIRE(add.ok());
+  CHECK_THAT(add.stdout_text, ContainsSubstring("TinyEvery"));
+  auto control = d.client();  // holds the leases
+  for (const char* folder : {"a", "b"}) {
+    const fs::path project = d.root / folder;
+    fs::create_directories(project);
+    const json l = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend}, {"project", project.string()}});
+    RuntimeClient rt(l["ipc"].get<std::string>(), std::chrono::seconds(180));
+    CHECK(text(rt.request("eval", {{"code", "using TinyEvery; TinyEvery.hello()"}})) == "257");
+  }
+}
+
 // pb#111 review: each daemon's lease sockets are its own, even with another daemon's socket in the same folder.
 TEST_CASE("two daemons with sockets in one folder keep their leases' sockets apart", "[runtime]") {
   const auto runtime = GENERATE(from_range(sessions()));
