@@ -198,6 +198,34 @@ TEST_CASE("two instances of a runtime share the project's deps volume (pb#168)",
   CHECK_THAT(out, ContainsSubstring("wrote"));
 }
 
+// User scope (pb#257): written once by a user-scope lease, read (never written) by every folder's lease of the runtime.
+TEST_CASE("a user-scope lease writes the user volume; every folder reads it, none writes it (pb#257)", "[podman]") {
+  NEED_PODMAN();
+  static const Catalog shipped = [] {
+    Catalog x;
+    x.add_dir(PAPERBOAT_RUNTIMES_DIR);
+    return x;
+  }();
+  const auto m = std::ranges::find_if(shipped.all(), [](const Manifest& x) { return x.has_mode("exec") && !x.image_ref.empty() && !x.deps_shared; });
+  if (m == shipped.all().end()) SKIP("no shipped runtime keeps a volume per project");
+  Daemon d;
+  d.start();
+  auto c = d.client();
+  const auto [wrote, wout] = exec(*c, {{"runtime", m->name}, {"scope", "user"}, {"command", {"sh", "-c", "echo 7 > /work/deps/mine && echo wrote"}}});
+  INFO(wout << d.log());
+  CHECK(wrote == 0);
+  for (const char* folder : {"a", "b"}) {
+    const fs::path project = d.root / folder;
+    fs::create_directories(project);
+    const auto [code, out] = exec(*c, {{"runtime", m->name}, {"project", project.string()},
+                                       {"command", {"sh", "-c", "echo \"read $(cat /work/user/mine)\"; (: > /work/user/new) 2>/dev/null && echo written || echo refused"}}});
+    INFO(out);
+    CHECK(code == 0);
+    CHECK_THAT(out, ContainsSubstring("read 7"));
+    CHECK_THAT(out, ContainsSubstring("refused"));
+  }
+}
+
 TEST_CASE("a client that goes away releases its runtime", "[podman]") {
   NEED_PODMAN();
   Daemon d;

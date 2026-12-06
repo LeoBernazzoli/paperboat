@@ -39,6 +39,9 @@ struct AcquireRequest {
   // sandbox around the native process (Landlock, sandbox-exec); a backend that can't is passed over.
   // Not with policy.writable_project. The runtime's working directory is the lease's work folder.
   bool readonly = false;
+  // "user" (pb#257): the runtime's user volume as its deps, writable: what installs a package once for every folder.
+  // Exec only, with no project. "": a project's volume (or none), with the user volume read-only beside it.
+  std::string scope;
   std::string backend;                  // "" = the manager's preference
   std::string owner;                    // "simplicial", "articula", "cli": shown in ps
   bool allow_unpinned = false;

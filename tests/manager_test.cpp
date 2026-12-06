@@ -59,6 +59,7 @@ struct Fake final : Backend {
     running[s.name] = i;
     readonly[s.name] = s.readonly;
     shared_deps[s.name] = s.shared_deps;
+    user[s.name] = s.user;
     ++starts;
     return i;
   }
@@ -101,6 +102,7 @@ struct Fake final : Backend {
   std::map<std::string, Instance> running;
   std::map<std::string, bool> readonly;  // what each start was asked for
   std::map<std::string, fs::path> shared_deps;
+  std::map<std::string, fs::path> user;  // the user volume each start was given, read-only
   std::vector<std::string> stopped;
   int starts = 0, pulls = 0;
   bool fail_next = false;
@@ -115,7 +117,7 @@ Manifest manifest(const std::string& name, bool pinned = true, std::vector<std::
   m.image_ref = "example.org/" + name + ":1.0.0";
   if (pinned) m.image_digest = "sha256:" + std::string(64, 'a');
   m.entry = {{"station", {"serve"}}, {"session", {"repl"}}};
-  m.mounts = {{"project", "/work/project"}, {"deps", "/work/deps"}, {"shared_deps", "/work/shared-deps"}, {"work", "/work/out"}, {"ipc", "/run/pb"}};
+  m.mounts = {{"project", "/work/project"}, {"deps", "/work/deps"}, {"shared_deps", "/work/shared-deps"}, {"user", "/work/user"}, {"work", "/work/out"}, {"ipc", "/run/pb"}};
   m.native_requires = "sh";
   m.native_entry = {{"station", {"sh"}}};
   return m;
@@ -584,6 +586,12 @@ TEST_CASE("a read-only project's container: the project :ro, the work folder the
   s.readonly = false;
   const auto plain = isolation_flags(s, "podman", false);
   CHECK(std::ranges::find(plain, "--workdir") == plain.end());
+  CHECK(std::ranges::find_if(plain, [](const std::string& flag) { return flag.find("/work/user") != std::string::npos; }) == plain.end());
+  s.user = "/state/deps/omc-1-27/user";  // the user's packages (pb#257): every lease reads them, none writes them
+  const auto uf = isolation_flags(s, "podman", false);
+  CHECK(std::ranges::find(uf, "/state/deps/omc-1-27/user:/work/user:ro") != uf.end());
+  const auto ul = isolation_flags(s, "podman", true);  // SELinux, the project mounted: labelling is off, never relabelled
+  CHECK(std::ranges::find(ul, "/state/deps/omc-1-27/user:/work/user:ro") != ul.end());
 }
 
 TEST_CASE("a slow podman ps while a warm runtime is checked holds up nothing else (pb#109)", "[manager]") {
@@ -749,6 +757,68 @@ TEST_CASE("a runtime whose packages are shared has one volume for every project;
   CHECK(fs::exists(ja["deps"].get<std::string>()));
   CHECK_FALSE(fs::exists(pa["deps"].get<std::string>()));
   CHECK_FALSE(fs::exists(ro["deps"].get<std::string>()));
+  fs::remove_all(o.state);
+}
+
+// User scope (pb#257): a package installed once for the user, in every folder. A user-scope lease (exec, no project) writes
+// the runtime's user volume, its shared one when its packages are shared (Julia's depot, with @paperboat in it); every
+// other lease of the runtime reads that volume only, as /work/user (Julia's leases have the shared one already).
+TEST_CASE("a user-scope lease writes the runtime's user volume; every other lease reads it only", "[manager]") {
+  Catalog c;
+  Manifest julia = manifest("julia");
+  julia.deps_shared = true;
+  c.add(julia);
+  c.add(manifest("omc"));
+  std::vector<std::unique_ptr<Backend>> b;
+  b.push_back(std::make_unique<Fake>("podman"));
+  auto* fake = static_cast<Fake*>(b.back().get());
+  ManagerOptions o;
+  o.daemon_id = "boot:42";
+  o.state = temp_dir("pb-manager-user-");
+  o.backend_order = {"podman"};
+  Manager manager(std::move(c), std::move(b), o, [](const json&) {});
+  const fs::path a = o.state / "a", bb = o.state / "b";
+  fs::create_directories(a);
+  fs::create_directories(bb);
+  const auto lease = [&](const std::string& runtime, const std::string& mode, const fs::path& project, const std::string& scope = "",
+                         bool readonly = false) {
+    AcquireRequest r;
+    r.runtime = runtime;
+    r.mode = mode;
+    if (mode == "exec") r.command = {"true"};
+    r.project = project;
+    r.scope = scope;
+    r.readonly = readonly;
+    return manager.acquire(r, 1);
+  };
+  const auto user_of = [&](const json& l) { return fake->user.at(l["instance"].get<std::string>()); };
+
+  const json ou = lease("omc", "exec", {}, "user");
+  CHECK(fs::path(ou["deps"].get<std::string>()).filename() == "user");
+  CHECK(user_of(ou) == fs::path(ou["deps"].get<std::string>()));  // its deps, and /work/user too: one path in every lease
+  const json oa = lease("omc", "session", a), ob = lease("omc", "session", bb), oro = lease("omc", "session", a, "", true), on = lease("omc", "exec", {});
+  CHECK(oa["deps"] != ou["deps"]);  // each project keeps its own
+  for (const auto& l : {oa, ob, oro, on}) CHECK(user_of(l) == fs::path(ou["deps"].get<std::string>()));  // and reads the user's
+
+  const json ja = lease("julia", "session", a), ju = lease("julia", "exec", {}, "user"), jro = lease("julia", "session", a, "", true);
+  CHECK(ju["deps"] == ja["deps"]);  // the shared depot is the user volume: @paperboat lives in it
+  for (const auto& l : {ja, ju, jro}) CHECK(user_of(l).empty());
+  CHECK(fake->shared_deps.at(jro["instance"].get<std::string>()) == fs::path(ja["deps"].get<std::string>()));
+
+  // the user scope is no project: volumes has no row for it, and prune never takes it
+  for (const auto& v : manager.volumes()) CHECK_FALSE(v["project"].get<std::string>().empty());
+  for (const auto& l : {ou, oa, ob, oro, on, ja, ju, jro}) manager.release(l["id"].get<std::string>(), 1);
+  fs::remove_all(a);
+  fs::remove_all(bb);
+  manager.prune(false);
+  CHECK(fs::exists(ou["deps"].get<std::string>()));
+  CHECK(fs::exists(ja["deps"].get<std::string>()));
+
+  // only for the package scripts: exec, no project, writable
+  fs::create_directories(a);
+  CHECK_THROWS_WITH(lease("omc", "session", {}, "user"), ContainsSubstring("exec"));
+  CHECK_THROWS_WITH(lease("omc", "exec", a, "user"), ContainsSubstring("no project"));
+  CHECK_THROWS_WITH(lease("omc", "exec", {}, "everyone"), ContainsSubstring("scope"));
   fs::remove_all(o.state);
 }
 
