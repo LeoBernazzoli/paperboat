@@ -1497,7 +1497,7 @@ void check_for_every_folder(Args& a, const Manifest& m, const std::vector<Packag
   if (!check || adds.empty()) return;
   std::string names;
   for (const auto& x : adds) names += (names.empty() ? "" : ", ") + x.name;
-  if (!a.json_out) std::cerr << "checking " << names << " against what every folder has (" << m.name << ")…\n";
+  if (!a.json_out) std::cerr << "checking " << names << " against your packages (" << m.name << ")…\n";
   json args = {{"runtime", m.name}, {"command", check->first}, {"policy", check->second}, {"scope", "user"}};
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   const auto [code, out] = run_in(a, args);
@@ -1506,7 +1506,7 @@ void check_for_every_folder(Args& a, const Manifest& m, const std::vector<Packag
   std::istringstream in(out);
   for (std::string line; std::getline(in, line);)
     if (line.starts_with("CONFLICT ")) why += line.substr(9) + "\n";
-  throw Failure(names + " can't go in for every folder: it conflicts with what every folder has, or can't be resolved; nothing was changed:\n" +
+  throw Failure(names + " can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n" +
                     (why.empty() ? tail_of(out) : why),
                 1);
 }
@@ -1805,7 +1805,7 @@ json package_plan(const PackageManifest& p, const std::string& project = "") {
       state = "skipped", why = "a runtime's " + a.kind + " from " + a.source.type + " isn't installed yet (pb#260): add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "url") state = "unsupported", why = "an archive source installs with the index (pb#256)";
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
-    else state = "install", why = "→ " + by[0]->label + (!by[0]->runtime.empty() && project.empty() ? ", for every folder" : "");
+    else state = "install", why = "→ " + by[0]->label;
     if (state == "install") {
       const std::string where = by[0]->runtime.empty() ? "" : project;
       for (const auto& r : rows)
@@ -4070,7 +4070,7 @@ std::string lower_text(std::string s) {
 
 // `package search <text>`: the newest version of every package whose name, label, description or provides has it.
 int package_index_search(Args& a) {
-  const std::string want = lower_text(need_arg(a, "text"));
+  const std::string want = lower_text(a.arg(0));  // none: every package (the Launcher's Available, pb#258)
   json out = json::array();
   const auto indexes = load_indexes();
   for (const auto& li : indexes) {
@@ -4084,8 +4084,11 @@ int package_index_search(Args& a) {
         for (const auto& p : x.provides) hay += " " + p;
       if (lower_text(hay).find(want) == std::string::npos) continue;
       const LoadedIndex* owner = owner_of(indexes, n);
+      json addons = json::array();
+      for (const auto& x : m->addons) addons.push_back({{"kind", x.kind}, {"name", x.name}, {"provides", x.provides}});
       out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"index", li.source.name}, {"paid", m->paid()},
-                     {"shadowed", owner != &li}});
+                     {"shadowed", owner != &li}, {"label", m->label}, {"license", m->license}, {"publisher", m->publisher},
+                     {"dependencies", m->dependencies}, {"addons", addons}, {"signed", !li.source.key.empty()}});
     }
   }
   if (a.json_out) return print_json(out), 0;
@@ -4630,6 +4633,19 @@ int package_status(Args& a) {
               {"dependencies", json::object()}, {"addons", json::array()}};
     if (const auto* d = r["dependencies"].as_table())
       for (const auto& [dep, range] : *d) p["dependencies"][std::string(dep.str())] = range.value_or(std::string());
+    // what its kept copy's manifest says of it, and its own icon there (RFC §4): a file in the package, at most 64 KB,
+    // never a link; else none, and the generic icon shows
+    p["label"] = p["description"] = p["license"] = p["publisher"] = "";
+    p["icon"] = nullptr;
+    try {
+      const fs::path kept = kept_source(name, p["version"].get<std::string>());
+      const PackageManifest m = load_package(kept / "paperboat-package.toml");
+      p["label"] = m.label, p["description"] = m.description, p["license"] = m.license, p["publisher"] = m.publisher;
+      std::error_code ec;
+      if (const fs::path icon = kept / m.icon; !m.icon.empty() && !fs::is_symlink(icon, ec) && fs::is_regular_file(icon, ec) && fs::file_size(icon, ec) <= 64 * 1024)
+        p["icon"] = icon.string();
+    } catch (const std::exception&) {  // no kept copy (an older install): the record alone
+    }
     std::set<std::string> its;
     for (const auto& x : s.addons)
       if (owned_by(x, name)) p["addons"].push_back(addon(x)), its.insert(x["kind"].value_or(std::string()));
