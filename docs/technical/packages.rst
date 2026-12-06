@@ -690,7 +690,9 @@ words, and nothing is installed.
 file is left as it was. A name the hub already lists is refused. ``--dry-run --json`` writes nothing and
 says what ``make`` would do: each file with the kind that takes it (``kind``, ``label``, ``by``; ``null`` when
 nothing does, rather than a refusal), the add-ons, and the folder. Make a package's dialog shows that before
-anything is made.
+anything is made. With ``--dry-run`` a folder may stand for its files: every file in it and under it, by name,
+leaving out hidden ones (``.git``, ``.malachite``); that is how the Launcher lists a folder or a hub you choose.
+Making itself still names its files.
 
 A package that lives in a hub
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -703,7 +705,7 @@ hub (pb#259):
    paperboat package install --from ~/hubs/pump-study/packages/mytools --hub ~/hubs/pump-study
 
 - **The record:** the package keeps the hub's ``id``, name and folder. ``package status`` gives
-  ``hub: {id, name}`` and ``package list`` says ``from hub Pump study``. It stays installed when the hub closes.
+  ``hub: {id, name, path}`` and ``package list`` says ``from hub Pump study``. It stays installed when the hub closes.
 - **Updates:** a new version in the hub (a sync brought it) is an ``update``, as for any folder: ``package
   check <hub>`` says ``old`` with ``update: true``, and ``package update mytools`` installs it. The package
   stays recorded from its hub.

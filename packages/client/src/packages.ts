@@ -37,6 +37,8 @@ export interface PackageStatusItem {
   pinned_by?: {app: string; label: string; version: string} | null;
   yours?: boolean;
   used_by?: {app: string; label: string}[];
+  /** The hub it lives in (installed with --hub, paperboat#259): it updates with the hub; null: not a hub's. */
+  hub?: {id: string; name: string; path: string} | null;
 }
 
 export interface PackageStatus {

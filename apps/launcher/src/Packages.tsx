@@ -1,7 +1,8 @@
 // Packages (pb#258): the page in Toolkits' place. Every kind at once, from `paperboat package status` (what you have), the
 // indexes (`package search`) and `package doctor`; every key runs a `paperboat package …` line. Tabs: Installed (yours,
 // then those that come with your apps), Available, Updates, Waiting, Developer (the `addon` layer and the doctor). A
-// change from anywhere comes back as packages.changed and the page reads the status again (the client does).
+// change from anywhere comes back as packages.changed and the page reads the status again (the client does). Make a
+// package… (paperboat#259, Make.tsx) on the bar; a hub's packages are their own group, From your hubs.
 
 import {useEffect, useMemo, useState} from 'react';
 import {createPortal} from 'react-dom';
@@ -10,8 +11,9 @@ import {AddonTable, compareVersions, DoctorList, ExampleRow, PackageFacts, Packa
   packageTabs, searchPackages, updatable, type DoctorFinding, type PackageItem, type PackageTab} from '@paperboatlab/ui/packages';
 import {CliError, quoteWord as q, type Client, type Job, type IndexPackage, type PackageAddonStatus, type PackageStatus, type PackageStatusItem} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
-import type {Show} from './act.ts';
+import type {Act, Show} from './act.ts';
 import {bridge} from './bridge.ts';
+import {MakeDialog} from './Make.tsx';
 import {expectEvent, settle} from './notes.ts';
 
 type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage};
@@ -29,12 +31,12 @@ function installedItems(status: PackageStatus | null, index: IndexPackage[], bus
       name: p.name, version: p.version, description: p.description, icon: iconUrl(p.icon), license: p.license, status: p,
       addons: p.addons.map(addon), examples: p.addons.filter(a => a.kind === 'example').length || undefined,
       update: newest && compareVersions(newest.version, p.version) > 0 ? newest.version : undefined,
-      pinnedBy: p.pinned_by ?? null, step: busy[p.name],
+      pinnedBy: p.pinned_by ?? null, fromHub: p.hub ? {id: p.hub.id, name: p.hub.name} : null, step: busy[p.name],
     };
   });
 }
 
-export function Packages({client, show}: {client: Client; show: Show}) {
+export function Packages({client, show, act}: {client: Client; show: Show; act: Act}) {
   const status = useStore(client, s => s.packages);
   const error = useStore(client, s => s.errors.packages);
   const [index, setIndex] = useState<IndexPackage[]>([]);
@@ -44,6 +46,7 @@ export function Packages({client, show}: {client: Client; show: Show}) {
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [from, setFrom] = useState(false);  // the Install from Git or disk… dialog
+  const [making, setMaking] = useState(false);  // the Make a package… dialog
   const readIndex = () => {
     void client.query('package search').then(j => setIndex(j as IndexPackage[]), () => setIndex([]));
     void client.query('index list').then(j => setIndexes(j as typeof indexes), () => {});
@@ -84,6 +87,7 @@ export function Packages({client, show}: {client: Client; show: Show}) {
     <div className="main packages-page">
       {barKeys && createPortal(<>
         <Key icon="add" onClick={() => setFrom(true)}>Install from Git or disk…</Key>
+        <Key icon="package" onClick={() => setMaking(true)}>Make a package…</Key>
         <Key icon="cloud-download" disabled={!updates.length} onClick={() => void run('package update', `Updating ${updates.length} packages`)}>Update all ({updates.length})</Key>
       </>, barKeys)}
       <section className="panel" aria-label="Packages">
@@ -114,6 +118,8 @@ export function Packages({client, show}: {client: Client; show: Show}) {
         <Detail client={client} pkg={chosen} installed={installed.has(chosen.name)} items={items} status={status} run={run} />
       )}</div>
       {from && <InstallFrom run={run} onClose={() => setFrom(false)} />}
+      {making && <MakeDialog client={client} status={status} act={act} show={show} onClose={() => setMaking(false)}
+        onShow={n => (setTab('installed'), setPick(n))} />}
     </div>
   );
 }
@@ -136,7 +142,7 @@ function Detail({client, pkg, installed, items, status, run}: {client: Client; p
   return (
     <section className="panel" aria-label={pkg.name}>
       <PackageHead pkg={pkg} absent={!installed} actions={pkg.step ? <span className="pp-end step"><Spinner size={12} /> {pkg.step}</span> : keys}
-        tags={(p?.publisher || e?.publisher) && <Tag>{p?.publisher || e?.publisher}{e?.signed ? ' · signed' : ''}</Tag>} />
+        tags={p?.hub ? <Tag>unverified</Tag> : (p?.publisher || e?.publisher) && <Tag>{p?.publisher || e?.publisher}{e?.signed ? ' · signed' : ''}</Tag>} />
       <div className="scroll"><div className="dbody">
         {pkg.description && <p className="pp-desc">{pkg.description}</p>}
         {pkg.pinnedBy && <div className="detail-card"><PinnedNote pkg={{...pkg, pinnedBy: pkg.pinnedBy}} /></div>}
@@ -157,8 +163,10 @@ function Detail({client, pkg, installed, items, status, run}: {client: Client; p
           <PackageFacts rows={[
             ['Pinned by', pkg.pinnedBy && `${pkg.pinnedBy.label}${pkg.pinnedBy.version ? ` ${pkg.pinnedBy.version}` : ''} · ${pkg.name} = ${pkg.version}`],
             ['Needs', needs],
-            ['Source', p?.source ?? (e && `index:${e.index} ${e.name}@${e.version}`)],
-            ['Installed', p?.installed && `${p.installed.slice(0, 10)}${pkg.pinnedBy ? `, with ${pkg.pinnedBy.label}` : ''}`],
+            // a hub's: its folder in the hub, which nobody checked (unverified)
+            ['Source', p?.hub ? `hub:${p.hub.name} ${p.source.startsWith(`${p.hub.path}/`) ? p.source.slice(p.hub.path.length + 1) : p.source}`
+              : p?.source ?? (e && `index:${e.index} ${e.name}@${e.version}`)],
+            ['Installed', p?.installed && `${p.installed.slice(0, 10)}${pkg.pinnedBy ? `, with ${pkg.pinnedBy.label}` : p?.hub ? ', when the hub opened' : ''}`],
             ['Used by', p?.used_by?.length ? <UsedBy apps={p.used_by} /> : undefined],
             ['Kinds', !installed && [...new Set(pkg.addons.map(a => a.kind))].filter(k => !status.kinds.some(x => x.kind === k)).map(k => `${k} waits for an app or runtime that takes it`).join(' · ')],
           ]} />

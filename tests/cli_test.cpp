@@ -2488,6 +2488,7 @@ TEST_CASE("package make --dry-run: each file and what takes it, nothing written"
   std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
   const fs::path mine = kHome / "my-work3", to = kHome / "made-pkgs3";
   fs::remove_all(to);
+  fs::remove_all(mine);  // its own, whatever ran before (the order is random)
   fs::create_directories(mine);
   std::ofstream(mine / "a.kit") << "one\n";
   std::ofstream(mine / "flow.csv") << "1,2\n";
@@ -2506,6 +2507,21 @@ TEST_CASE("package make --dry-run: each file and what takes it, nothing written"
   CHECK(j["addons"][0]["files"].size() == 1);
   CHECK(j["folder"] == (to / "mytools").string());
   CHECK_FALSE(fs::exists(to));  // nothing written
+  // a folder (the Launcher's Choose a folder…): every file in it and under it, by name, the hidden ones left out
+  fs::create_directories(mine / "lib");
+  fs::create_directories(mine / ".git");
+  std::ofstream(mine / "lib" / "b.kit") << "two\n";
+  std::ofstream(mine / ".git" / "c.kit") << "hidden\n";
+  std::ofstream(mine / ".hidden.kit") << "hidden\n";
+  const auto f = cli({"package", "make", "mytools", mine.string(), "--dry-run", "--json"});
+  INFO(f.stderr_text);
+  REQUIRE(f.ok());
+  const json fj = json::parse(f.stdout_text);
+  std::vector<std::string> listed;
+  for (const auto& x : fj["files"]) listed.push_back(fs::path(x["file"].get<std::string>()).lexically_relative(fs::absolute(mine)).generic_string());
+  CHECK(listed == std::vector<std::string>{"a.kit", "flow.csv", "lib/b.kit"});
+  CHECK(fj["addons"][0]["files"].size() == 2);
+  CHECK(cli({"package", "make", "mytools", mine.string(), "--to", to.string()}).exit_code == 2);  // making names its files
   remove_app("demo");
 }
 
@@ -2598,7 +2614,7 @@ TEST_CASE("package install --hub: recorded from the hub, kept through an update;
   REQUIRE(r.ok());
   json p = status_of("hubkit");
   REQUIRE(p.is_object());
-  CHECK(p["hub"] == json{{"id", "h1"}, {"name", "Pump study"}});
+  CHECK(p["hub"] == json{{"id", "h1"}, {"name", "Pump study"}, {"path", fs::weakly_canonical(hub).string()}});
   CHECK_THAT(cli({"package", "list"}).stdout_text, ContainsSubstring("from hub Pump study"));
   json c = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
   CHECK(c[0]["state"] == "ok");
@@ -2617,6 +2633,7 @@ TEST_CASE("package install --hub: recorded from the hub, kept through an update;
   p = status_of("hubkit");
   CHECK(p["version"] == "0.2.0");
   CHECK(p["hub"]["id"] == "h1");
+  CHECK(p["hub"]["path"] == fs::weakly_canonical(hub).string());  // where the hub is: its Source is said in it (the Launcher)
 
   // a clash: the hub's hubkit, and yours from elsewhere
   REQUIRE(cli({"package", "remove", "hubkit"}).ok());
@@ -2739,7 +2756,7 @@ TEST_CASE("package update keeps a package's project add-ons in their project", "
 TEST_CASE("package make: a licence that isn't one is refused, two files of one name leave nothing, the longest ending wins", "[cli][package-install]") {
   handler_app("demo-kit");
   std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\", \".toml\"]\n";  // a broad .toml
-  const fs::path mine = kHome / "my-work3", to = kHome / "made-pkgs3";
+  const fs::path mine = kHome / "my-work6", to = kHome / "made-pkgs6";
   fs::remove_all(to);
   fs::create_directories(mine / "a");
   fs::create_directories(mine / "b");

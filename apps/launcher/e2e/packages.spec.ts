@@ -1,9 +1,10 @@
 // The Packages page (pb#258) on Electron against the real CLI (build/paperboat): an index of its own whose packages'
 // add-ons are kept already (nothing is fetched), an installed app that takes their kind and has one of them come
-// with it. Installs from the page, a change from the terminal, and the app's package, each said in the bell.
+// with it. Installs from the page, a change from the terminal, and the app's package, each said in the bell. Make a
+// package… from a folder's files (paperboat#259), its toast's Save as .pbpkg…, and a hub's package in From your hubs.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
-import {chmodSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {closeLauncher, tempHome} from './home.ts';
@@ -39,7 +40,8 @@ test.beforeAll(async () => {
   writeFileSync(join(home, 'apps/demo.toml'), 'version = "0.1.6"\nfrom = ""\n');
   writeFileSync(join(demo, 'commands.toml'), 'cli = "bin/demo"\n');
   writeFileSync(join(demo, 'addons.toml'), '[[handles]]\nkind = "demo-kit"\nlabel = "Demo kits"\nscope = "user"\n' +
-    'install = ["kit", "install", "{name}", "--path", "{dir}"]\nremove = ["kit", "uninstall", "{name}"]\nlist = ["kit", "list", "--json"]\n');
+    'install = ["kit", "install", "{name}", "--path", "{dir}"]\nremove = ["kit", "uninstall", "{name}"]\nlist = ["kit", "list", "--json"]\n' +
+    'make = [".kit"]\n');
   const kept = join(home, 'demo-kits');
   writeFileSync(join(demo, 'bin/demo'), `#!/bin/sh\nf='${kept}'; touch "$f"\n` +
     '[ "$2" = install ] && echo "$3" >> "$f"\n[ "$2" = uninstall ] && { grep -vx "$3" "$f" > "$f.t"; mv "$f.t" "$f"; }\n' +
@@ -173,4 +175,130 @@ test('remove from the page', async () => {
   await page.locator('.bay').getByRole('button', {name: 'Remove'}).click();
   await expect(page.locator('.toast', {hasText: 'optim removed'})).toBeVisible();
   await expect(page.getByRole('group', {name: 'Installed by you'})).not.toContainText('optim');
+});
+
+// the system's folder dialog, answered in turn by the paths given (main's dialog: no window to click)
+const answer = (...paths: string[]) => app.evaluate(({dialog}, queue) => {
+  dialog.showOpenDialog = (async () => ({canceled: false, filePaths: [queue.shift()!]})) as typeof dialog.showOpenDialog;
+}, paths);
+
+test('Make a package…: a folder\'s files under their folders, each with what takes it; made, installed, shown', async () => {
+  const work = join(home, 'work'), made = join(home, 'made');
+  mkdirSync(join(work, 'lib'), {recursive: true});
+  mkdirSync(join(work, 'data'), {recursive: true});
+  writeFileSync(join(work, 'lib/level.kit'), 'one\n');
+  writeFileSync(join(work, 'lib/tank.kit'), 'two\n');
+  writeFileSync(join(work, 'data/flow.csv'), '1,2\n');
+  await page.getByRole('tab', {name: /Installed/}).click();
+  await page.getByRole('button', {name: 'Make a package…'}).click();
+  const d = page.getByRole('dialog', {name: 'Make a package'});
+  await expect(d.getByRole('textbox', {name: 'Name'})).toBeFocused();
+  await answer(work, made);
+  await d.getByRole('button', {name: 'Choose a folder…'}).click();
+  await expect(d.getByRole('group', {name: 'lib'})).toContainText('level.kit');
+  await expect(d.getByRole('group', {name: 'lib'})).toContainText('Demo kits');
+  await expect(d.getByRole('group', {name: 'data'})).toContainText('nothing takes .csv');
+  await expect(d.getByRole('group', {name: 'data'}).getByRole('checkbox')).toBeDisabled();
+  // a name the CLI refuses, refused here first with why: Make never on for one that then fails (review of #339)
+  await d.getByRole('textbox', {name: 'Name'}).fill('My_Tools');
+  await expect(d.getByRole('alert')).toHaveText("My_Tools isn't a package name: a-z, 0-9 and -");
+  await expect(d.getByRole('button', {name: 'Make package'})).toBeDisabled();
+  await d.getByRole('textbox', {name: 'Name'}).fill('mytools');
+  await expect(d.getByRole('alert')).toHaveCount(0);
+  await expect(d.locator('.make-becomes')).toContainText('mytools');
+  await expect(d.locator('.make-becomes')).toContainText('2 .kit');
+  await expect(d.getByRole('button', {name: 'Make package'})).toBeDisabled();  // no folder to make it in yet
+  await d.getByRole('button', {name: 'Choose…', exact: true}).click();
+  await expect(d.locator('.make-where')).toContainText(`${made}/mytools`);
+  await shot('make');
+  await d.getByRole('button', {name: 'Make package'}).click();
+  const toast = page.locator('.toast', {hasText: 'mytools 0.1.0 made'});
+  await expect(toast).toContainText(`in ${made}/mytools · installed for you · 1 add-on`);
+  await expect(page.getByRole('dialog', {name: 'Make a package'})).toHaveCount(0);
+  expect(existsSync(join(made, 'mytools/demo-kit/level.kit'))).toBe(true);
+  await expect(page.getByRole('group', {name: 'Installed by you'})).toContainText('mytools');
+  await shot('made');
+  // Save as .pbpkg…: package pack, into the folder chosen
+  const shared = join(home, 'shared');
+  mkdirSync(shared, {recursive: true});
+  await answer(shared);
+  await toast.getByRole('button', {name: 'Save as .pbpkg…'}).click();
+  // its toast shows while it packs: the file, once it says packed
+  await expect(page.locator('.toast', {hasText: 'packed mytools 0.1.0'})).toBeVisible();
+  await expect.poll(() => existsSync(join(shared, 'mytools-0.1.0.pbpkg'))).toBe(true);
+  // a key used, its toast leaves; the bell keeps the note and its keys
+  await expect(toast).toHaveCount(0);
+  await page.getByRole('button', {name: /^Notifications/}).click();
+  await page.getByRole('dialog', {name: 'Notifications'}).locator('li', {hasText: 'mytools 0.1.0 made'}).first()
+    .getByRole('button', {name: 'Show in Packages'}).click();
+  await expect(page.locator('.bay')).toContainText('mytools');
+});
+
+test('Make: a name an installed package from elsewhere has is warned, not refused', async () => {
+  await page.getByRole('button', {name: 'Make a package…'}).click();
+  const d = page.getByRole('dialog', {name: 'Make a package'});
+  await answer(join(home, 'work'));
+  await d.getByRole('button', {name: 'Choose a folder…'}).click();
+  await d.getByRole('textbox', {name: 'Name'}).fill('control');
+  await expect(d.locator('.make-taken')).toContainText('A package named control is installed');
+  await expect(d.locator('.make-taken')).toContainText('from lab');
+  await d.getByRole('button', {name: 'Cancel'}).click();
+  await expect(d).toHaveCount(0);
+});
+
+test("From your hubs: a hub's package in its own group, with the hub's name; it updates with the hub", async () => {
+  const hub = join(home, 'pump-study'), mine = join(home, 'hubwork');
+  mkdirSync(join(hub, '.malachite'), {recursive: true});
+  writeFileSync(join(hub, '.malachite/hub.toml'), 'id = "h1"\nname = "Pump study"\n');
+  mkdirSync(mine, {recursive: true});
+  writeFileSync(join(mine, 'pump.kit'), 'pump\n');
+  cli('package', 'make', 'pumpkit', join(mine, 'pump.kit'), '--hub', hub);
+  cli('package', 'install', '--from', join(hub, 'packages/pumpkit'), '--hub', hub);
+  const group = page.getByRole('group', {name: 'From your hubs'});
+  await expect(group).toContainText('pumpkit');
+  await expect(group).toContainText('Pump study');
+  await group.locator('.pp-row', {hasText: 'pumpkit'}).click();
+  const bay = page.locator('.bay');
+  await expect(bay).toContainText('From hub Pump study');
+  await expect(bay).toContainText('updates with the hub');
+  await expect(bay).toContainText('unverified');
+  await expect(bay).toContainText('hub:Pump study packages/pumpkit');
+  await expect(bay).toContainText(', when the hub opened');
+  await expect(bay.getByRole('button', {name: 'Remove'})).toBeVisible();
+  await shot('from-hub');
+});
+
+test("Make from a hub: the hub's files, not its packages/; made in the hub and installed from it; back to a folder", async () => {
+  // Malachite, as far as the Launcher asks it: `hub list` (its commands.toml's), the one hub of the test before
+  const hub = join(home, 'pump-study'), malachite = join(home, 'apps/malachite');
+  mkdirSync(join(malachite, 'bin'), {recursive: true});
+  writeFileSync(join(home, 'apps/malachite.toml'), 'version = "0.1.0"\nfrom = ""\n');
+  writeFileSync(join(malachite, 'commands.toml'), 'cli = "bin/malachite"\n\n[[command]]\nid = "hub.list"\nname = "hub list"\nargs = ""\n' +
+    'desc = "The hubs on this computer"\ngroup = "Hubs"\n');
+  writeFileSync(join(malachite, 'bin/malachite'), `#!/bin/sh\n[ "$1 $2" = "hub list" ] && echo '${JSON.stringify([{id: 'h1', name: 'Pump study', path: hub}])}'\nexit 0\n`);
+  chmodSync(join(malachite, 'bin/malachite'), 0o755);
+  mkdirSync(join(hub, 'lib'), {recursive: true});
+  writeFileSync(join(hub, 'lib/valve.kit'), 'valve\n');
+  await page.getByRole('button', {name: 'Make a package…'}).click();
+  const d = page.getByRole('dialog', {name: 'Make a package'});
+  await d.getByRole('button', {name: 'Hub'}).click();
+  await page.getByRole('menu', {name: 'Hub'}).getByText('Pump study').click();
+  await expect(d.getByRole('group', {name: 'lib'})).toContainText('valve.kit');
+  await expect(d.locator('.make-files')).not.toContainText('pump.kit');  // packages/pumpkit: made before, not a file of yours
+  await d.getByRole('textbox', {name: 'Name'}).fill('valves');
+  await expect(d.locator('.make-where')).toContainText('Pump study');
+  await shot('make-hub');
+  await d.getByRole('button', {name: 'Make package'}).click();
+  await expect(page.locator('.toast', {hasText: 'valves 0.1.0 made'})).toContainText('in Pump study/packages/valves · installed for you · 1 add-on');
+  expect(existsSync(join(hub, 'packages/valves/demo-kit/valve.kit'))).toBe(true);
+  await expect(page.getByRole('group', {name: 'From your hubs'})).toContainText('valves');
+  // A folder again: the hub's files go, and Make waits for yours
+  await page.getByRole('button', {name: 'Make a package…'}).click();
+  await d.getByRole('button', {name: 'Hub'}).click();
+  await page.getByRole('menu', {name: 'Hub'}).getByText('Pump study').click();
+  await expect(d.getByRole('group', {name: 'lib'})).toBeVisible();
+  await d.getByRole('button', {name: 'Hub'}).click();
+  await page.getByRole('menu', {name: 'Hub'}).getByText('A folder').click();
+  await expect(d.getByRole('group', {name: 'lib'})).toHaveCount(0);
+  await d.getByRole('button', {name: 'Cancel'}).click();
 });
