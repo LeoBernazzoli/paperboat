@@ -213,7 +213,7 @@ group = "Packages"
 [[command]]
 id = "package.install"
 name = "package install"
-args = "<name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite]"
+args = "<name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--hub <hub folder>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite]"
 desc = "Install a Paperboat package: each add-on where its kind goes"
 group = "Packages"
 
@@ -234,7 +234,7 @@ group = "Packages"
 [[command]]
 id = "package.make"
 name = "package make"
-args = "<name> <file>… [--to <folder>] [--license <spdx>]"
+args = "<name> <file>… [--to <folder> | --hub <hub folder>] [--license <spdx>] [--dry-run]"
 desc = "Make a package from your own files: each to the kind that takes it"
 group = "Packages"
 

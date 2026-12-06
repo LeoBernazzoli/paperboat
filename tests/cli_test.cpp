@@ -2440,6 +2440,145 @@ TEST_CASE("package make refuses what no installer takes, a file two take, and a 
   remove_app("demo");
 }
 
+// ── hub packages (paperboat#259, P7.2): made into a hub, installed for you from it, recorded "from hub X" ──
+
+namespace {
+fs::path a_hub(const std::string& dir) {
+  const fs::path hub = kHome / dir;
+  fs::remove_all(hub);
+  fs::create_directories(hub / ".malachite");
+  std::ofstream(hub / ".malachite" / "hub.toml") << "# the hub's settings\nid = \"h1\"\nname = \"Pump study\"\nauthor = \"Mara\"\n";
+  return hub;
+}
+json status_of(const std::string& name) {
+  const json all = json::parse(cli({"package", "status", "--json"}).stdout_text);  // kept: a temporary's ["packages"] would dangle
+  for (const auto& p : all["packages"])
+    if (p["name"] == name) return p;
+  return nullptr;
+}
+}  // namespace
+
+TEST_CASE("package make --dry-run: each file and what takes it, nothing written", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path mine = kHome / "my-work3", to = kHome / "made-pkgs3";
+  fs::remove_all(to);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  std::ofstream(mine / "flow.csv") << "1,2\n";
+  const auto r = cli({"package", "make", "mytools", (mine / "a.kit").string(), (mine / "flow.csv").string(), "--to", to.string(), "--dry-run", "--json"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const json j = json::parse(r.stdout_text);
+  REQUIRE(j["files"].size() == 2);
+  CHECK(j["files"][0]["kind"] == "demo-kit");
+  CHECK(j["files"][0]["label"] == "Demo kits");
+  CHECK(j["files"][0]["by"] == "app demo");
+  CHECK(j["files"][1]["kind"].is_null());  // nothing takes .csv: said, not refused
+  REQUIRE(j["addons"].size() == 1);
+  CHECK(j["addons"][0]["kind"] == "demo-kit");
+  CHECK(j["addons"][0]["name"] == "mytools");
+  CHECK(j["addons"][0]["files"].size() == 1);
+  CHECK(j["folder"] == (to / "mytools").string());
+  CHECK_FALSE(fs::exists(to));  // nothing written
+  remove_app("demo");
+}
+
+TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.toml [packages]", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path hub = a_hub("hub-make"), mine = kHome / "my-work4";
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  auto r = cli({"package", "make", "mytools", (mine / "a.kit").string(), "--hub", hub.string(), "--license", "MIT"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::exists(hub / "packages" / "mytools" / "demo-kit" / "a.kit"));
+  REQUIRE(cli({"package", "make", "other", (mine / "a.kit").string(), "--hub", hub.string()}).ok());
+  const std::string text = slurp(hub / ".malachite" / "hub.toml");
+  CHECK_THAT(text, ContainsSubstring("# the hub's settings"));  // the rest of the file as it was
+  const toml::table t = toml::parse(text);
+  CHECK(t["name"].value_or(std::string()) == "Pump study");
+  CHECK(t["packages"]["mytools"]["path"].value_or(std::string()) == "packages/mytools");
+  CHECK(t["packages"]["other"]["path"].value_or(std::string()) == "packages/other");
+  // the hub's check sees them
+  const json c = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
+  REQUIRE(c.size() == 2);
+  CHECK(c[0]["state"] == "missing");
+  // refused: --hub and --to, a folder that isn't a hub, a name the hub has
+  CHECK(cli({"package", "make", "x", (mine / "a.kit").string(), "--hub", hub.string(), "--to", mine.string()}).exit_code == 2);
+  CHECK(cli({"package", "make", "x", (mine / "a.kit").string(), "--hub", mine.string()}).exit_code == 2);
+  fs::remove_all(hub / "packages" / "other");
+  r = cli({"package", "make", "other", (mine / "a.kit").string(), "--hub", hub.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("already has other"));
+  remove_app("demo");
+}
+
+TEST_CASE("package install --hub: recorded from the hub, kept through an update; a clash and a gone hub said", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path hub = a_hub("hub-install"), mine = kHome / "my-work5";
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  REQUIRE(cli({"package", "make", "hubkit", (mine / "a.kit").string(), "--hub", hub.string()}).ok());
+  const fs::path pkg = hub / "packages" / "hubkit";
+  CHECK(cli({"package", "install", "--from", pkg.string(), "--hub", mine.string()}).exit_code == 2);  // not a hub
+  CHECK(cli({"package", "install", "--from", mine.string(), "--hub", hub.string()}).exit_code == 2);  // not in the hub's packages/
+  auto r = cli({"package", "install", "--from", pkg.string(), "--hub", hub.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  json p = status_of("hubkit");
+  REQUIRE(p.is_object());
+  CHECK(p["hub"] == json{{"id", "h1"}, {"name", "Pump study"}});
+  CHECK_THAT(cli({"package", "list"}).stdout_text, ContainsSubstring("from hub Pump study"));
+  json c = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
+  CHECK(c[0]["state"] == "ok");
+
+  // a new version in the hub: an update, and still from the hub
+  const fs::path manifest = pkg / "paperboat-package.toml";
+  std::string m = slurp(manifest);
+  m.replace(m.find("\"0.1.0\""), 7, "\"0.2.0\"");
+  std::ofstream(manifest) << m;
+  c = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
+  CHECK(c[0]["state"] == "old");
+  CHECK(c[0]["install"]["update"] == true);
+  r = cli({"package", "update", "hubkit"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  p = status_of("hubkit");
+  CHECK(p["version"] == "0.2.0");
+  CHECK(p["hub"]["id"] == "h1");
+
+  // a clash: the hub's hubkit, and yours from elsewhere
+  REQUIRE(cli({"package", "remove", "hubkit"}).ok());
+  const fs::path elsewhere = kHome / "elsewhere";
+  fs::remove_all(elsewhere);
+  fs::create_directories(elsewhere);
+  REQUIRE(cli({"package", "make", "hubkit", (mine / "a.kit").string(), "--to", elsewhere.string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", (elsewhere / "hubkit").string()}).ok());
+  c = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
+  CHECK(c[0]["clash"] == true);
+  CHECK(c[0]["state"] == "missing");  // yours from elsewhere is not the hub's: the hub's is offered beside it
+  CHECK(c[0]["install"]["update"] == false);
+  CHECK(c[0]["from"] == (elsewhere / "hubkit").string());
+  r = cli({"package", "install", "--from", pkg.string(), "--hub", hub.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("hubkit is installed from " + (elsewhere / "hubkit").string()));
+  REQUIRE(cli({"package", "remove", "hubkit"}).ok());
+
+  // the hub's folder gone: doctor says which package came from it
+  REQUIRE(cli({"package", "install", "--from", pkg.string(), "--hub", hub.string()}).ok());
+  fs::rename(hub, kHome / "hub-install-moved");
+  const json d = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  REQUIRE(d["from_hubs"].size() == 1);
+  CHECK(d["from_hubs"][0]["name"] == "hubkit");
+  CHECK(d["from_hubs"][0]["hub"] == "Pump study");
+  CHECK(d["from_hubs"][0]["gone"] == true);
+  REQUIRE(cli({"package", "remove", "hubkit"}).ok());
+  remove_app("demo");
+}
+
 // ── review of pb#278: pre-releases, an update cut short, restoring offline, project add-ons ──
 
 TEST_CASE("package update skips pre-release tags unless --pre", "[cli][package-install]") {

@@ -661,6 +661,38 @@ written, so a refusal leaves no half-made folder. It refuses:
 An installer that needs its files laid out differently (a Julia package's ``src/``) does that when it
 installs the add-on.
 
+``--hub <hub folder>`` makes it in the hub instead: in ``packages/<name>/`` there, and adds
+``<name> = { path = "packages/<name>" }`` to the hub's ``.malachite/hub.toml [packages]``. The rest of that
+file is left as it was. A name the hub already lists is refused. ``--dry-run --json`` writes nothing and
+says what ``make`` would do: each file with the kind that takes it (``kind``, ``label``, ``by``; ``null`` when
+nothing does, rather than a refusal), the add-ons, and the folder. Make a package's dialog shows that before
+anything is made.
+
+A package that lives in a hub
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A hub's own packages are installed for you, like any package (there is one scope), and recorded as from that
+hub (pb#259):
+
+.. code-block:: text
+
+   paperboat package install --from ~/hubs/pump-study/packages/mytools --hub ~/hubs/pump-study
+
+- **The record:** the package keeps the hub's ``id``, name and folder. ``package status`` gives
+  ``hub: {id, name}`` and ``package list`` says ``from hub Pump study``. It stays installed when the hub closes.
+- **Updates:** a new version in the hub (a sync brought it) is an ``update``, as for any folder: ``package
+  check <hub>`` says ``old`` with ``update: true``, and ``package update mytools`` installs it. The package
+  stays recorded from its hub.
+- **A clash:** a package of that name you have from elsewhere is never replaced. ``package check <hub>`` says
+  the row is ``missing`` and marks it ``clash: true``, and ``install --hub`` refuses, naming where yours came from. Removing yours first is
+  the user's choice.
+- **The folder must be the hub's:** a folder that isn't in the hub's ``packages/`` is refused.
+- **``package doctor``** lists what came from hubs (``from_hubs``). If a hub's folder isn't there any more, it
+  says so as a problem; the package keeps working as installed.
+
+Which hubs install their packages without asking (yours, or ones you trust) is Malachite's to decide: hubs
+are Malachite's (``paperboat hub``), and Paperboat only installs.
+
 ``package new`` writes a manifest at version ``0.1.0``, with a commented ``[[addon]]`` to fill in.
 It never writes over a folder that is already there.
 
