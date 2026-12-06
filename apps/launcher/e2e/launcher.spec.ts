@@ -231,7 +231,7 @@ test('stations: the list by source, one in detail, its keys run its commands', a
   await expect(page.locator('.detail-name')).toHaveText('02-cart-pole');
   // the kit's list (paperboat-ui#158): the picked row is the listbox's selected option, raised
   await expect(page.getByRole('listbox', {name: 'Stations'}).getByRole('option', {selected: true})).toContainText('02-cart-pole');
-  await expect(page.locator('.dmeta')).toContainText('ws://127.0.0.1:8766');
+  await expect(page.locator('.detail-tags')).toContainText('ws://127.0.0.1:8766');
   await expect(page.getByRole('button', {name: 'Build', exact: true})).toBeVisible();  // C++ only
   await shot('stations');
   await page.getByRole('button', {name: 'Check', exact: true}).click();
