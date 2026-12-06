@@ -163,6 +163,10 @@ The installed add-ons: ``<PAPERBOAT_HOME>/packages/installed.toml``
    - ``by``: who installed it;
    - ``source``;
    - ``commit``, for a git source;
+   - ``version``, for a runtime's kind: the version the add put in (new in the runtime's list, the
+     asked one if there are two), which ``addon remove`` takes out (and no other);
+   - ``there_before``, for a runtime's kind whose add put in nothing new: the version that was
+     already there, which ``addon remove`` leaves;
    - ``project``, for a project's add-on (none: the user scope, every folder);
    - ``added``.
 
@@ -203,8 +207,8 @@ folders``, ``package search`` and ``package info julia`` are unchanged. Simplici
 Every folder: the user scope
 ----------------------------
 
-A runtime's kind (``julia-package``) installs **once for every folder** when no ``--project`` is
-given (pb#257), as a toolkit does. ``addon kinds`` shows its scope as ``user``.
+A runtime's kind (``julia-package``, ``modelica-library``) installs **once for every folder** when
+no ``--project`` is given (pb#257), as a toolkit does. ``addon kinds`` shows its scope as ``user``.
 
 - **Where it goes:** each runtime has a user volume under paperboatd's state. The package scripts
   write it, in a lease of their own (``scope = "user"``). For omc every other lease reads it and never
@@ -215,6 +219,9 @@ given (pb#257), as a toolkit does. ``addon kinds`` shows its scope as ``user``.
   ``JULIA_LOAD_PATH = "@:@paperboat:@v#.#:@stdlib"`` (``@v#.#`` is empty in the image; natively it keeps the host user's ``~/.julia/environments/v1.11``, Revise and the like). A session's project comes first, so a package or
   version the project has wins over the user's. If a project pins a dependency at a version the user
   package can't use, that package may fail to load there: add it to the project instead.
+- **Modelica (omc):** the user volume's ``.openmodelica/libraries``, on ``OPENMODELICALIBRARY``
+  after the project's, read-only in sessions. Natively omc's own ``~/.openmodelica/libraries`` is
+  already the user's.
 - **One project:** ``--project <dir>`` still installs into that project alone, as before.
 - **Records:** ``installed.toml`` records a user-scope add-on with no ``project``. ``paperboat
   package list julia`` lists the user scope's packages; ``--project <dir>`` lists a project's.

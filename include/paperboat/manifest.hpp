@@ -77,6 +77,9 @@ struct Manifest {
   // The native backend's recipe: a tool on PATH ("julia"), and argv per mode ({runtime} = this file's folder)
   std::string native_requires;
   std::map<std::string, std::vector<std::string>> native_entry;
+  // [env] variables the native backend leaves to the host (beside HOME, USER, PATH): their values name the container's
+  // folders, and natively the program's own default is right (omc's library path, pb#257)
+  std::vector<std::string> native_host_env;
 
   std::optional<Packages> packages;
 
