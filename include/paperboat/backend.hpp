@@ -34,6 +34,7 @@ struct LaunchSpec {
   fs::path project, deps, work, ipc;    // host folders (project may be empty)
   fs::path shared_deps;                 // a read-only lease of a shared runtime: the shared volume, read-only behind deps
   fs::path user;                        // the runtime's user volume, read-only (pb#257); empty: none, or it is deps
+  fs::path source;                      // a user-scope lease's folder to install from, read-only (paperboat#259); empty: none
   fs::path lib;                         // the runtime library (empty: none)
   Policy policy;
   bool readonly = false;                // the project can't be written (pb#85): :ro, or a sandbox natively

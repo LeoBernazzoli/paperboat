@@ -340,6 +340,97 @@ TEST_CASE("omc: a folder's library from before still loads first in that folder 
   CHECK_THAT(out2, ContainsSubstring("/work/deps/.openmodelica/libraries:/work/user/.openmodelica/libraries"));
 }
 
+// A made package (paperboat#259, P7.3): a user-scope lease reads the package's folder read-only ($PAPERBOAT_SOURCE)
+// and the runtime's add_path installs it. Julia: a Project.toml and src/<Name>.jl that includes the files and exports
+// their top-level functions, then Pkg.develop; omc: one model wrapped in a package.mo, several within one.
+namespace {
+const Catalog& shipped_runtimes() {
+  static const Catalog shipped = [] {
+    Catalog x;
+    x.add_dir(PAPERBOAT_RUNTIMES_DIR);
+    return x;
+  }();
+  return shipped;
+}
+}  // namespace
+
+TEST_CASE("julia: a made package installs from its folder and `using` it works", "[podman]") {
+  NEED_PODMAN();
+  const Manifest* julia = shipped_runtimes().resolve("julia");
+  REQUIRE(julia);
+  Daemon d;
+  d.start();
+  auto c = d.client();
+  const fs::path made = d.root / "made" / "julia-package";
+  fs::create_directories(made);
+  std::ofstream(made / "twice.jl") << "\"Twice x.\"\ntwice(x) = 2x\nfunction half(x)\n  x / 2\nend\n";
+  std::ofstream(made / "norms.jl") << "using LinearAlgebra\nnormsq(v::Vector{T}) where {T} = dot(v, v)\nconst K = 3\n";
+  const auto install = [&](const std::string& name, const std::string& version) {
+    const auto [cmd, policy] = package_command(*julia->packages, "add", name, version, false, true, true);
+    return exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"source", made.string()}, {"command", cmd}, {"policy", policy}});
+  };
+  const auto [code, out] = install("MyTools", "0.1.0");
+  INFO(out << d.log());
+  REQUIRE(code == 0);
+  CHECK_THAT(out, ContainsSubstring("PKG MyTools 0.1.0"));
+  CHECK_FALSE(fs::exists(made / "Project.toml"));  // the folder is read-only: the package is made in the depot
+  const fs::path folder = d.root / "any-folder";  // every folder has it: a lease of one, as a session is
+  fs::create_directories(folder);
+  const auto [code2, out2] = exec(*c, {{"runtime", "julia"}, {"project", folder.string()}, {"command", {"julia", "--startup-file=no", "-e",
+                                     "using MyTools; println(twice(3), \" \", half(3), \" \", normsq([1, 2]), \" \", isdefined(Main, :K))"}}});
+  INFO(out2);
+  CHECK(code2 == 0);
+  CHECK_THAT(out2, ContainsSubstring("6 1.5 5 false"));  // its functions exported, nothing else
+  // again, a new version: the same package (its uuid kept), the new files
+  std::ofstream(made / "twice.jl") << "twice(x) = 2x + 0\nthrice(x) = 3x\n";
+  const auto [code3, out3] = install("MyTools", "0.2.0");
+  INFO(out3);
+  REQUIRE(code3 == 0);
+  CHECK_THAT(out3, ContainsSubstring("PKG MyTools 0.2.0"));
+  CHECK_THAT(exec(*c, {{"runtime", "julia"}, {"project", folder.string()}, {"command", {"julia", "--startup-file=no", "-e", "using MyTools; println(thrice(2))"}}}).second,
+             ContainsSubstring("6"));
+  // a name Julia can't take is refused in its words, nothing installed
+  const auto [code4, out4] = install("my-tools", "0.1.0");
+  CHECK(code4 != 0);
+  CHECK_THAT(out4, ContainsSubstring("isn't a Julia package name"));
+}
+
+TEST_CASE("omc: a made library installs from its folder and loadModel takes it", "[podman]") {
+  NEED_PODMAN();
+  const Manifest* omc = shipped_runtimes().resolve("omc");
+  REQUIRE(omc);
+  Daemon d;
+  d.start();
+  auto c = d.client();
+  const auto install = [&](const fs::path& made, const std::string& name) {
+    const auto [cmd, policy] = package_command(*omc->packages, "add", name, "0.1.0", false, true, true);
+    return exec(*c, {{"runtime", "omc"}, {"scope", "user"}, {"source", made.string()}, {"command", cmd}, {"policy", policy}});
+  };
+  const auto classes = [&](const std::string& name) {
+    const std::string mos = "printf 'loadModel(" + name + "); getErrorString(); getClassNames(" + name +
+                            ");\\n' > /tmp/l.mos && omc /tmp/l.mos";
+    return exec(*c, {{"runtime", "omc"}, {"command", {"sh", "-c", mos}}}).second;
+  };
+  const fs::path one = d.root / "one" / "modelica-library", two = d.root / "two" / "modelica-library";
+  fs::create_directories(one);
+  fs::create_directories(two);
+  std::ofstream(one / "Tank.mo") << "within;\nmodel Tank\n  Real h(start = 1);\nequation\n  der(h) = -h;\nend Tank;\n";
+  std::ofstream(two / "A.mo") << "model A Real x; equation x = 1; end A;\n";
+  std::ofstream(two / "B.mo") << "model B Real y; equation y = 2; end B;\n";
+  const auto [code, out] = install(one, "MyTank");
+  INFO(out << d.log());
+  REQUIRE(code == 0);
+  CHECK_THAT(out, ContainsSubstring("PKG MyTank 0.1.0"));
+  CHECK_THAT(classes("MyTank"), ContainsSubstring("{Tank}"));  // one model, wrapped in a package.mo
+  const auto [code2, out2] = install(two, "MyPair");
+  INFO(out2);
+  REQUIRE(code2 == 0);
+  CHECK_THAT(classes("MyPair"), ContainsSubstring("{A, B}"));  // several, each within the package, in their names' order
+  const auto [code3, out3] = install(two, "my-pair");
+  CHECK(code3 != 0);
+  CHECK_THAT(out3, ContainsSubstring("isn't a Modelica name"));
+}
+
 TEST_CASE("a client that goes away releases its runtime", "[podman]") {
   NEED_PODMAN();
   Daemon d;

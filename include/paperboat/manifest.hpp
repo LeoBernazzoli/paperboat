@@ -45,6 +45,9 @@ struct Packages {
   // The user scope (pb#257): user_start, and user_<part> for any part it does differently. user_check: what switches a
   // user-scope script to a scratch copy, where the adds run first (the RFC's check, §7)
   std::map<std::string, std::string> scripts;
+  // the file name endings `paperboat package make` turns into this kind's add-ons ([".jl"], paperboat#259); a runtime
+  // that takes files installs them too: add_path, from a user-scope lease's read-only source folder ($PAPERBOAT_SOURCE)
+  std::vector<std::string> make;
   // installs once for every folder too: through a user-scope lease, into the runtime's user volume
   bool user() const { return scripts.contains("user_start"); }
 };
@@ -95,11 +98,13 @@ struct Manifest {
   fs::path lib_dir() const { return source.parent_path() / "lib"; }  // may not exist
 };
 
-// What `paperboat package <op>` (add, remove, list) runs for `name` (a URL when `url`) and the policy it needs:
+// What `paperboat package <op>` (add, remove, list) runs for `name` (a URL when `url`; a folder's files when `path`,
+// add_path with {name} and {version}: the lease's source folder, paperboat#259) and the policy it needs:
 // the network for an add only, the project writable for add and remove where writes_project. `user`: in the user scope
 // (pb#257), user_start then each part's user_ form where there is one; no project is written.
 std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packages& pk, const std::string& op, const std::string& name,
-                                                                    const std::string& version, bool url, bool user = false);
+                                                                    const std::string& version, bool url, bool user = false,
+                                                                    bool path = false);
 
 // The check before adds for every folder (pb#257): user_start + user_check + each add's part (user_ form where given)
 // + user_check_end (which may print `CONFLICT <why>` lines for the CLI to say), on a scratch copy, changing nothing; {name, version, url} each. None when the runtime has no user_check.

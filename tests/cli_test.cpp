@@ -2484,6 +2484,29 @@ TEST_CASE("package make --dry-run: each file and what takes it, nothing written"
   remove_app("demo");
 }
 
+// The runtimes take files too (paperboat#259, P7.3): .jl into a julia-package, .mo into a modelica-library, each
+// declared by its runtime.toml's make; nothing in the CLI names them.
+TEST_CASE("package make: .jl and .mo go to the runtimes that declare them", "[cli][hub-packages]") {
+  const fs::path mine = kHome / "my-work-rt", to = kHome / "made-rt";
+  fs::remove_all(to);
+  fs::create_directories(mine);
+  std::ofstream(mine / "tools.jl") << "twice(x) = 2x\n";
+  std::ofstream(mine / "Tank.mo") << "model Tank Real h; equation der(h) = -h; end Tank;\n";
+  const auto r = cli({"package", "make", "my-tools", (mine / "tools.jl").string(), (mine / "Tank.mo").string(), "--to", to.string(), "--dry-run", "--json"});
+  INFO(r.stderr_text << r.stdout_text);
+  REQUIRE(r.ok());
+  const json j = json::parse(r.stdout_text);
+  CHECK(j["files"][0]["kind"] == "julia-package");
+  CHECK(j["files"][0]["by"] == "runtime julia");
+  CHECK(j["files"][1]["kind"] == "modelica-library");
+  CHECK(j["files"][1]["by"] == "runtime omc");
+  for (const auto& x : j["addons"]) CHECK(x["name"] == "MyTools");  // a module its language imports: my-tools is MyTools
+  REQUIRE(cli({"package", "make", "my-tools", (mine / "tools.jl").string(), (mine / "Tank.mo").string(), "--to", to.string()}).ok());
+  CHECK(fs::is_regular_file(to / "my-tools" / "julia-package" / "tools.jl"));
+  CHECK(fs::is_regular_file(to / "my-tools" / "modelica-library" / "Tank.mo"));
+  CHECK_THAT(slurp(to / "my-tools" / "paperboat-package.toml"), ContainsSubstring("name   = \"MyTools\""));
+}
+
 TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.toml [packages]", "[cli][hub-packages]") {
   handler_app("demo-kit");
   std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";

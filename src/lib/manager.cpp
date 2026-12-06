@@ -149,6 +149,13 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   const bool user = req.scope == "user";
   if (user && req.mode != "exec") throw std::runtime_error("a user-scope lease is exec only: it runs a package script");
   if (user && (!req.project.empty() || req.readonly)) throw std::runtime_error("a user-scope lease has no project: it writes every folder's packages");
+  if (!req.source.empty() && !user) throw std::runtime_error("only a user-scope lease takes a source folder: it installs from it");
+  fs::path source;
+  if (!req.source.empty()) {
+    std::error_code ec;
+    source = fs::canonical(req.source, ec);
+    if (ec || !fs::is_directory(source)) throw std::runtime_error("source folder not found: " + req.source.string());
+  }
   if (req.readonly && req.policy.writable_project)
     throw std::runtime_error("a read-only project can't also be writable (policy.writable_project)");
 
@@ -180,7 +187,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
 
   std::ostringstream key;
   key << m->id() << '|' << req.mode << '|' << backend->name() << '|' << project.string() << '|' << to_json(req.policy).dump()
-      << (req.readonly ? "|readonly" : "") << (user ? "|user" : "");
+      << (req.readonly ? "|readonly" : "") << (user ? "|user" : "") << (source.empty() ? "" : "|source:" + source.string());
 
   // A warm station-mode instance for the same key is reused; one still starting is waited for.
   if (req.mode == "station") {
@@ -288,6 +295,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   spec.deps = l.deps;
   spec.shared_deps = shared_deps;
   spec.user = user_ro;
+  spec.source = source;
   spec.work = l.work;
   spec.ipc = l.ipc;
   spec.policy = req.policy;

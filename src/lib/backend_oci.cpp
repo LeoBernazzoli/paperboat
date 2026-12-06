@@ -148,6 +148,7 @@ class OciBackend final : public Backend {
     if (!spec.project.empty()) a.insert(a.end(), {"-e", "PAPERBOAT_PROJECT=" + m.mounts.at("project")});
     if (spec.readonly) a.insert(a.end(), {"-e", "PAPERBOAT_READONLY=1"});
     if (!spec.deps.empty()) a.insert(a.end(), {"-e", "PAPERBOAT_DEPS=" + m.mounts.at("deps")});
+    if (!spec.source.empty()) a.insert(a.end(), {"-e", "PAPERBOAT_SOURCE=" + m.mounts.at("source")});
     a.push_back(m.image());
     const std::map<std::string, std::string> vars = {{"ipc", m.mounts.at("ipc")}, {"project", m.mounts.at("project")},
                                                      {"deps", m.mounts.at("deps")}, {"work", m.mounts.at("work")},
@@ -280,7 +281,7 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   }
   // SELinux: the daemon's own folders are relabelled (:Z, private to this container); a user's project
   // never is, so a project mount turns labelling off for this container (as Squero MX#73 found).
-  const bool user_files = !spec.project.empty();
+  const bool user_files = !spec.project.empty() || !spec.source.empty();  // a source folder is the user's too
   if (selinux && user_files) a.insert(a.end(), {"--security-opt", "label=disable"});
   const std::string own = selinux && !user_files ? ",Z" : "";
   if (!spec.project.empty())
@@ -292,6 +293,8 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   if (!spec.shared_deps.empty()) a.insert(a.end(), {"-v", spec.shared_deps.string() + ":" + m.mounts.at("shared_deps") + ":ro"});
   // the user's packages (pb#257), shared by every instance of the runtime: read-only, ":z" as the deps volume
   if (!spec.user.empty()) a.insert(a.end(), {"-v", spec.user.string() + ":" + m.mounts.at("user") + ":ro" + (own.empty() ? "" : ",z")});
+  // a folder a user-scope lease installs from (paperboat#259): the user's, read-only, never relabelled
+  if (!spec.source.empty()) a.insert(a.end(), {"-v", spec.source.string() + ":" + m.mounts.at("source") + ":ro"});
   if (!spec.work.empty()) a.insert(a.end(), {"-v", spec.work.string() + ":" + m.mounts.at("work") + ":rw" + own});
   if (!spec.ipc.empty()) a.insert(a.end(), {"-v", spec.ipc.string() + ":" + m.mounts.at("ipc") + ":rw" + own});
   // The library is the daemon's copy, shared by every instance of the runtime: ":z", not ":Z".

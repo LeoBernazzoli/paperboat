@@ -40,6 +40,11 @@ add            = '''printf '%s\n' 'if not installPackage({name}, "", exactMatch=
 add_version    = '''printf '%s\n' 'if not installPackage({name}, "{version}", exactMatch=true) then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; '''
 remove         = '''ls -d "$L/{name} "* >/dev/null 2>&1 || { echo 'no {name} installed'; exit 1; }; rm -rf "$L/{name} "* || exit 1; '''
 remove_version = '''ls -d "$L/{name} {version}"* >/dev/null 2>&1 || { echo 'no {name} {version} installed'; exit 1; }; rm -rf "$L/{name} {version}"* || exit 1; '''
+# a made library (paperboat#259): `package make` takes .mo files; add_path installs them from the lease's read-only
+# source folder as "<Name> <version>": one model wrapped in a package.mo (a package of that name as it is), several
+# each within the package beside an empty package.mo, in their names' order (package.order). Any version there before goes.
+make           = [".mo"]
+add_path       = '''S="$PAPERBOAT_SOURCE"; N='{name}'; D="$L/$N {version}"; case "$N" in ""|[0-9]*|*[!A-Za-z0-9_]*) echo "$N isn't a Modelica name: letters, digits and _, not starting with a digit"; exit 1;; esac; set -- "$S"/*.mo; [ -f "$1" ] || { echo 'no .mo files in the package to install'; exit 1; }; pb_body() { sed '/^[[:space:]]*within[[:space:]]*;[[:space:]]*$/d' "$1"; }; rm -rf "$L/$N "*; mkdir -p "$D" || exit 1; if [ $# -eq 1 ] && grep -Eq "^[[:space:]]*(encapsulated[[:space:]]+)?package[[:space:]]+$N([^A-Za-z0-9_]|$)" "$1"; then pb_body "$1" > "$D/package.mo" || exit 1; elif [ $# -eq 1 ]; then { printf 'package %s\n' "$N"; pb_body "$1"; printf 'end %s;\n' "$N"; } > "$D/package.mo" || exit 1; else printf 'package %s\nend %s;\n' "$N" "$N" > "$D/package.mo"; for f in "$@"; do b=${f##*/}; { printf 'within %s;\n' "$N"; pb_body "$f"; } > "$D/$b" || exit 1; echo "${b%.mo}" >> "$D/package.order"; done; fi; '''
 list           = '''[ -d "$L" ] && for d in "$L"/*/; do [ -d "$d" ] || continue; d=${d%/}; d=${d##*/}; echo "PKG ${d%% *} ${d#* }"; done; exit 0'''  # none: no "*"
 
 [native]

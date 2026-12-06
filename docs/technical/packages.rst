@@ -661,6 +661,25 @@ written, so a refusal leaves no half-made folder. It refuses:
 An installer that needs its files laid out differently (a Julia package's ``src/``) does that when it
 installs the add-on.
 
+The runtimes take files too (paperboat#259), each by ``make`` in its ``runtime.toml [packages]``: Julia
+``.jl`` into a ``julia-package``, omc ``.mo`` into a ``modelica-library``. Such an add-on is a module its
+language imports, so it is named after the package with each part between hyphens capitalised
+(``my-tools`` becomes ``MyTools``: ``using MyTools``, ``loadModel(MyTools)``). Installing it runs the
+runtime's ``add_path`` in a user-scope lease that has the add-on's folder read-only as its source
+(``/work/source``, ``PAPERBOAT_SOURCE``):
+
+- **Julia** makes a package in the depot (``paperboat-made/MyTools``): a ``Project.toml`` at the
+  package's version, and ``src/MyTools.jl``, which includes your files and exports their top-level
+  functions. Its uuid is fresh the first time and kept on every later install. Each ``using`` in the files
+  is a dependency, found where it is installed (``@paperboat``, the standard library); one that isn't
+  installed is refused, naming it. Then ``Pkg.develop`` adds it to ``@paperboat``, so every folder has it.
+- **omc** writes ``MyTools <version>`` in the user's libraries: one model is wrapped in a ``package.mo``
+  (a file that is already ``package MyTools`` goes as it is), and several go each ``within MyTools`` beside
+  an empty ``package.mo``, in their names' order (``package.order``). Any version there before goes.
+
+A name the language can't take (one that starts with a digit, ``3d-tools``) is refused in the runtime's
+words, and nothing is installed.
+
 ``--hub <hub folder>`` makes it in the hub instead: in ``packages/<name>/`` there, and adds
 ``<name> = { path = "packages/<name>" }`` to the hub's ``.malachite/hub.toml [packages]``. The rest of that
 file is left as it was. A name the hub already lists is refused. ``--dry-run --json`` writes nothing and

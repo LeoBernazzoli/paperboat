@@ -104,6 +104,7 @@ class NativeBackend final : public Backend {
         return mount == "ipc" ? spec.ipc.string() : mount == "project" ? spec.project.string()
                : mount == "deps" ? spec.deps.string() : mount == "lib" ? spec.lib.string()
                : mount == "shared_deps" ? spec.shared_deps.string() : mount == "user" ? spec.user.string()
+               : mount == "source" ? spec.source.string()
                : spec.work.string();
       };
       // a folder this lease hasn't (the shared volume, when its own is the shared one; the user volume of a shared
@@ -135,6 +136,7 @@ class NativeBackend final : public Backend {
     a.push_back("PAPERBOAT_MODE=" + spec.mode);
     if (!spec.project.empty()) a.push_back("PAPERBOAT_PROJECT=" + spec.project.string());
     if (!spec.deps.empty()) a.push_back("PAPERBOAT_DEPS=" + spec.deps.string());
+    if (!spec.source.empty()) a.push_back("PAPERBOAT_SOURCE=" + spec.source.string());
     if (spec.readonly) {
       a.push_back("PAPERBOAT_READONLY=1");
       if (temp_holds(spec.project) && !spec.work.empty()) a.push_back("TMPDIR=" + spec.work.string());

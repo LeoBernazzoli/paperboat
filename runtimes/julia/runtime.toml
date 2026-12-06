@@ -57,6 +57,50 @@ start          = '''import Pkg; Pkg.activate(ENV["PAPERBOAT_PROJECT"]; io=devnul
 add            = '''Pkg.add(Pkg.PackageSpec(name="{name}")); '''
 add_version    = '''Pkg.add(Pkg.PackageSpec(name="{name}", version="{version}")); '''
 add_url        = '''Pkg.add(url="{name}"); '''
+# a made package (paperboat#259): `package make` takes .jl files; add_path installs them from the lease's read-only
+# source folder as a package in the depot (paperboat-made/<Name>): a Project.toml (its uuid kept from the last time,
+# else a fresh one; [deps] each `using` it finds where it is installed) and src/<Name>.jl, which includes the files
+# and exports their top-level functions; then Pkg.develop. Nothing is changed when it is refused.
+make           = [".jl"]
+add_path       = '''import UUIDs; let s = ENV["PAPERBOAT_SOURCE"], n = "{name}", d = joinpath(first(DEPOT_PATH), "paperboat-made", n)
+  Base.isidentifier(n) || (println("$n isn't a Julia package name: letters, digits and _, not starting with a digit"); exit(1))
+  fs = sort(filter(f -> endswith(f, ".jl"), readdir(s)))
+  isempty(fs) && (println("no .jl files in the package to install"); exit(1))
+  "$n.jl" in fs && (println("$n.jl is the package's own file: rename yours"); exit(1))
+  exports = Symbol[]; uses = Symbol[]
+  for f in fs, x in Meta.parseall(read(joinpath(s, f), String)).args
+    x isa Expr || continue
+    x.head in (:error, :incomplete) && (println(f, ": ", x.args[1]); exit(1))
+    x.head == :macrocall && length(x.args) >= 3 && (x = x.args[end])
+    x isa Expr || continue
+    if x.head in (:using, :import)
+      for u in x.args
+        u isa Expr && u.head == :(:) && (u = u.args[1]); u isa Expr && u.head == :as && (u = u.args[1])
+        u isa Expr && u.head == :. && u.args[1] isa Symbol && u.args[1] != :. && push!(uses, u.args[1])
+      end
+    elseif x.head == :function || (x.head == :(=) && x.args[1] isa Expr && x.args[1].head in (:call, :where))
+      c = x.args[1]; while c isa Expr && c.head in (:where, :(::)); c = c.args[1]; end
+      c isa Expr && c.head == :call && c.args[1] isa Symbol && Base.isidentifier(c.args[1]) && push!(exports, c.args[1])
+    end
+  end
+  deps = String[]
+  for u in unique(uses)
+    u in (:Base, :Core, :Main) && continue
+    p = Base.identify_package(string(u))
+    p === nothing && (println("$n uses $u, which isn't installed: install it first (paperboat package add julia $u)"); exit(1))
+    push!(deps, "$u = \"$(p.uuid)\"")
+  end
+  old = joinpath(d, "Project.toml")
+  m = isfile(old) ? match(r"uuid = \"([0-9a-f-]+)\"", read(old, String)) : nothing
+  id = m === nothing ? string(UUIDs.uuid4()) : m.captures[1]
+  rm(d; force=true, recursive=true); mkpath(joinpath(d, "src"))
+  for f in fs; cp(joinpath(s, f), joinpath(d, "src", f)); chmod(joinpath(d, "src", f), 0o644); end
+  write(old, "name = \"$n\"\nuuid = \"$id\"\nversion = \"{version}\"\n" * (isempty(deps) ? "" : "\n[deps]\n" * join(sort(deps), "\n") * "\n"))
+  ex = unique(exports)
+  write(joinpath(d, "src", "$n.jl"), "# made by paperboat package make: your files, included\nmodule $n\n" * join(["include(\"$f\")" for f in fs], "\n") *
+        "\n" * (isempty(ex) ? "" : "export " * join(ex, ", ") * "\n") * "end\n")
+  Pkg.develop(path=d)
+end; '''
 remove         = '''Pkg.offline(true); Pkg.rm("{name}"); '''
 list           = '''for p in values(Pkg.dependencies()); p.is_direct_dep && println("PKG ", p.name, " ", something(p.version, "")); end'''
 # for every folder (pb#257): @paperboat in the shared depot, which a user-scope lease has writable as /work/deps

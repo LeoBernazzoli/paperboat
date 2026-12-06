@@ -451,6 +451,29 @@ TEST_CASE("[packages] user_start: the user scope's scripts, the project's parts 
   CHECK(std::ranges::find(julia.env, std::pair<std::string, std::string>{"JULIA_LOAD_PATH", "@:@paperboat:@v#.#:@stdlib"}) != julia.env.end());
 }
 
+// A made package (paperboat#259, P7.3): `make` names the file endings a runtime takes into its kind's add-ons, and
+// add_path installs one from a folder (a user-scope lease's read-only source, $PAPERBOAT_SOURCE), named {name} at {version}.
+TEST_CASE("[packages] make and add_path: the files a runtime takes, installed from a folder", "[manifest]") {
+  const std::string base = std::string(kMinimal) + "[packages]\nrun = ['sh', '-c', '{script}']\nstart = 'P; '\nuser_start = 'U; '\n"
+                                                   "add = 'add {name}; '\nremove = 'rm {name}; '\nlist = 'ls'\n";
+  CHECK(parse_manifest(base).packages->make.empty());
+  const Manifest m = parse_manifest(base + "make = ['.x']\nadd_path = 'from {name} {version}; '\n");
+  CHECK(m.packages->make == std::vector<std::string>{".x"});
+  const auto [cmd, policy] = package_command(*m.packages, "add", "N", "0.1.0", false, true, true);
+  CHECK(cmd == std::vector<std::string>{"sh", "-c", "U; from N 0.1.0; ls"});
+  CHECK(policy == nlohmann::json{{"network", true}});
+  CHECK(package_command(*m.packages, "add", "N", "", false, true).first.back() == "U; add N; ls");  // by name, as before
+  CHECK_THROWS_WITH(parse_manifest(base + "make = ['.x']\n"), ContainsSubstring("packages.add_path"));  // takes files: installs them
+  CHECK_THROWS_WITH(parse_manifest(base + "make = ['x']\nadd_path = 'p'\n"), ContainsSubstring("packages.make"));  // an ending: ".x"
+  CHECK_THROWS_WITH(package_command(*parse_manifest(base).packages, "add", "N", "", false, true, true), ContainsSubstring("from a folder"));
+  // the shipped ones: Julia takes .jl, omc .mo
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  CHECK(c.resolve("julia")->packages->make == std::vector<std::string>{".jl"});
+  CHECK(c.resolve("omc")->packages->make == std::vector<std::string>{".mo"});
+  for (const char* r : {"julia", "omc"}) CHECK(c.resolve(r)->packages->scripts.contains("add_path"));
+}
+
 // The RFC's check (§7, the owner 2026-12-05): before anything goes into the user scope, the adds run on a scratch copy
 // (user_check switches to it), so a conflict changes nothing.
 TEST_CASE("[packages] user_check: the adds on a scratch copy first", "[manifest]") {

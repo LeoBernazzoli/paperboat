@@ -165,7 +165,10 @@ the catalog). From the Julia one:
   refused), and fails, changing nothing, on a conflict (``CONFLICT <why>`` lines are what
   the CLI says). A part may gather instead of change: Python's ``user_check`` sets a flag that its
   ``user_add`` reads, so the adds are only collected, and its ``user_check_end`` asks pip to resolve
-  them as a dry run. What the Launcher shows: ``registry`` (its name), ``source``, ``shelf`` (``{name,
+  them as a dry run. ``make`` (``[".jl"]``) names the file endings ``paperboat package make`` turns
+  into the runtime's kind (paperboat#259); a runtime with it needs ``add_path`` (or ``user_add_path``),
+  which installs such an add-on from a folder: the CLI gives the user-scope lease the folder read-only
+  (``mounts.source``, ``PAPERBOAT_SOURCE``) and fills in ``{name}`` and the package's ``{version}``. What the Launcher shows: ``registry`` (its name), ``source``, ``shelf`` (``{name,
   note}`` to start from), ``search`` (``julia-general``: the CLI searches General), and ``note``, said
   after each add.
 

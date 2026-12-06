@@ -13,7 +13,7 @@ namespace paperboat {
 namespace {
 
 const std::vector<std::string> kModes = {"station", "session", "exec"};
-const std::vector<std::string> kMounts = {"project", "deps", "shared_deps", "user", "work", "ipc", "lib"};
+const std::vector<std::string> kMounts = {"project", "deps", "shared_deps", "user", "source", "work", "ipc", "lib"};
 
 [[noreturn]] void fail(const fs::path& source, const std::string& key, const std::string& what) {
   throw ManifestError(source.string() + ": " + key + ": " + what);
@@ -140,11 +140,11 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     if (mode != "exec" && !m.image_ref.empty() && !m.entry.contains(mode))
       fail(source, "entry." + mode, "missing: the command for mode " + mode);
 
-  m.mounts = {{"project", "/work/project"}, {"deps", "/work/deps"}, {"shared_deps", "/work/shared-deps"}, {"user", "/work/user"}, {"work", "/work/out"}, {"ipc", "/run/pb"}, {"lib", "/opt/pb"}};
+  m.mounts = {{"project", "/work/project"}, {"deps", "/work/deps"}, {"shared_deps", "/work/shared-deps"}, {"user", "/work/user"}, {"source", "/work/source"}, {"work", "/work/out"}, {"ipc", "/run/pb"}, {"lib", "/opt/pb"}};
   if (const auto* mounts = t["mounts"].as_table())
     for (const auto& [k, v] : *mounts) {
       const std::string key(k.str());
-      if (std::ranges::find(kMounts, key) == kMounts.end()) fail(source, "mounts." + key, "unknown mount (project, deps, shared_deps, user, work, ipc, lib)");
+      if (std::ranges::find(kMounts, key) == kMounts.end()) fail(source, "mounts." + key, "unknown mount (project, deps, shared_deps, user, source, work, ipc, lib)");
       if (!v.is_string() || !v.value<std::string>()->starts_with("/")) fail(source, "mounts." + key, "an absolute path");
       m.mounts[key] = *v.value<std::string>();
     }
@@ -181,7 +181,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   if (m.image_ref.empty() && m.native_requires.empty()) fail(source, "image", "a runtime needs an [image] or a [native] recipe");
   if (const auto* p = t["packages"].as_table()) {
     static const std::vector<std::string> parts = {"start", "list", "add", "add_version", "add_url", "remove", "remove_version",
-                                                   "user_start", "user_list", "user_add", "user_add_version", "user_add_url",
+                                                   "add_path", "user_start", "user_list", "user_add", "user_add_version", "user_add_url", "user_add_path",
                                                    "user_remove", "user_remove_version", "user_check", "user_check_end"};
     Packages pk;
     for (const auto& [k, v] : *p) {
@@ -193,6 +193,11 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
       else if (key == "search") pk.search = str(*p, key, source, true);
       else if (key == "note") pk.note = str(*p, key, source, true);
       else if (key == "run") pk.run = strings(&v, source, at);
+      else if (key == "make") {
+        pk.make = strings(&v, source, at);
+        for (const auto& e : pk.make)
+          if (e.size() < 2 || e[0] != '.') fail(source, at, "file name endings: \".jl\"");
+      }
       else if (key == "writes_project") {
         if (!v.is_boolean()) fail(source, at, "true or false");
         pk.writes_project = v.value_or(false);
@@ -209,6 +214,8 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     if (pk.run.empty()) fail(source, "packages.run", "missing");
     for (const char* k : {"add", "remove", "list"})
       if (!pk.scripts.contains(k)) fail(source, std::string("packages.") + k, "missing");
+    if (!pk.make.empty() && !pk.scripts.contains("add_path") && !pk.scripts.contains("user_add_path"))
+      fail(source, "packages.add_path", "missing: what make takes, add_path installs");
     for (const auto& [k, v] : pk.scripts)
       if (k.starts_with("user_") && !pk.user()) fail(source, "packages.user_start", "missing: " + k + " is for the user scope, which starts with it");
     if (pk.scripts.contains("user_check") != pk.scripts.contains("user_check_end"))  // one opens what the other closes
@@ -257,7 +264,7 @@ nlohmann::json to_json(const Manifest& m) {
 }
 
 std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packages& pk, const std::string& op, const std::string& name,
-                                                                    const std::string& version, bool url, bool user) {
+                                                                    const std::string& version, bool url, bool user, bool path) {
   nlohmann::json policy = nlohmann::json::object();
   if (op == "add") policy["network"] = true;
   if (op != "list" && pk.writes_project && !user) policy["writable_project"] = true;
@@ -265,7 +272,8 @@ std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packag
   const auto part_of = [&](const std::string& k) { return user && pk.scripts.contains("user_" + k) ? pk.scripts.at("user_" + k) : pk.scripts.at(k); };
   std::string script = has("start") ? part_of("start") : "";
   if (op != "list") {
-    const std::string part = url ? "add_url" : version.empty() || !has(op + "_version") ? op : op + "_version";
+    if (path && (op != "add" || !has("add_path"))) throw std::runtime_error("this runtime doesn't install from a folder (no [packages] add_path)");
+    const std::string part = path ? "add_path" : url ? "add_url" : version.empty() || !has(op + "_version") ? op : op + "_version";
     script += expand({part_of(part)}, {{"name", name}, {"version", version}})[0];
   }
   script += part_of("list");
