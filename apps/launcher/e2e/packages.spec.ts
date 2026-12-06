@@ -203,7 +203,7 @@ test('Make a package…: a folder\'s files under their folders, each with what t
   await expect(d.locator('.make-becomes')).toContainText('mytools');
   await expect(d.locator('.make-becomes')).toContainText('2 .kit');
   await expect(d.getByRole('button', {name: 'Make package'})).toBeDisabled();  // no folder to make it in yet
-  await d.getByRole('button', {name: 'Choose…'}).click();
+  await d.getByRole('button', {name: 'Choose…', exact: true}).click();
   await expect(d.locator('.make-where')).toContainText(`${made}/mytools`);
   await shot('make');
   await d.getByRole('button', {name: 'Make package'}).click();
@@ -218,9 +218,14 @@ test('Make a package…: a folder\'s files under their folders, each with what t
   mkdirSync(shared, {recursive: true});
   await answer(shared);
   await toast.getByRole('button', {name: 'Save as .pbpkg…'}).click();
-  await expect(page.locator('.toast', {hasText: 'mytools-0.1.0.pbpkg'})).toBeVisible();
-  expect(existsSync(join(shared, 'mytools-0.1.0.pbpkg'))).toBe(true);
-  await toast.getByRole('button', {name: 'Show in Packages'}).click();
+  // its toast shows while it packs: the file, once it says packed
+  await expect(page.locator('.toast', {hasText: 'packed mytools 0.1.0'})).toBeVisible();
+  await expect.poll(() => existsSync(join(shared, 'mytools-0.1.0.pbpkg'))).toBe(true);
+  // a key used, its toast leaves; the bell keeps the note and its keys
+  await expect(toast).toHaveCount(0);
+  await page.getByRole('button', {name: /^Notifications/}).click();
+  await page.getByRole('dialog', {name: 'Notifications'}).locator('li', {hasText: 'mytools 0.1.0 made'}).first()
+    .getByRole('button', {name: 'Show in Packages'}).click();
   await expect(page.locator('.bay')).toContainText('mytools');
 });
 
