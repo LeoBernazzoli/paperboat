@@ -41,7 +41,7 @@ test.afterAll(async () => {
 
 test('a first start with --page runtimes --runtime omc lands there', async () => {
   await on('Runtimes');
-  await expect(page.locator('.dname')).toContainText('omc');
+  await expect(page.locator('.detail-name')).toContainText('omc');
 });
 
 test('a second start takes the running Launcher to its page and runtime', async () => {
@@ -49,7 +49,7 @@ test('a second start takes the running Launcher to its page and runtime', async 
   await on('Console');
   expect(await again('--page', 'runtimes', '--runtime', 'julia')).toBe(0);
   await on('Runtimes');
-  await expect(page.locator('.dname')).toContainText('julia');
+  await expect(page.locator('.detail-name')).toContainText('julia');
   expect(app.windows()).toHaveLength(1);  // the same window, focused
 });
 
