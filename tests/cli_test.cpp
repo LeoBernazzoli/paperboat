@@ -2512,6 +2512,23 @@ TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.to
   r = cli({"package", "make", "other", (mine / "a.kit").string(), "--hub", hub.string()});
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("already has other"));
+
+  // a hub.toml its [packages] can't be added to as text (inline, or by dotted keys, as a hand edit or another tool may
+  // write it): refused before anything is written, the hub.toml as it was and no package folder (review of #335)
+  for (const std::string packages : {"packages = { other = \"^0.1\" }\n", "packages.other = \"^0.1\"\n"}) {
+    INFO(packages);
+    const fs::path odd = a_hub("hub-make-inline");
+    const fs::path file = odd / ".malachite" / "hub.toml";
+    std::ofstream(file, std::ios::app) << packages;
+    const std::string was = slurp(file);
+    r = cli({"package", "make", "mytools", (mine / "a.kit").string(), "--hub", odd.string()});
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("can't add mytools to"));
+    CHECK(slurp(file) == was);
+    CHECK_FALSE(fs::exists(odd / "packages" / "mytools"));
+    CHECK(json::parse(cli({"package", "check", odd.string(), "--json"}).stdout_text).size() == 1);  // still readable: its other
+    fs::remove_all(odd);
+  }
   remove_app("demo");
 }
 
@@ -2525,7 +2542,7 @@ TEST_CASE("package install --hub: recorded from the hub, kept through an update;
   const fs::path pkg = hub / "packages" / "hubkit";
   CHECK(cli({"package", "install", "--from", pkg.string(), "--hub", mine.string()}).exit_code == 2);  // not a hub
   CHECK(cli({"package", "install", "--from", mine.string(), "--hub", hub.string()}).exit_code == 2);  // not in the hub's packages/
-  auto r = cli({"package", "install", "--from", pkg.string(), "--hub", hub.string()});
+  auto r = cli({"package", "install", "--from", pkg.string() + "/", "--hub", hub.string()});  // "…/hubkit/" is that folder
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   json p = status_of("hubkit");

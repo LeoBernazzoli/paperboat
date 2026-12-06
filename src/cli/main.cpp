@@ -2700,9 +2700,22 @@ HubInfo read_hub(const std::string& folder) {
   }
 }
 
+// A package's folder as a hub's is compared: canonical, without a trailing "/" ("…/mytools/" is that folder); empty when
+// it can't be told. install --hub's clash and check's hub-own row ask the same question.
+fs::path folder_key(const std::string& p) {
+  std::error_code ec;
+  fs::path at = fs::weakly_canonical(p, ec).lexically_normal();
+  if (ec || p.empty()) return {};
+  if (at.filename().empty()) at = at.parent_path();
+  return at;
+}
+
 // `[packages] <name> = { path = "packages/<name>" }` added to a hub's hub.toml as text, so the rest of the file stays as
 // it was (Malachite's settings, its comments): under the [packages] table if there is one, else a new one at the end.
-void add_to_hub(const HubInfo& h, const std::string& name) {
+// The new text is read back before anything is written (review of #335): a [packages] written inline or by dotted keys
+// (`packages = { … }`, `packages.x = …`) can't take a line under a header, and is refused in words rather than made
+// unreadable. make calls this first and writes the text it returns last, once the package's folder is made.
+std::string hub_toml_with(const HubInfo& h, const std::string& name) {
   const fs::path file = h.root / ".malachite" / "hub.toml";
   std::string text = read_file(file);
   const toml::table t = toml::parse(text);
@@ -2712,7 +2725,18 @@ void add_to_hub(const HubInfo& h, const std::string& name) {
   std::smatch m;
   if (std::regex_search(text, m, header)) text.insert(static_cast<std::size_t>(m.position(0) + m.length(0)), line);
   else text += std::string(text.empty() || text.ends_with('\n') ? "" : "\n") + "\n[packages]\n" + line;
-  const fs::path tmp = file.string() + ".tmp";
+  const std::string cant = "can't add " + name + " to " + file.string() + ": ";
+  try {
+    const toml::table back = toml::parse(text);
+    if (back["packages"][name]["path"].value_or(std::string()) != "packages/" + name) throw Failure(cant + "it didn't read back as written", 2);
+  } catch (const toml::parse_error& e) {
+    throw Failure(cant + std::string(e.description()) + " · its [packages] is written inline or by dotted keys: write it as a [packages] table", 2);
+  }
+  return text;
+}
+
+void write_hub_toml(const HubInfo& h, const std::string& text) {
+  const fs::path file = h.root / ".malachite" / "hub.toml", tmp = file.string() + ".tmp";
   std::ofstream(tmp) << text;
   fs::rename(tmp, file);
 }
@@ -2760,10 +2784,7 @@ int package_make(Args& a) {
   if (a.has("--license") && !std::regex_match(a.get("--license"), kLicense))
     throw Failure("'" + a.get("--license") + "' isn't a licence (an SPDX identifier or expression: MIT, Apache-2.0 OR MIT)", 2);
   const fs::path dir = (hub ? hub->root / "packages" : fs::absolute(a.get("--to", "."))) / name;
-  if (hub) {
-    const toml::table t = toml::parse_file((hub->root / ".malachite" / "hub.toml").string());
-    if (const auto* pk = t["packages"].as_table(); pk && pk->contains(name)) throw Failure(hub->name + " already has " + name + " in its [packages]", 2);
-  }
+  const std::string hub_text = hub ? hub_toml_with(*hub, name) : "";  // read back first: a refusal writes nothing
   std::string text = "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
                      "# page). Try it with `paperboat package install --from " + dir.string() + "`; share it with `paperboat package pack`.\n"
                      "paperboat-package = 1\n\n[package]\nname        = \"" + name + "\"\nversion     = \"0.1.0\"\n";
@@ -2819,7 +2840,7 @@ int package_make(Args& a) {
     throw Failure("couldn't make " + dir.string() + ": " + e.what(), 1);
   }
   std::ofstream(dir / "paperboat-package.toml") << text;
-  if (hub) add_to_hub(*hub, name);
+  if (hub) write_hub_toml(*hub, hub_text);  // last, once the folder is made
   if (a.json_out) return print_json({{"name", name}, {"folder", dir.string()}, {"files", copies.size()}, {"hub", hub ? json(hub->name) : json(nullptr)}}), 0;
   std::cout << "made " << dir.string() << ": ";
   bool first = true;
@@ -3112,7 +3133,7 @@ int package_install(Args& a) {
     if (rel.empty() || rel.begin()->string() == ".." || rel.begin()->string() == ".")
       throw Failure(from + " isn't one of " + hub->name + "'s packages (" + (hub->root / "packages").string() + ")", 2);
     for (const auto& r : load_all().packages)
-      if (r["name"].value_or(std::string()) == p.name && fs::weakly_canonical(r["source"].value_or(std::string()), ec) != fs::weakly_canonical(dir))
+      if (r["name"].value_or(std::string()) == p.name && folder_key(r["source"].value_or(std::string())) != folder_key(dir.string()))
         throw Failure(p.name + " is installed from " + r["source"].value_or(std::string()) + ", not from hub " + hub->name +
                           ": keep yours, or remove it (paperboat package remove " + p.name + ") and install the hub's",
                       2);
@@ -4462,10 +4483,8 @@ json check_hub_own(const json& need, const std::string& folder, const State& s) 
     if (r["name"].value_or(std::string()) == name) {
       const std::string source = r["source"].value_or(std::string());
       row["have"] = r["version"].value_or(std::string()), row["from"] = source;
-      std::error_code ec;
-      fs::path at = fs::weakly_canonical(source, ec).lexically_normal();
-      if (at.filename().empty()) at = at.parent_path();  // "…/mytools/" is that folder
-      ours = !source.empty() && !ec && at == fs::path(folder);
+      const fs::path at = folder_key(source);
+      ours = !at.empty() && at == folder_key(folder);
       break;
     }
   const std::string have = row["have"].is_string() ? row["have"].get<std::string>() : "";
