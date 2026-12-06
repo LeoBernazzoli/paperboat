@@ -20,8 +20,9 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `backends` | – | `[{name, available, detail, rootless, selinux, listed}]` (`listed`: false while its `ps` fails) |
 | `runtimes.list` | – | `{runtimes: [manifest + backends.<name>.{usable, ready}], errors, backends}` |
 | `pull` | `runtime`, `backend?` | `{runtime, backend, image}`; `pull.progress` events meanwhile |
-| `acquire` | `runtime`, `mode` (`station`\|`session`\|`exec`), `command?` (exec), `project?`, `readonly?`, `scope?`, `work?`, `policy?`, `backend?`, `owner?`, `allow_unpinned?`, `allow_unverified?` | a lease |
+| `acquire` | `runtime`, `mode` (`station`\|`session`\|`exec`), `command?` (exec), `project?`, `readonly?`, `scope?`, `source?`, `work?`, `policy?`, `backend?`, `owner?`, `allow_unpinned?`, `allow_unverified?` | a lease |
 | | `scope: "user"` (exec only, no project): the runtime's **user volume** as its deps, writable: what installs a package once for every folder (pb#257). Every lease of the runtime reads that volume at `mounts.user`. For a `[deps] shared` runtime the shared volume is the user volume: every non-read-only project lease has it read-write already, so any folder can write it | |
+| | `source` (a user-scope lease only): a host folder, mounted read-only at `mounts.source` with `PAPERBOAT_SOURCE`: what the runtime's `add_path` installs a made package from (paperboat#259). It must exist; any other lease with one is refused | |
 | `release` | `lease`, `stop?` | `{}`; with `stop`, a station runtime ends now instead of staying warm (when no one else holds it) |
 | `ps` | – | `[lease]` |
 | `stats` | `lease` | `{lease, stats: {cpu_percent, memory_bytes, pids}}` (−1 = unavailable) |
@@ -140,6 +141,7 @@ deps    = "/work/deps"
 shared_deps = "/work/shared-deps"  # a read-only lease of a [deps] shared runtime: the shared volume, read-only
 user    = "/work/user"             # the runtime's user volume, read-only (a scope "user" lease has it as deps too); none
                                    # in a [deps] shared runtime, whose shared volume is the user volume (natively: dropped)
+source  = "/work/source"           # a user-scope lease's source folder, read-only: a made package's files (paperboat#259)
 work    = "/work/out"
 ipc     = "/run/pb"
 
@@ -170,5 +172,5 @@ Placeholders in `entry`: `{ipc}`, `{project}`, `{deps}`, `{work}`, `{lib}` (cont
 paths for native), `{lease}` (the instance name), `{runtime}` (native: the manifest's folder).
 `<manifest folder>/lib/`, when present, is the runtime library: copied by the daemon and mounted
 read-only at `mounts.lib` (default `/opt/pb`). The runtime gets `PAPERBOAT_IPC`, `PAPERBOAT_MODE`,
-`PAPERBOAT_DEPS` (the project's package volume, or the runtime's shared one; a read-only lease's own), with a project `PAPERBOAT_PROJECT`, and with a
-read-only one `PAPERBOAT_READONLY=1`.
+`PAPERBOAT_DEPS` (the project's package volume, or the runtime's shared one; a read-only lease's own), with a project `PAPERBOAT_PROJECT`, with a
+source folder `PAPERBOAT_SOURCE` (natively the host folder), and with a read-only one `PAPERBOAT_READONLY=1`.

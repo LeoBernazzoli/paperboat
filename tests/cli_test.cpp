@@ -1624,6 +1624,8 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                          "add_version = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; esac; echo {version} > \"$L/{name}\"; '\n"
                          // from a URL, as Pkg adds one: the file keeps the URL, so a test sees how it went in
                          "add_url = 'n={name}; n=${n##*/}; echo {name} > \"$L/${n%.git}\"; '\n"
+                         // from a folder (a made package's, paperboat#259): its own name, so a test sees which way it went in
+                         "make = ['.lib']\nadd_path = 'touch \"$L/folder-{name}\"; '\n"
                          "remove = 'rm -f \"$L/{name}\"; '\n"
                          "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n"
                       // a remove that names the version it was given, so a test sees which one went
@@ -1880,6 +1882,29 @@ TEST_CASE("package install: a registry pin another version you have doesn't sati
   REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
+// Review of #336: a bare name is the registry's, even where a folder of that name happens to be; a folder is taken
+// only when given as a path (./Foo, or an absolute one).
+TEST_CASE("package add <runtime> <name> is the registry's beside a folder of that name; ./name is the folder", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  const fs::path here = kHome / "here";
+  fs::create_directories(here / "Foo");
+  auto r = cli({"package", "add", "libsrt", "Foo"}, {}, kNative, here);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});
+  r = cli({"package", "add", "libsrt", "./Foo"}, {}, kNative, here);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  auto both = names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text);
+  std::ranges::sort(both);  // the runtime lists in its glob's order, which is the locale's
+  CHECK(both == std::vector<std::string>{"Foo", "folder-Foo"});
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+  CHECK(addons().empty());  // no record left for a test after it (the order is random)
+  fs::remove_all(here);
 }
 
 // The RFC's check (§7; the owner, 2026-12-05): what goes in for every folder is added to a scratch copy first, so a
@@ -2482,6 +2507,32 @@ TEST_CASE("package make --dry-run: each file and what takes it, nothing written"
   CHECK(j["folder"] == (to / "mytools").string());
   CHECK_FALSE(fs::exists(to));  // nothing written
   remove_app("demo");
+}
+
+// The runtimes take files too (paperboat#259, P7.3): .jl into a julia-package, .mo into a modelica-library, each
+// declared by its runtime.toml's make; nothing in the CLI names them.
+TEST_CASE("package make: .jl and .mo go to the runtimes that declare them", "[cli][hub-packages]") {
+  const fs::path mine = kHome / "my-work-rt", to = kHome / "made-rt";
+  fs::remove_all(to);
+  fs::create_directories(mine);
+  std::ofstream(mine / "tools.jl") << "twice(x) = 2x\n";
+  std::ofstream(mine / "Tank.mo") << "model Tank Real h; equation der(h) = -h; end Tank;\n";
+  const auto r = cli({"package", "make", "my-tools", (mine / "tools.jl").string(), (mine / "Tank.mo").string(), "--to", to.string(), "--dry-run", "--json"});
+  INFO(r.stderr_text << r.stdout_text);
+  REQUIRE(r.ok());
+  const json j = json::parse(r.stdout_text);
+  CHECK(j["files"][0]["kind"] == "julia-package");
+  CHECK(j["files"][0]["by"] == "runtime julia");
+  CHECK(j["files"][1]["kind"] == "modelica-library");
+  CHECK(j["files"][1]["by"] == "runtime omc");
+  for (const auto& x : j["addons"]) CHECK(x["name"] == "MyTools");  // a module its language imports: my-tools is MyTools
+  // one part, one capital: mytools is Mytools (the owner, review of #336; the mockup's MyTools only illustrated it)
+  const json one = json::parse(cli({"package", "make", "mytools", (mine / "tools.jl").string(), "--to", to.string(), "--dry-run", "--json"}).stdout_text);
+  CHECK(one["addons"][0]["name"] == "Mytools");
+  REQUIRE(cli({"package", "make", "my-tools", (mine / "tools.jl").string(), (mine / "Tank.mo").string(), "--to", to.string()}).ok());
+  CHECK(fs::is_regular_file(to / "my-tools" / "julia-package" / "tools.jl"));
+  CHECK(fs::is_regular_file(to / "my-tools" / "modelica-library" / "Tank.mo"));
+  CHECK_THAT(slurp(to / "my-tools" / "paperboat-package.toml"), ContainsSubstring("name   = \"MyTools\""));
 }
 
 TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.toml [packages]", "[cli][hub-packages]") {

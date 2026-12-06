@@ -42,6 +42,9 @@ struct AcquireRequest {
   // "user" (pb#257): the runtime's user volume as its deps, writable: what installs a package once for every folder.
   // Exec only, with no project. "": a project's volume (or none), with the user volume read-only beside it.
   std::string scope;
+  // A user-scope lease only: a folder to install from (a package made from the user's files, paperboat#259), read-only at
+  // mounts.source, $PAPERBOAT_SOURCE.
+  fs::path source;
   std::string backend;                  // "" = the manager's preference
   std::string owner;                    // "simplicial", "articula", "cli": shown in ps
   bool allow_unpinned = false;

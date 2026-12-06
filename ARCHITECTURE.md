@@ -239,9 +239,10 @@ flowchart LR
    is refused (docs/control.md). The runtime's user volume (pb#257) is mounted read-only (`/work/user`)
    in every lease of a runtime with a volume per project; only a `scope = "user"` exec lease, with no
    project, writes it. A `[deps] shared` runtime's user volume is its shared volume, writable by its
-   project leases as before.
-6. **SELinux:** the daemon's own folders (lease, deps, work) are relabelled `:Z`; a user's project is
-   never relabelled, so mounting one turns labelling off for that container (`label=disable`).
+   project leases as before. A user-scope lease may also take a `source` folder (paperboat#259), mounted
+   read-only at `/work/source` (`PAPERBOAT_SOURCE`): the made package its runtime's `add_path` installs.
+6. **SELinux:** the daemon's own folders (lease, deps, work) are relabelled `:Z`; a user's project (or
+   source folder) is never relabelled, so mounting one turns labelling off for that container (`label=disable`).
 7. **No orphans.** Instances carry `paperboat.daemon=<boot id>:<pid>`. A forked cleaner removes them
    when the daemon ends in any way; a new daemon reaps instances whose daemon is gone; a client that
    disconnects releases its leases. Each is tested against podman.

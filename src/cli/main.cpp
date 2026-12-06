@@ -1554,7 +1554,20 @@ int packages(Args& a, const std::string& op) {
   std::string name, version;
   // a git URL too where the runtime adds from one, as Pkg does; it goes into the script, so only a URL's characters
   const bool url = pk.scripts.contains("add_url") && op == "add" && a.arg(1).find("://") != std::string::npos;
-  if (url) {
+  // a made package's folder (paperboat#259): read-only in the lease as its source, installed by add_path as --name at
+  // the package's version; a user scope only (a lease that writes every folder's packages). Only when given as a path
+  // (./Foo, ../x, an absolute one): a bare name is the registry's, whatever folder happens to be here (review of #336).
+  std::error_code fec;
+  const bool path = op == "add" && !url && a.arg(1).find('/') != std::string::npos;
+  if (path && !fs::is_directory(a.arg(1), fec)) throw Failure("no folder " + a.arg(1), 2);
+  if (path) {
+    if (!user) throw Failure("a folder installs for every folder only: leave out --project", 2);
+    fs::path dir = fs::absolute(a.arg(1)).lexically_normal();
+    if (dir.filename().empty()) dir = dir.parent_path();
+    name = a.get("--name", dir.filename().string());  // a made package names it; else the folder's own name
+    version = a.get("made-version", "0.1.0");
+    if (!safe_name(name) || !safe_name(version)) throw Failure("which name? " + name + " can't be a package's", 2);
+  } else if (url) {
     name = a.arg(1);
     if (!std::ranges::all_of(name, [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || std::string("._-+~:/%@").find(ch) != std::string::npos; }))
       throw Failure("which package? " + name + " isn't a URL Pkg can add", 2);
@@ -1562,8 +1575,14 @@ int packages(Args& a, const std::string& op) {
     std::tie(name, version) = spec(a.arg(1));
     if (!safe_name(name) || (!version.empty() && !safe_name(version))) throw Failure("which package? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   }
-  if (user && op == "add" && !a.has("checked")) check_for_every_folder(a, m, {{name, version, url}});
-  const auto [cmd, policy] = package_command(pk, op, name, version, url, user);
+  if (user && op == "add" && !path && !a.has("checked")) check_for_every_folder(a, m, {{name, version, url}});
+  std::vector<std::string> cmd;
+  json policy;
+  try {
+    std::tie(cmd, policy) = package_command(pk, op, name, version, url, user, path);
+  } catch (const std::runtime_error& e) {
+    throw Failure(m.name + ": " + e.what(), 2);
+  }
   const std::string where = user ? "every folder" : project.string();
   if (!a.json_out && op != "list")
     std::cerr << (op == "add" ? "adding " : "removing ") << a.arg(1) << (op == "add" ? " for " : " from ") << where << " (" << runtime
@@ -1571,6 +1590,7 @@ int packages(Args& a, const std::string& op) {
   json args = {{"runtime", runtime}, {"command", cmd}, {"policy", policy}};
   if (user) args["scope"] = "user";
   else args["project"] = project.string();
+  if (path) args["source"] = fs::canonical(a.arg(1)).string();
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   const auto [code, out] = run_in(a, args);
   if (code != 0) throw Failure("paperboat " + a.cmd->name + " failed (exit " + std::to_string(code) + "):\n" + tail_of(out));
@@ -1760,6 +1780,7 @@ std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::
       KindHandler k;
       k.kind = m.packages->kind, k.label = m.name + " " + m.version + " runtime", k.by = "runtime " + m.name, k.version = m.version;
       k.scope = m.packages->user() ? "user" : "none", k.runtime = m.name;  // user: @paperboat and the like (pb#257)
+      k.make = m.packages->make;  // the files it takes into a made package (paperboat#259): its runtime.toml says
       add(std::move(k));
     }
   std::error_code ec;
@@ -2076,7 +2097,8 @@ int addon_add(Args& a) {
   if (!h.runtime.empty()) {  // a runtime's kind: into one project, or for every folder (pb#257), through its [packages] scripts
     if (!a.has("--project") && h.scope != "user") throw Failure(no_user_scope(h.runtime), 2);
     if (a.has("--project")) project = fs::absolute(a.get("--project")).string();
-    if (name.empty()) name = source.find("://") != std::string::npos ? base(source) : spec(source).first;
+    // a URL or a folder given as a path (./Foo) by its last part, as packages() names it; else name[@version]
+    if (name.empty()) name = source.find('/') != std::string::npos ? base(source) : spec(source).first;
     // The versions there before: natively omc's user scope is the host's ~/.openmodelica, shared with OMEdit, so the
     // version recorded (what remove takes out again, and only that) is the one the add put in, never one it found.
     Args before = a;
@@ -2741,6 +2763,18 @@ void write_hub_toml(const HubInfo& h, const std::string& text) {
   fs::rename(tmp, file);
 }
 
+// A runtime's add-on is a module its language imports (`using MyTools`, `loadModel(MyTools)`): the package's name,
+// each part between hyphens capitalised (my-tools: MyTools). An app's kinds keep the package's name.
+std::string module_name(const std::string& package) {
+  std::string out;
+  bool up = true;
+  for (const char ch : package) {
+    if (ch == '-' || ch == '_') up = true;  // each part capitalised: my-tools MyTools, mytools Mytools (the owner, review of #336)
+    else out += up ? static_cast<char>(std::toupper(static_cast<unsigned char>(ch))) : ch, up = false;
+  }
+  return out;
+}
+
 int package_make(Args& a) {
   const std::string name = need_arg(a, "package name");
   const std::vector<std::string> files(a.pos.begin() + 1, a.pos.end());
@@ -2806,7 +2840,8 @@ int package_make(Args& a) {
       }
       continue;
     }
-    text += "\n[[addon]]\nkind   = \"" + kind + "\"\nname   = \"" + name + "\"\nsource = { path = \"" + kind + "\" }\n";
+    const std::string addon = h.runtime.empty() ? name : module_name(name);
+    text += "\n[[addon]]\nkind   = \"" + kind + "\"\nname   = \"" + addon + "\"\nsource = { path = \"" + kind + "\" }\n";
     for (const auto& f : paths) copies.emplace_back(f, fs::path(kind) / f.filename());
   }
   try {
@@ -2819,7 +2854,8 @@ int package_make(Args& a) {
     for (const auto& [kind, paths] : by_kind) {
       json fl = json::array();
       for (const auto& f : paths) fl.push_back(f.string());
-      addons.push_back({{"kind", kind}, {"name", the_handler(kinds, kind).via == "runtime" ? "" : name}, {"files", fl}});
+      const KindHandler& h = the_handler(kinds, kind);
+      addons.push_back({{"kind", kind}, {"name", h.via == "runtime" ? "" : h.runtime.empty() ? name : module_name(name)}, {"files", fl}});
     }
     const json out = {{"name", name}, {"folder", dir.string()}, {"files", file_list}, {"addons", addons}, {"there", fs::exists(dir, ec)}};
     if (a.json_out) return print_json(out), 0;
@@ -3237,6 +3273,7 @@ int package_install(Args& a) {
         Args sub = a;
         sub.pos = {x.kind, src};
         sub.opt["--name"] = x.name;
+        sub.opt["made-version"] = p.version;  // a made one's folder: installed at its package's version (paperboat#259)
         sub.json_out = false;
         if (in_project) sub.opt["--project"] = project;
         else sub.opt.erase("--project");

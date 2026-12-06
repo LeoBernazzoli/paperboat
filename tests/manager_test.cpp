@@ -60,6 +60,7 @@ struct Fake final : Backend {
     readonly[s.name] = s.readonly;
     shared_deps[s.name] = s.shared_deps;
     user[s.name] = s.user;
+    source[s.name] = s.source;
     ++starts;
     return i;
   }
@@ -103,6 +104,7 @@ struct Fake final : Backend {
   std::map<std::string, bool> readonly;  // what each start was asked for
   std::map<std::string, fs::path> shared_deps;
   std::map<std::string, fs::path> user;  // the user volume each start was given, read-only
+  std::map<std::string, fs::path> source;  // the folder a user-scope lease installs from, read-only (paperboat#259)
   std::vector<std::string> stopped;
   int starts = 0, pulls = 0;
   bool fail_next = false;
@@ -117,7 +119,7 @@ Manifest manifest(const std::string& name, bool pinned = true, std::vector<std::
   m.image_ref = "example.org/" + name + ":1.0.0";
   if (pinned) m.image_digest = "sha256:" + std::string(64, 'a');
   m.entry = {{"station", {"serve"}}, {"session", {"repl"}}};
-  m.mounts = {{"project", "/work/project"}, {"deps", "/work/deps"}, {"shared_deps", "/work/shared-deps"}, {"user", "/work/user"}, {"work", "/work/out"}, {"ipc", "/run/pb"}};
+  m.mounts = {{"project", "/work/project"}, {"deps", "/work/deps"}, {"shared_deps", "/work/shared-deps"}, {"user", "/work/user"}, {"source", "/work/source"}, {"work", "/work/out"}, {"ipc", "/run/pb"}};
   m.native_requires = "sh";
   m.native_entry = {{"station", {"sh"}}};
   return m;
@@ -823,6 +825,23 @@ TEST_CASE("a user-scope lease writes the runtime's user volume; every other leas
   CHECK_THROWS_WITH(lease("omc", "session", {}, "user"), ContainsSubstring("exec"));
   CHECK_THROWS_WITH(lease("omc", "exec", a, "user"), ContainsSubstring("no project"));
   CHECK_THROWS_WITH(lease("omc", "exec", {}, "everyone"), ContainsSubstring("scope"));
+
+  // a folder to install from (a made package, paperboat#259): read-only, a user-scope lease's only
+  const fs::path made = o.state / "made";
+  fs::create_directories(made);
+  const auto with_source = [&](const std::string& scope, const fs::path& source) {
+    AcquireRequest r;
+    r.runtime = "omc", r.mode = "exec", r.command = {"true"}, r.scope = scope, r.source = source;
+    return manager.acquire(r, 1);
+  };
+  const json os = with_source("user", made);
+  CHECK(fake->source.at(os["instance"].get<std::string>()) == fs::canonical(made));
+  manager.release(os["id"].get<std::string>(), 1);
+  const json none = lease("omc", "exec", {}, "user");
+  CHECK(fake->source[none["instance"].get<std::string>()].empty());  // none unless asked
+  manager.release(none["id"].get<std::string>(), 1);
+  CHECK_THROWS_WITH(with_source("", made), ContainsSubstring("user-scope"));
+  CHECK_THROWS_WITH(with_source("user", o.state / "nowhere"), ContainsSubstring("not found"));
   fs::remove_all(o.state);
 }
 
