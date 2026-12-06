@@ -2488,6 +2488,7 @@ TEST_CASE("package make --dry-run: each file and what takes it, nothing written"
   std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
   const fs::path mine = kHome / "my-work3", to = kHome / "made-pkgs3";
   fs::remove_all(to);
+  fs::remove_all(mine);  // its own, whatever ran before (the order is random)
   fs::create_directories(mine);
   std::ofstream(mine / "a.kit") << "one\n";
   std::ofstream(mine / "flow.csv") << "1,2\n";
@@ -2755,7 +2756,7 @@ TEST_CASE("package update keeps a package's project add-ons in their project", "
 TEST_CASE("package make: a licence that isn't one is refused, two files of one name leave nothing, the longest ending wins", "[cli][package-install]") {
   handler_app("demo-kit");
   std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\", \".toml\"]\n";  // a broad .toml
-  const fs::path mine = kHome / "my-work3", to = kHome / "made-pkgs3";
+  const fs::path mine = kHome / "my-work6", to = kHome / "made-pkgs6";
   fs::remove_all(to);
   fs::create_directories(mine / "a");
   fs::create_directories(mine / "b");
