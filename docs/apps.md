@@ -51,3 +51,29 @@ its server. With the above, each can drop the guess:
   mount is `:ro` already).
 
 Any app: `example list --json`'s `root` replaces a copy of paperboat's rules for where examples live.
+
+## Package changes (pb#258)
+
+`app open` starts an app's server with two more variables:
+
+| what | where |
+| --- | --- |
+| `PAPERBOAT_FROM=<app>` | the server's environment; the CLI lines it runs inherit it, so a package change it makes reaches the bell as "from <its label>" (`packages.changed`'s `from`, `docs/control.md`). An app started some other way sets it itself |
+| `PAPERBOAT_USES=<kind>,<kind>` | the server's environment: the kinds it uses, its `apps.toml` `uses` and the kinds it declares itself (`addons.toml`), comma-separated |
+
+To act on a change, an app subscribes on its paperboat-control/0 connection (`subscribe`) and, on a
+`packages.changed` whose `kinds` meet `PAPERBOAT_USES` (`eventForApp` in `@paperboat/client`), refreshes:
+
+- **Julix** and **Malachite**: a new package needs no restart. The julia runtime's load path has the
+  user's environment (`@paperboat`), so a new Julia package works with `using` in the running session,
+  and completions are asked of the session each time; the app says which package is ready. A new
+  Python package imports in a running session only after `importlib.invalidate_caches()` (a
+  site-packages that didn't exist when the session started is otherwise never looked in again), which
+  Malachite runs on the news. An update reaches only a restarted Julia or Python session: one that
+  loaded the old version keeps it, so the app says the update takes effect after a session restart and
+  offers it.
+- **Articula**: loads a new Modelica library into its omc session with `loadModel`, and loads an updated
+  one again the same way (`loadModel` finds the new version once the old one's folder is gone), then
+  reads its library tree again.
+- **Simplicial**: offers to restart a running station whose toolkit changed (*Restart station* or
+  *Later*); the station runs the blocks it loaded until then.
