@@ -182,7 +182,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   if (const auto* p = t["packages"].as_table()) {
     static const std::vector<std::string> parts = {"start", "list", "add", "add_version", "add_url", "remove", "remove_version",
                                                    "user_start", "user_list", "user_add", "user_add_version", "user_add_url",
-                                                   "user_remove", "user_remove_version"};
+                                                   "user_remove", "user_remove_version", "user_check", "user_check_end", "shadows"};
     Packages pk;
     for (const auto& [k, v] : *p) {
       const std::string key(k.str()), at = "packages." + key;
@@ -211,6 +211,9 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
       if (!pk.scripts.contains(k)) fail(source, std::string("packages.") + k, "missing");
     for (const auto& [k, v] : pk.scripts)
       if (k.starts_with("user_") && !pk.user()) fail(source, "packages.user_start", "missing: " + k + " is for the user scope, which starts with it");
+    if (pk.scripts.contains("user_check") != pk.scripts.contains("user_check_end"))  // one opens what the other closes
+      fail(source, pk.scripts.contains("user_check") ? "packages.user_check_end" : "packages.user_check",
+           "missing: user_check and user_check_end go together (the check's start and its end)");
     m.packages = std::move(pk);
   }
   if (const auto* hc = t["healthcheck"].as_table())
@@ -265,8 +268,25 @@ std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packag
     const std::string part = url ? "add_url" : version.empty() || !has(op + "_version") ? op : op + "_version";
     script += expand({part_of(part)}, {{"name", name}, {"version", version}})[0];
   }
+  if (!user && pk.scripts.contains("shadows")) script += pk.scripts.at("shadows");  // before the list, which may exit
   script += part_of("list");
   return {expand(pk.run, {{"script", script}}), policy};
+}
+
+std::optional<std::pair<std::vector<std::string>, nlohmann::json>> check_command(const Packages& pk, const std::vector<PackageAdd>& adds) {
+  if (!pk.user() || !pk.scripts.contains("user_check")) return std::nullopt;
+  const auto part_of = [&](const std::string& k) -> const std::string* {
+    if (pk.scripts.contains("user_" + k)) return &pk.scripts.at("user_" + k);
+    return pk.scripts.contains(k) ? &pk.scripts.at(k) : nullptr;
+  };
+  std::string script = pk.scripts.at("user_start") + pk.scripts.at("user_check");
+  for (const auto& a : adds) {
+    const std::string* part = a.url ? part_of("add_url") : !a.version.empty() && part_of("add_version") ? part_of("add_version") : part_of("add");
+    if (!part) part = part_of("add");
+    script += expand({*part}, {{"name", a.name}, {"version", a.version}})[0];
+  }
+  if (pk.scripts.contains("user_check_end")) script += pk.scripts.at("user_check_end");
+  return std::pair{expand(pk.run, {{"script", script}}), nlohmann::json{{"network", true}}};
 }
 
 int compare_versions(std::string_view a, std::string_view b) {

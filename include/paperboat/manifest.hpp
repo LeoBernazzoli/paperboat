@@ -42,7 +42,9 @@ struct Packages {
   bool writes_project = false;        // add and remove change the project's own files: it is writable for them
   std::vector<std::string> run;
   // start, list, add, add_version (a version given), add_url (a URL given: allowed only with it), remove, remove_version.
-  // The user scope (pb#257): user_start, and user_<part> for any part it does differently
+  // The user scope (pb#257): user_start, and user_<part> for any part it does differently. user_check: what switches a
+  // user-scope script to a scratch copy, where the adds run first (the RFC's check, §7). shadows: said after a project's
+  // op, a line `SHADOW <name> <project's version> <user's version>` per add-on the project has differently
   std::map<std::string, std::string> scripts;
   // installs once for every folder too: through a user-scope lease, into the runtime's user volume
   bool user() const { return scripts.contains("user_start"); }
@@ -99,6 +101,14 @@ struct Manifest {
 // (pb#257), user_start then each part's user_ form where there is one; no project is written.
 std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packages& pk, const std::string& op, const std::string& name,
                                                                     const std::string& version, bool url, bool user = false);
+
+// The check before adds for every folder (pb#257): user_start + user_check + each add's part (user_ form where given)
+// + user_check_end (which may print `CONFLICT <why>` lines for the CLI to say), on a scratch copy, changing nothing; {name, version, url} each. None when the runtime has no user_check.
+struct PackageAdd {
+  std::string name, version;
+  bool url = false;
+};
+std::optional<std::pair<std::vector<std::string>, nlohmann::json>> check_command(const Packages& pk, const std::vector<PackageAdd>& adds);
 
 // Parse a runtime.toml. Every error names the file and the key.
 Manifest parse_manifest(std::string_view toml, const fs::path& source = "<memory>");

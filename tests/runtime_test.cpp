@@ -20,6 +20,7 @@
 #include <map>
 #include <mutex>
 #include <numeric>
+#include <tuple>
 
 using namespace test;
 using namespace paperboat;
@@ -846,6 +847,100 @@ TEST_CASE("julia: a package added for every folder loads in every folder's sessi
     RuntimeClient rt(l["ipc"].get<std::string>(), std::chrono::seconds(180));
     CHECK(text(rt.request("eval", {{"code", "using TinyEvery; TinyEvery.hello()"}})) == "257");
   }
+}
+
+// The RFC's check (§7; the owner, 2026-12-05): a package for every folder whose dependency can't be had beside what
+// @paperboat has is refused by Pkg's resolver on a scratch copy, and @paperboat stays as it was. A project with its own
+// version of something @paperboat has wins in its folder, and the add says so.
+TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a project's own version is said (pb#257)", "[runtime]") {
+  if (!usable("julia", "podman")) SKIP("julia on podman is not available here");
+  Daemon d;
+  d.start();
+  const fs::path depot = d.state / "deps" / "julia-1-11" / "shared";
+  const auto repo = [&](const fs::path& dir, const std::string& project, const std::string& code) {
+    fs::create_directories(dir / "src");
+    std::ofstream(dir / "Project.toml") << project;
+    std::ofstream(dir / "src" / (dir.filename().string() + ".jl")) << code;
+    for (std::vector<std::string> args : {std::vector<std::string>{"init", "-q"}, {"add", "."}, {"commit", "-q", "-m", "x"}}) {
+      args.insert(args.begin(), {"git", "-C", dir.string(), "-c", "user.name=t", "-c", "user.email=t@t"});
+      REQUIRE(ProcessRunner::run_sync(args, {}, {}, 30s).ok());
+    }
+  };
+  const std::string dep_uuid = "a1b2c3d4-0000-4000-8000-000000000257";
+  repo(depot / "src" / "PbDep", "name = \"PbDep\"\nuuid = \"" + dep_uuid + "\"\nversion = \"1.0.0\"\n", "module PbDep\nv() = 1\nend\n");
+  repo(depot / "src" / "PbNeedsTwo",
+       "name = \"PbNeedsTwo\"\nuuid = \"a1b2c3d4-0000-4000-8000-000000000258\"\nversion = \"0.1.0\"\n[deps]\nPbDep = \"" + dep_uuid + "\"\n[compat]\nPbDep = \"2\"\n",
+       "module PbNeedsTwo\nusing PbDep\nend\n");
+  const auto paperboat = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
+    args.insert(args.end(), {"--backend", "podman", "--socket", d.socket.string()});
+    return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+  };
+  auto r = paperboat({"addon", "add", "julia-package", "file:///work/deps/src/PbDep", "--name", "PbDep"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const fs::path env = depot / "environments" / "paperboat";
+  std::stringstream before;
+  before << std::ifstream(env / "Manifest.toml").rdbuf();
+  r = paperboat({"addon", "add", "julia-package", "file:///work/deps/src/PbNeedsTwo", "--name", "PbNeedsTwo"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("nothing was changed"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("PbDep"));
+  std::stringstream after;
+  after << std::ifstream(env / "Manifest.toml").rdbuf();
+  CHECK(after.str() == before.str());  // @paperboat as it was
+
+  // a package's add-ons go in together or not at all: PbFine resolves, PbNeedsTwo doesn't, so neither goes in. They
+  // come by name from a registry of the test's own in the depot, as a package's add-ons do (from General)
+  repo(depot / "src" / "PbFine", "name = \"PbFine\"\nuuid = \"a1b2c3d4-0000-4000-8000-000000000259\"\nversion = \"0.1.0\"\n", "module PbFine\nend\n");
+  const auto tree = [](const fs::path& dir) {
+    const auto t = ProcessRunner::run_sync({"git", "-C", dir.string(), "rev-parse", "HEAD^{tree}"}, {}, {}, 30s);
+    REQUIRE(t.ok());
+    return t.stdout_text.substr(0, 40);
+  };
+  const fs::path reg = depot / "registries" / "PbLocal";
+  fs::create_directories(reg);
+  std::ofstream(reg / "Registry.toml") << "name = \"PbLocal\"\nuuid = \"a1b2c3d4-0000-4000-8000-0000000002aa\"\n[packages]\n"
+                                       << dep_uuid << " = { name = \"PbDep\", path = \"P/PbDep\" }\n"
+                                       << "a1b2c3d4-0000-4000-8000-000000000258 = { name = \"PbNeedsTwo\", path = \"P/PbNeedsTwo\" }\n"
+                                       << "a1b2c3d4-0000-4000-8000-000000000259 = { name = \"PbFine\", path = \"P/PbFine\" }\n";
+  for (const auto& [name, uuid, version] : {std::tuple<std::string, std::string, std::string>{"PbDep", dep_uuid, "1.0.0"},
+                                            {"PbNeedsTwo", "a1b2c3d4-0000-4000-8000-000000000258", "0.1.0"},
+                                            {"PbFine", "a1b2c3d4-0000-4000-8000-000000000259", "0.1.0"}}) {
+    const fs::path e = reg / "P" / name;
+    fs::create_directories(e);
+    std::ofstream(e / "Package.toml") << "name = \"" << name << "\"\nuuid = \"" << uuid << "\"\nrepo = \"file:///work/deps/src/" << name << "\"\n";
+    std::ofstream(e / "Versions.toml") << "[\"" << version << "\"]\ngit-tree-sha1 = \"" << tree(depot / "src" / name) << "\"\n";
+  }
+  std::ofstream(reg / "P" / "PbNeedsTwo" / "Deps.toml") << "[\"0\"]\nPbDep = \"" << dep_uuid << "\"\n";
+  std::ofstream(reg / "P" / "PbNeedsTwo" / "Compat.toml") << "[\"0\"]\nPbDep = \"2\"\n";
+  const fs::path pkg = d.root / "pkg-two";
+  fs::create_directories(pkg);
+  std::ofstream(pkg / "paperboat-package.toml")
+      << "paperboat-package = 1\n[package]\nname = \"pb-two\"\nversion = \"1.0.0\"\n"
+         "[[addon]]\nkind = \"julia-package\"\nname = \"PbFine\"\nsource = { registry = \"PbLocal\", version = \"0.1.0\" }\n"
+         "[[addon]]\nkind = \"julia-package\"\nname = \"PbNeedsTwo\"\nsource = { registry = \"PbLocal\", version = \"0.1.0\" }\n";
+  r = paperboat({"package", "install", "--from", pkg.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("PbFine, PbNeedsTwo can't go in for every folder"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("nothing was changed"));
+  std::stringstream after_two;
+  after_two << std::ifstream(env / "Manifest.toml").rdbuf();
+  CHECK(after_two.str() == before.str());  // PbFine isn't in @paperboat either
+
+  // a project with its own PbDep, 1.1.0: it wins there, and the add says so
+  const fs::path project = d.root / "proj";
+  repo(project / "PbDep", "name = \"PbDep\"\nuuid = \"" + dep_uuid + "\"\nversion = \"1.1.0\"\n", "module PbDep\nv() = 11\nend\n");
+  r = paperboat({"addon", "add", "julia-package", "file:///work/project/PbDep", "--name", "PbDep", "--project", project.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("the project's PbDep 1.1.0 wins over 1.0.0"));
+  auto control = d.client();
+  const json l = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", "podman"}, {"project", project.string()}});
+  RuntimeClient rt(l["ipc"].get<std::string>(), std::chrono::seconds(180));
+  CHECK(text(rt.request("eval", {{"code", "using PbDep; PbDep.v()"}})) == "11");  // the project's
 }
 
 // pb#111 review: each daemon's lease sockets are its own, even with another daemon's socket in the same folder.

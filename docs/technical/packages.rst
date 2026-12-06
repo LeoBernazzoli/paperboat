@@ -216,9 +216,18 @@ no ``--project`` is given (pb#257), as a toolkit does. ``addon kinds`` shows its
   has writable, so a folder's own code could change ``@paperboat`` too, as it could change the
   depot's packages before; an example's session can't.
 - **Julia:** the stacked environment ``@paperboat`` in the shared depot, with
-  ``JULIA_LOAD_PATH = "@:@paperboat:@v#.#:@stdlib"`` (``@v#.#`` is empty in the image; natively it keeps the host user's ``~/.julia/environments/v1.11``, Revise and the like). A session's project comes first, so a package or
-  version the project has wins over the user's. If a project pins a dependency at a version the user
-  package can't use, that package may fail to load there: add it to the project instead.
+  ``JULIA_LOAD_PATH = "@:@paperboat:@v#.#:@stdlib"`` (``@v#.#`` is empty in the image; natively it
+  keeps the host user's ``~/.julia/environments/v1.11``, Revise and the like).
+- **Checked first** (the RFC's §7): before anything goes in, the adds run on a scratch copy of what
+  every folder has (for Julia, ``Pkg`` resolves them on a copy of ``@paperboat``, without precompiling: the real add
+  precompiles, and reuses what the check downloaded). A dependency that
+  conflicts refuses the add with the resolver's words, and nothing is changed. ``package install``
+  checks all of a package's add-ons of one runtime together, before any of its add-ons goes in.
+- **A project's own version wins in its folder:** a session's project comes first on the load path.
+  When a project has a package (or a Modelica library) at another version than every folder's,
+  ``addon add``, ``package add`` and ``package list`` with ``--project`` say so (``shadowed`` in
+  ``--json``: ``{name, project, user}``). If a package for every folder then fails to load in that
+  folder, add it to the project too, so the project resolves it with its own versions.
 - **Modelica (omc):** the user volume's ``.openmodelica/libraries``, on ``OPENMODELICALIBRARY``
   after the project's, read-only in sessions. Natively omc's own ``~/.openmodelica/libraries`` is
   already the user's.
