@@ -130,3 +130,129 @@ test('the TUI: a paste with Enter in it runs each line', async () => {
   assert.ok(t.calls.some(c => c.startsWith('app open malachite')));
   unmount();
 });
+
+// ── /packages (pb#258) ──
+
+const pkgStatus = {
+  packages: [
+    {name: 'control', version: '0.3.0', source: 'index:lab control@0.3.0', installed: '2026-12-06T10:00:00Z', dependencies: {}, description: 'Control design',
+      addons: [{kind: 'toolkit', name: 'control', version: '0.3.0', state: 'installed', owner: 'control', owners: ['control'], by: 'package', source: '', goes_to: {by: 'simplicial', label: 'Simplicial'}}],
+      pinned_by: null, yours: true, used_by: []},
+    {name: 'julixplot', version: '0.4.1', source: 'index:lab julixplot@0.4.1', installed: '2026-12-06T10:00:00Z', dependencies: {}, description: 'Plots for Julix',
+      addons: [{kind: 'julia-package', name: 'JulixPlot', version: '0.4.1', state: 'installed', owner: 'julixplot', owners: ['julixplot'], by: 'package', source: '', goes_to: {by: 'runtime julia', label: 'Julia packages'}}],
+      pinned_by: {app: 'julix', label: 'Julix', version: '0.9.2'}, yours: false, used_by: [{app: 'julix', label: 'Julix'}]},
+  ],
+  loose: [], waiting: [], kinds: [{kind: 'toolkit', by: 'simplicial', label: 'Toolkits', version: '0.4.0'}],
+};
+const pkgIndex = [
+  {name: 'control', version: '0.3.1', description: 'Control design', index: 'lab', paid: false, shadowed: false, addons: [{kind: 'toolkit', name: 'control', provides: ['lqr']}]},
+  {name: 'julixplot', version: '0.4.1', description: 'Plots for Julix', index: 'lab', paid: false, shadowed: false, addons: []},
+  {name: 'robotics-lab', version: '0.5.0', description: 'Kinematics and an LQR balance demo', index: 'lab', paid: false, shadowed: false,
+    addons: [{kind: 'example', name: 'lqr-balance', provides: []}]},
+];
+
+async function packagesTui(daemon = false) {
+  const runs = {up: daemon};  // whether paperboatd runs, as `about` says: a test can start it later
+  const t = fakeTransport({
+    about: () => ({...about, daemon: runs.up ? {version: '0.2.0', runtimes: 1} : null}),
+    help: [...help, {id: 'paperboat.packages', name: 'packages', args: '', desc: 'The packages you have', group: 'Paperboat', app: '', alias: [], tui: true}],
+    'app list': apps,
+    'session list': [],
+    'package status': pkgStatus,
+    'package search': pkgIndex,
+    'package doctor': {problems: [], fixed: []},
+    'package install': (argv: string[]) => {
+      // the resolve check's refusal, as the CLI says it: its own line, then the resolver's
+      throw new CliError(`${argv[2]} 0.5.0 was not installed: RigidBodyDynamics can't be installed: it conflicts with your packages, or can't be resolved; ` +
+        'nothing was changed:\nRigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control)', 1);
+    },
+    'package update': 'updated control to 0.3.1\n',
+  });
+  const client = createClient(t);
+  await client.refresh();
+  const r = render(<App client={client} about={{...about, daemon: daemon ? {version: '0.2.0', runtimes: 1} : null}} cwd="/hub" glyphs={false} from="tui:1" />);
+  await tick();
+  return {...r, t, runs};
+}
+
+test('/packages: the tabs, installed by you and what comes with an app, its keys without u and r', async () => {
+  const {lastFrame, stdin, t, unmount} = await packagesTui();
+  stdin.write('/packages\r');
+  let f = await until(lastFrame, /comes with your apps/);
+  assert.match(f, /Installed 2 +Available +Updates 1 +Waiting +Developer/);
+  assert.match(f, /installed by you[\s\S]*control +0\.3\.0 +→ 0\.3\.1/);
+  assert.match(f, /julixplot +0\.4\.1 +with Julix/);
+  assert.match(f, /u update +r remove/);  // control, chosen first
+  stdin.write('\x1b[B');  // ↓ julixplot
+  f = await until(lastFrame, /Julix brings it/);
+  assert.match(f, /u, r: not for a package that comes with an app/);
+  assert.match(f, /Pinned by +Julix 0\.9\.2 · julixplot = 0\.4\.1/);
+  stdin.write('r');
+  assert.match(await until(lastFrame, /✗ julixplot comes with/), /✗ julixplot comes with Julix: it goes when Julix goes/);
+  assert.ok(!t.calls.some(c => c.startsWith('package remove')));  // not even asked
+  stdin.write('\x1b[A');  // ↑ control
+  stdin.write('u');
+  await until(lastFrame, /Installed/);
+  assert.ok(await until(() => (t.calls.includes('package update control') ? 'y' : ''), /y/));
+  stdin.write('\x1b');  // back to the prompt
+  assert.match(await until(lastFrame, /› /), /› /);
+  unmount();
+});
+
+test('/packages: Available searched, an install refused on the line above the keys, d for details', async () => {
+  const {lastFrame, stdin, unmount} = await packagesTui();
+  stdin.write('/packages\r');
+  await until(lastFrame, /installed by you/);
+  stdin.write('/');
+  for (const ch of 'lqr') stdin.write(ch);
+  let f = await until(lastFrame, /\/ lqr/);
+  // its description has it, before control, whose add-on provides it
+  assert.match(f, /robotics-lab +0\.5\.0\s+│[\s\S]*control +0\.3\.1 +installed/);
+  stdin.write('\r');  // done searching: the keys act on the chosen row
+  f = await until(lastFrame, /i install +o install and open example/);
+  assert.match(f, /Examples +not installed yet/);
+  stdin.write('i');
+  f = await until(lastFrame, /✗ RigidBodyDynamics needs/);
+  assert.match(f, /✗ RigidBodyDynamics needs StaticArrays 2; you have 1\.9 \(from control\) · nothing.* d details│/);  // the resolver's words
+  assert.doesNotMatch(f, /every folder|was not installed/);
+  stdin.write('d');  // in full
+  assert.match(await until(lastFrame, /robotics-lab 0\.5\.0 was not installed/), /✗ robotics-lab 0\.5\.0 was not installed: RigidBodyDynamics can't be installed/);
+  stdin.write('?');  // the keys, in the view
+  f = await until(lastFrame, /\? to close/);
+  assert.match(f, /i +install the chosen package/);
+  stdin.write('?');
+  await until(lastFrame, /Examples/);
+  unmount();
+});
+
+test('at the prompt: a package change from anywhere else is one transcript line; the TUI\'s own isn\'t repeated', async () => {
+  const {lastFrame, t, unmount} = await packagesTui(true);
+  await tick();
+  t.emit({event: 'packages.changed', kinds: ['toolkit'], added: [{kind: 'toolkit', name: 'control', version: '0.3.1', owners: ['control']}], removed: [],
+    packages: [{name: 'control', version: '0.3.1', was: '0.3.0'}], from: 'launcher'});
+  t.emit({event: 'packages.changed', kinds: ['toolkit'], added: [], removed: [], packages: [{name: 'mine', version: '1.0.0', was: ''}], from: 'tui:1'});
+  t.emit({event: 'packages.failed', package: 'robotics-lab', command: 'package install', from: 'terminal',
+    why: "robotics-lab 0.5.0 was not installed: RigidBodyDynamics can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n" +
+      'RigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control)'});
+  const f = await until(lastFrame, /can't be installed/);
+  assert.match(f, /✓ control 0\.3\.1 installed · 1 add-on · from the Launcher/);
+  assert.match(f, /✗ robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays 2; you have 1\.9 \(from co/);  // the resolver's words, cut to the width
+  assert.doesNotMatch(f, /mine 1\.0\.0/);
+  unmount();
+});
+
+test('paperboatd started after the TUI (by /app open, another terminal): followed from the next command on', async () => {
+  const {lastFrame, stdin, t, runs, unmount} = await packagesTui(false);
+  assert.equal(t.streams(), 0);  // not running at the start: never started for this
+  runs.up = true;  // now it runs
+  stdin.write('/packages\r');
+  await until(lastFrame, /installed by you/);
+  stdin.write('u');  // a command: after it, the TUI asks whether paperboatd runs
+  assert.ok(await until(() => (t.streams() === 1 ? 'y' : ''), /y/));
+  stdin.write('\x1b');  // back to the prompt
+  await until(lastFrame, /› /);
+  t.emit({event: 'packages.changed', kinds: ['toolkit'], added: [{kind: 'toolkit', name: 'mpc', version: '0.1.2', owners: ['mpc']}], removed: [],
+    packages: [{name: 'mpc', version: '0.1.2', was: ''}], from: 'julix'});
+  assert.match(await until(lastFrame, /mpc 0\.1\.2 installed/), /✓ mpc 0\.1\.2 installed · 1 add-on · from julix/);
+  unmount();
+});
