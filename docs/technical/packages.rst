@@ -663,8 +663,8 @@ installs the add-on.
 
 The runtimes take files too (paperboat#259), each by ``make`` in its ``runtime.toml [packages]``: Julia
 ``.jl`` into a ``julia-package``, omc ``.mo`` into a ``modelica-library``. Such an add-on is a module its
-language imports, so it is named after the package with each part between hyphens capitalised
-(``my-tools`` becomes ``MyTools``: ``using MyTools``, ``loadModel(MyTools)``). Installing it runs the
+language imports, so it is named after the package with each part between ``-`` or ``_`` capitalised
+(``my-tools`` becomes ``MyTools``: ``using MyTools``, ``loadModel(MyTools)``; ``mytools`` becomes ``Mytools``). Installing it runs the
 runtime's ``add_path`` in a user-scope lease that has the add-on's folder read-only as its source
 (``/work/source``, ``PAPERBOAT_SOURCE``):
 
@@ -673,9 +673,14 @@ runtime's ``add_path`` in a user-scope lease that has the add-on's folder read-o
   functions. Its uuid is fresh the first time and kept on every later install. Each ``using`` in the files
   is a dependency, found where it is installed (``@paperboat``, the standard library); one that isn't
   installed is refused, naming it. Then ``Pkg.develop`` adds it to ``@paperboat``, so every folder has it.
+  The files are included in their names' order, so a file that uses a type or a function from another must
+  come after it (``a.jl`` can't use what ``b.jl`` defines; rename them, ``1-types.jl``, ``2-fit.jl``).
 - **omc** writes ``MyTools <version>`` in the user's libraries: one model is wrapped in a ``package.mo``
   (a file that is already ``package MyTools`` goes as it is), and several go each ``within MyTools`` beside
   an empty ``package.mo``, in their names' order (``package.order``). Any version there before goes.
+
+Either way the new version is written beside the old one and takes its place only once it is whole, so
+an install that fails part way (a full disk) leaves the version you had.
 
 A name the language can't take (one that starts with a digit, ``3d-tools``) is refused in the runtime's
 words, and nothing is installed.

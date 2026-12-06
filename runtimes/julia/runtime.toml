@@ -60,7 +60,9 @@ add_url        = '''Pkg.add(url="{name}"); '''
 # a made package (paperboat#259): `package make` takes .jl files; add_path installs them from the lease's read-only
 # source folder as a package in the depot (paperboat-made/<Name>): a Project.toml (its uuid kept from the last time,
 # else a fresh one; [deps] each `using` it finds where it is installed) and src/<Name>.jl, which includes the files
-# and exports their top-level functions; then Pkg.develop. Nothing is changed when it is refused.
+# and exports their top-level functions; then Pkg.develop. Nothing is changed when it is refused: the new version is
+# written beside the old one (<Name>.new) and takes its place only once it is whole (review of #336). The files are
+# included in their names' order.
 make           = [".jl"]
 add_path       = '''import UUIDs; let s = ENV["PAPERBOAT_SOURCE"], n = "{name}", d = joinpath(first(DEPOT_PATH), "paperboat-made", n)
   Base.isidentifier(n) || (println("$n isn't a Julia package name: letters, digits and _, not starting with a digit"); exit(1))
@@ -93,12 +95,18 @@ add_path       = '''import UUIDs; let s = ENV["PAPERBOAT_SOURCE"], n = "{name}",
   old = joinpath(d, "Project.toml")
   m = isfile(old) ? match(r"uuid = \"([0-9a-f-]+)\"", read(old, String)) : nothing
   id = m === nothing ? string(UUIDs.uuid4()) : m.captures[1]
-  rm(d; force=true, recursive=true); mkpath(joinpath(d, "src"))
-  for f in fs; cp(joinpath(s, f), joinpath(d, "src", f)); chmod(joinpath(d, "src", f), 0o644); end
-  write(old, "name = \"$n\"\nuuid = \"$id\"\nversion = \"{version}\"\n" * (isempty(deps) ? "" : "\n[deps]\n" * join(sort(deps), "\n") * "\n"))
-  ex = unique(exports)
-  write(joinpath(d, "src", "$n.jl"), "# made by paperboat package make: your files, included\nmodule $n\n" * join(["include(\"$f\")" for f in fs], "\n") *
-        "\n" * (isempty(ex) ? "" : "export " * join(ex, ", ") * "\n") * "end\n")
+  t = d * ".new"; rm(t; force=true, recursive=true)
+  try
+    mkpath(joinpath(t, "src"))
+    for f in fs; cp(joinpath(s, f), joinpath(t, "src", f)); chmod(joinpath(t, "src", f), 0o644); end
+    write(joinpath(t, "Project.toml"), "name = \"$n\"\nuuid = \"$id\"\nversion = \"{version}\"\n" * (isempty(deps) ? "" : "\n[deps]\n" * join(sort(deps), "\n") * "\n"))
+    ex = unique(exports)
+    write(joinpath(t, "src", "$n.jl"), "# made by paperboat package make: your files, included\nmodule $n\n" * join(["include(\"$f\")" for f in fs], "\n") *
+          "\n" * (isempty(ex) ? "" : "export " * join(ex, ", ") * "\n") * "end\n")
+  catch e
+    rm(t; force=true, recursive=true); println("can't write $n: ", sprint(showerror, e)); exit(1)
+  end
+  rm(d; force=true, recursive=true); mv(t, d)
   Pkg.develop(path=d)
 end; '''
 remove         = '''Pkg.offline(true); Pkg.rm("{name}"); '''

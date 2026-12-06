@@ -1555,9 +1555,11 @@ int packages(Args& a, const std::string& op) {
   // a git URL too where the runtime adds from one, as Pkg does; it goes into the script, so only a URL's characters
   const bool url = pk.scripts.contains("add_url") && op == "add" && a.arg(1).find("://") != std::string::npos;
   // a made package's folder (paperboat#259): read-only in the lease as its source, installed by add_path as --name at
-  // the package's version; a user scope only (a lease that writes every folder's packages)
+  // the package's version; a user scope only (a lease that writes every folder's packages). Only when given as a path
+  // (./Foo, ../x, an absolute one): a bare name is the registry's, whatever folder happens to be here (review of #336).
   std::error_code fec;
-  const bool path = op == "add" && !url && fs::is_directory(a.arg(1), fec);
+  const bool path = op == "add" && !url && a.arg(1).find('/') != std::string::npos;
+  if (path && !fs::is_directory(a.arg(1), fec)) throw Failure("no folder " + a.arg(1), 2);
   if (path) {
     if (!user) throw Failure("a folder installs for every folder only: leave out --project", 2);
     fs::path dir = fs::absolute(a.arg(1)).lexically_normal();
@@ -2095,7 +2097,8 @@ int addon_add(Args& a) {
   if (!h.runtime.empty()) {  // a runtime's kind: into one project, or for every folder (pb#257), through its [packages] scripts
     if (!a.has("--project") && h.scope != "user") throw Failure(no_user_scope(h.runtime), 2);
     if (a.has("--project")) project = fs::absolute(a.get("--project")).string();
-    if (name.empty()) name = source.find("://") != std::string::npos ? base(source) : spec(source).first;
+    // a URL or a folder given as a path (./Foo) by its last part, as packages() names it; else name[@version]
+    if (name.empty()) name = source.find('/') != std::string::npos ? base(source) : spec(source).first;
     // The versions there before: natively omc's user scope is the host's ~/.openmodelica, shared with OMEdit, so the
     // version recorded (what remove takes out again, and only that) is the one the add put in, never one it found.
     Args before = a;
@@ -2766,7 +2769,7 @@ std::string module_name(const std::string& package) {
   std::string out;
   bool up = true;
   for (const char ch : package) {
-    if (ch == '-' || ch == '.') up = true;
+    if (ch == '-' || ch == '_') up = true;  // each part capitalised: my-tools MyTools, mytools Mytools (the owner, review of #336)
     else out += up ? static_cast<char>(std::toupper(static_cast<unsigned char>(ch))) : ch, up = false;
   }
   return out;
