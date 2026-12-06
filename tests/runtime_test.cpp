@@ -776,14 +776,16 @@ TEST_CASE("a long state folder still gives a socket the runtime can listen on", 
   CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
 }
 
-// pb#90: `paperboat package add julia <git url>` adds from the URL, as Pkg does.
+// pb#90: `paperboat package add julia <git url>` adds from the URL, as Pkg does (for you, in every folder: user scope only).
 TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
   if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
   INFO("julia on " << backend);
   Daemon d;
   d.start();
-  const fs::path project = d.root / "project", tiny = project / "Tiny";
+  // the repository where the user-scope lease can see it: in the user volume (Julia's shared depot)
+  const fs::path project = d.root / "project", tiny = d.state / "deps" / "julia-1-11" / "shared" / "src" / "Tiny";
+  fs::create_directories(project);
   fs::create_directories(tiny / "src");
   std::ofstream(tiny / "Project.toml") << "name = \"Tiny\"\nuuid = \"8c0a1a5e-2a66-4bd8-9a6a-6f0c3b8c1e01\"\nversion = \"0.1.0\"\n";
   std::ofstream(tiny / "src" / "Tiny.jl") << "module Tiny\nhello() = 42\nend\n";
@@ -794,10 +796,11 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   git({"init", "-q"});
   git({"add", "."});
   git({"commit", "-q", "-m", "tiny"});
-  const std::string url = "file://" + (backend == "podman" ? std::string("/work/project/Tiny") : tiny.string());
-  const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "package", "add", "julia", url, "--project",
-                                            project.string(), "--backend", backend, "--socket", d.socket.string(), "--json"},
-                                           {}, {}, 10min);
+  const std::string url = "file://" + (backend == "podman" ? std::string("/work/deps/src/Tiny") : tiny.string());
+  const std::vector<std::pair<std::string, std::string>> home = {{"PAPERBOAT_HOME", (d.root / "home").string()}};
+  const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "package", "add", "julia", url, "--backend", backend,
+                                            "--socket", d.socket.string(), "--json"},
+                                           {}, home, 10min);
   INFO(add.stdout_text << add.stderr_text);
   REQUIRE(add.ok());
   const json pkgs = json::parse(add.stdout_text)["packages"];
@@ -808,7 +811,7 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   CHECK(text(rt.request("eval", {{"code", "using Tiny; Tiny.hello()"}})) == "42");
   // a URL is still only a URL: nothing else goes into the script
   const auto bad = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "package", "add", "julia", "https://x/\"); run(`id`); (\"",
-                                            "--project", project.string(), "--socket", d.socket.string()}, {}, {}, 30s);
+                                            "--socket", d.socket.string()}, {}, home, 30s);
   CHECK(bad.exit_code == 2);
 }
 
@@ -850,9 +853,9 @@ TEST_CASE("julia: a package added for every folder loads in every folder's sessi
 }
 
 // The RFC's check (§7; the owner, 2026-12-05): a package for every folder whose dependency can't be had beside what
-// @paperboat has is refused by Pkg's resolver on a scratch copy, and @paperboat stays as it was. A project with its own
-// version of something @paperboat has wins in its folder, and the add says so.
-TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a project's own version is said (pb#257)", "[runtime]") {
+// @paperboat has is refused by Pkg's resolver on a scratch copy, and @paperboat stays as it was. A folder's own Julia
+// environment (its Project.toml, Julia's and not Paperboat's: user scope only, 2026-12-06) still wins in its folder.
+TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a folder's own Project.toml wins there (pb#257)", "[runtime]") {
   if (!usable("julia", "podman")) SKIP("julia on podman is not available here");
   Daemon d;
   d.start();
@@ -930,14 +933,29 @@ TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a p
   after_two << std::ifstream(env / "Manifest.toml").rdbuf();
   CHECK(after_two.str() == before.str());  // PbFine isn't in @paperboat either
 
-  // a project with its own PbDep, 1.1.0: it wins there, and the add says so
+  // a folder whose own Project.toml has PbDep 1.1.0 (made with Pkg there, as a Julia user would): it wins there
   const fs::path project = d.root / "proj";
   repo(project / "PbDep", "name = \"PbDep\"\nuuid = \"" + dep_uuid + "\"\nversion = \"1.1.0\"\n", "module PbDep\nv() = 11\nend\n");
-  r = paperboat({"addon", "add", "julia-package", "file:///work/project/PbDep", "--name", "PbDep", "--project", project.string()});
-  INFO(r.stdout_text << r.stderr_text);
-  REQUIRE(r.ok());
-  CHECK_THAT(r.stderr_text, ContainsSubstring("the project's PbDep 1.1.0 wins over 1.0.0"));
   auto control = d.client();
+  {
+    control->call("subscribe");
+    std::string lease;
+    int code = -999;
+    control->on_event = [&](const json& e) {
+      if (e["event"] == "runtime.exited" && e["lease"] == lease) {
+        code = e["exit_code"].get<int>();
+        return false;
+      }
+      return true;
+    };
+    lease = control->call("acquire", {{"runtime", "julia"}, {"mode", "exec"}, {"backend", "podman"}, {"project", project.string()},
+                                      {"command", {"julia", "--startup-file=no", "-e", "import Pkg; Pkg.activate(\"/work/project\"); Pkg.add(url=\"file:///work/project/PbDep\")"}},
+                                      {"policy", {{"network", true}, {"writable_project", true}}}})["id"].get<std::string>();
+    control->listen();
+    INFO(control->call("logs", {{"lease", lease}})["text"].get<std::string>());
+    control->call("release", {{"lease", lease}});
+    REQUIRE(code == 0);
+  }
   const json l = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", "podman"}, {"project", project.string()}});
   RuntimeClient rt(l["ipc"].get<std::string>(), std::chrono::seconds(180));
   CHECK(text(rt.request("eval", {{"code", "using PbDep; PbDep.v()"}})) == "11");  // the project's
