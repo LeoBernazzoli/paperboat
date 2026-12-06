@@ -4577,6 +4577,7 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
   // what the indexes offer: the newest version of a package whose add-on is (or provides) this name, at a version in range
   std::optional<std::pair<std::string, std::string>> best;  // package, version
   const PackageManifest* best_m = nullptr;
+  const LoadedIndex* best_li = nullptr;  // the index it is in, for an app to say (pb#349)
   bool known = false, paid_only = true;
   for (const auto& li : indexes)
     for (const auto& e : li.index.entries) {
@@ -4598,7 +4599,7 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
       if (!version.empty() && !fits(version, range)) continue;
       if (m.version.find('-') != std::string::npos && range.find('-') == std::string::npos) continue;  // no pre-release unless asked
       if (m.paid()) continue;
-      if (!best || (best->first == m.name && compare_versions(m.version, best->second) > 0)) best = {{m.name, m.version}}, best_m = &m;
+      if (!best || (best->first == m.name && compare_versions(m.version, best->second) > 0)) best = {{m.name, m.version}}, best_m = &m, best_li = &li;
     }
   if (best) {
     row["state"] = row["have"].is_null() ? "missing" : "old";
@@ -4615,7 +4616,7 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
     } else if (const json plan = package_plan(*best_m); !plan["ok"].get<bool>()) {
       why = plan["problems"][0].get<std::string>();
     }
-    if (why.empty()) row["install"] = {{"package", best->first}, {"version", best->second}, {"update", r != nullptr}};
+    if (why.empty()) row["install"] = {{"package", best->first}, {"version", best->second}, {"update", r != nullptr}, {"index", best_li->source.name}};
     else row["why"] = why;
     return row;
   }
@@ -4693,7 +4694,8 @@ std::string need_words(const json& r) {
 // the hub says is newer, never put back.
 json check_hub_own(const json& need, const std::string& folder, const State& s) {
   const std::string name = need["name"], range = need.value("range", "");
-  json row = {{"kind", "package"}, {"name", name}, {"range", range}, {"state", "missing"}, {"have", nullptr}, {"from", nullptr}, {"install", nullptr}};
+  // its folder, said installed or not: what tells an app a hub's own from an index's (pb#349)
+  json row = {{"kind", "package"}, {"name", name}, {"range", range}, {"state", "missing"}, {"have", nullptr}, {"from", nullptr}, {"install", nullptr}, {"path", folder}};
   bool ours = false;
   for (const auto& r : s.packages)
     if (r["name"].value_or(std::string()) == name) {
