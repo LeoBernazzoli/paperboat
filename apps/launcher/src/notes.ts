@@ -6,9 +6,13 @@
 import {packageNote, refusalReason, type Job, type RuntimeEvent} from '@paperboat/client/browser';
 import type {Show} from './act.ts';
 
-const pending: number[] = [];  // working toasts waiting for their event, oldest first
+/** How a job words its own end, in place of the event's words (Make: "mytools 0.1.0 made"): the event's note, or
+ *  the job's own words when no event came; `failed` when it was refused. */
+export type Word = (end: {title: string; detail: string; failed: boolean; why: string}) => Parameters<Show>[0];
+type Wait = {id: number; word?: Word};
+const pending: Wait[] = [];  // working toasts waiting for their event, oldest first
 
-export const expectEvent = (id: number) => void pending.push(id);
+export const expectEvent = (id: number, word?: Word) => void pending.push({id, word});
 
 /** The whole of a refusal, for its Details: the App shows it in a dialog. */
 export type Details = {title: string; text: string};
@@ -17,14 +21,19 @@ export const onDetails = (f: (d: Details) => void) => {
   openDetails = f;
   return () => void (openDetails = () => {});
 };
-const detailsAction = (d: Details) => [{label: 'Details', run: () => openDetails(d)}];
+export const detailsAction = (d: Details) => [{label: 'Details', run: () => openDetails(d)}];
 
 /** The job ended: it waits a moment for its event, whose words say how it ended (a refusal too); a job with no event
  *  (refused before it changed anything to tell) says its own. */
 export function settle(id: number, job: Job, show: Show, title: string) {
-  const mine = () => pending.indexOf(id) >= 0 && (pending.splice(pending.indexOf(id), 1), true);
+  const at = () => pending.findIndex(w => w.id === id);
   setTimeout(() => {
-    if (!mine()) return;
+    if (at() < 0) return;
+    const [{word}] = pending.splice(at(), 1);
+    if (word) {
+      const why = job.state === 'failed' ? job.error ?? '' : '';
+      return void show({...word({title, detail: why ? refusalReason(why) || 'failed' : String(job.result ?? '').trim(), failed: !!why, why}), id});
+    }
     if (job.state === 'failed') {
       const why = job.error ?? '';
       show({id, title: `${title}: failed`, detail: refusalReason(why) || 'failed', state: 'failed', actions: why ? detailsAction({title, text: why}) : undefined});
@@ -36,7 +45,8 @@ export function settle(id: number, job: Job, show: Show, title: string) {
 export function noteEvent(e: RuntimeEvent, show: Show, label?: (app: string) => string | undefined) {
   const note = packageNote(e, label);
   if (!note) return;
-  const id = e.from === 'launcher' ? pending.shift() : undefined;
+  const wait = e.from === 'launcher' ? pending.shift() : undefined, id = wait?.id;
+  if (wait?.word) return void show({...wait.word({title: note.title, detail: note.detail ?? '', failed: !!note.failed, why: note.why ?? ''}), id});
   show({id, title: note.title, detail: note.detail, state: note.failed ? 'failed' : 'done',
     actions: note.why ? detailsAction({title: note.title, text: note.why}) : undefined});
 }

@@ -2777,12 +2777,34 @@ std::string module_name(const std::string& package) {
 
 int package_make(Args& a) {
   const std::string name = need_arg(a, "package name");
-  const std::vector<std::string> files(a.pos.begin() + 1, a.pos.end());
+  std::vector<std::string> files(a.pos.begin() + 1, a.pos.end());
   if (files.empty()) throw Failure("which files? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   const auto kinds = declared_kinds();
   std::map<std::string, std::vector<fs::path>> by_kind;
   std::error_code ec;
   const bool dry = a.has("--dry-run");
+  if (dry) {  // a folder (the Launcher's Choose a folder…): its files and those under it, by name; hidden ones left out
+    std::vector<std::string> listed;
+    for (const auto& f : files) {
+      if (!fs::is_directory(f, ec)) {
+        listed.push_back(f);
+        continue;
+      }
+      std::vector<std::string> in;
+      for (auto it = fs::recursive_directory_iterator(f, fs::directory_options::skip_permission_denied, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (ec) break;
+        if (it->path().filename().string().starts_with('.')) {
+          if (it->is_directory(ec)) it.disable_recursion_pending();
+          continue;
+        }
+        if (it->is_regular_file(ec) && !it->is_symlink(ec)) in.push_back(it->path().string());
+        if (in.size() > 2000) throw Failure(f + " has more than 2000 files: choose the folder that holds yours", 2);
+      }
+      std::ranges::sort(in);
+      listed.insert(listed.end(), in.begin(), in.end());
+    }
+    files = std::move(listed);
+  }
   json file_list = json::array();  // --dry-run: each file and what takes it (none: said, not refused)
   if (a.has("--hub") && a.has("--to")) throw Failure("--hub or --to: a package goes in a hub's packages/ or a folder, not both", 2);
   const std::optional<HubInfo> hub = a.has("--hub") ? std::optional(read_hub(a.get("--hub"))) : std::nullopt;
@@ -5092,7 +5114,9 @@ int package_status(Args& a) {
     p["pinned_by"] = app.empty() ? json(nullptr)
                                  : json{{"app", app}, {"label", app_label(app)}, {"version", app_installed.is_null() ? "" : app_installed["version"].get<std::string>()}};
     p["yours"] = r["yours"].value_or(false);
-    p["hub"] = r["hub"].is_string() ? json{{"id", r["hub"].value_or(std::string())}, {"name", r["hub_name"].value_or(std::string())}} : json(nullptr);
+    p["hub"] = r["hub"].is_string() ? json{{"id", r["hub"].value_or(std::string())}, {"name", r["hub_name"].value_or(std::string())},
+                                           {"path", r["hub_path"].value_or(std::string())}}
+                                     : json(nullptr);
     p["used_by"] = json::array();
     for (const auto& [user, label, used] : users)
       if (std::ranges::any_of(its, [&](const std::string& k) { return used.contains(k); })) p["used_by"].push_back({{"app", user}, {"label", label}});

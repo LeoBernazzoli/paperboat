@@ -189,7 +189,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
       <main className="pages">
         {page === 'apps' && <Apps client={client} act={act} show={show} />}
         {page === 'stations' && <Stations client={client} act={act} />}
-        {page === 'packages' && <Packages client={client} show={show} />}
+        {page === 'packages' && <Packages client={client} show={show} act={act} />}
         {page === 'runtimes' && <Runtimes client={client} act={act} want={want} />}
         {page === 'hubs' && hubs && <Hubs client={client} act={act} show={show} />}
         {page === 'console' && <Console client={client} line={line} onLine={setLine} />}

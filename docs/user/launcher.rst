@@ -49,9 +49,11 @@ folder: there is no install for one folder only (:ref:`yours-in-every-folder`). 
 with its count, fit the list column whole:
 
 **Installed**
-   In two groups: **Installed by you**, and **Comes with your apps**, the packages an app brings at the
-   version it needs. One that comes with an app is marked *with* the app, says so in its detail, and
-   has no Remove or Update: it updates when the app updates and goes when the app goes.
+   In groups: **Installed by you**; **From your hubs**, a hub's own packages, marked with the hub's
+   name, *unverified* and *updates with the hub* (their source is the hub's folder, ``hub:Pump study
+   packages/pumpkit``); and **Comes with your apps**, the packages an app brings at the version it
+   needs. One that comes with an app is marked *with* the app, says so in its detail, and has no Remove
+   or Update: it updates when the app updates and goes when the app goes.
 **Available**
    Every package of the indexes, with a search over names, descriptions, what the add-ons provide and
    the examples. **Install** installs the newest version that fits with what you have, its
@@ -71,6 +73,15 @@ A package's detail shows its icon (the package's own, else the generic one), its
 add-on goes, its examples (each with the icon of the app it opens in, once its index entry names the
 app), its dependencies, which installed apps use it and where it came from.
 **Install from Git or disk…** in the bar takes a package's folder, a ``.pbpkg`` file or a Git URL.
+
+**Make a package…** in the bar makes one from your own files (``paperboat package make``). Choose a
+hub (when Malachite is installed) or a folder: its files show under their folders, each with what
+takes it, as the apps and runtimes you have declare (a file nothing takes is greyed: *nothing takes
+.csv*). Name it (a name an installed package already has is warned, not refused), check the licence
+and choose where: in the hub's ``packages/`` or in a folder of yours. **It becomes** shows the
+add-ons it will have. With **Install it for me now** on, it is installed as well; one notification
+says how it went, with **Show in Packages** and **Save as .pbpkg…** (``paperboat package pack``).
+Make copies the files, never moves them; a version you share later is a new version.
 
 While a change runs, a notification says so; when paperboatd hears how it ended it says what changed,
 for example *control 0.3.1 installed · 1 add-on · from the Launcher*. A change from a terminal or from
