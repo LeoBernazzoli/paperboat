@@ -149,7 +149,7 @@ struct Args {
   std::string arg(std::size_t i) const { return i < pos.size() ? pos[i] : ""; }
 };
 
-const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs"};
+const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub"};
 
 // The longest registered name (or alias) the words start with; the rest are its arguments.
 Args parse(int argc, char** argv) {
@@ -2303,6 +2303,17 @@ int package_doctor(Args& a) {
   const json cut_short = heal_updates(a, fix);
   json problems = json::array(), fixed = json::array();
   const auto problem = [&](const std::string& what, const std::string& how) { problems.push_back({{"what", what}, {"fix", how}}); };
+  json from_hubs = json::array();  // what came from a hub (paperboat#259), and whether its folder is still there
+  for (const auto& r : load_all().packages)
+    if (r["hub"].is_string()) {
+      std::error_code hec;
+      const std::string hub_path = r["hub_path"].value_or(std::string()), pkg = r["name"].value_or(std::string()), hub_name = r["hub_name"].value_or(std::string());
+      const bool gone = hub_path.empty() || !fs::is_regular_file(fs::path(hub_path) / ".malachite" / "hub.toml", hec);
+      from_hubs.push_back({{"name", pkg}, {"version", r["version"].value_or(std::string())}, {"hub", hub_name}, {"hub_id", r["hub"].value_or(std::string())},
+                           {"path", hub_path}, {"gone", gone}});
+      if (gone) problem(pkg + " came from hub " + hub_name + ", whose folder isn't at " + hub_path + " any more",
+                        "it keeps working as installed; open the hub where it is now to follow it, or remove " + pkg);
+    }
   for (const auto& u : cut_short)
     if (!u.value("fixed", false)) problems.push_back(u);
   for (const auto& r : load_all().packages)
@@ -2468,7 +2479,7 @@ int package_doctor(Args& a) {
     save_state(rows);
   }
   const int code = problems.empty() ? 0 : 1;
-  if (a.json_out) return print_json({{"problems", problems}, {"fixed", fixed}}), code;
+  if (a.json_out) return print_json({{"problems", problems}, {"fixed", fixed}, {"from_hubs", from_hubs}}), code;
   for (const auto& f : fixed) std::cout << f.get<std::string>() << "\n";
   for (const auto& p : problems) std::cout << "✗ " << p["what"].get<std::string>() << "\n    " << p["fix"].get<std::string>() << "\n";
   if (problems.empty() && fixed.empty()) std::cout << "Nothing to fix: every add-on is where its record says.\n";
@@ -2668,6 +2679,68 @@ int package_new(Args& a) {
 // kind whose installer says it takes files ending so (`make` in its addons.toml, or the platform's kinds.toml). Files of
 // one kind become one add-on, a folder named after the kind; a runtime manifest is an add-on of its own. The files are
 // copied, never moved, into <folder>/<name>/ with a manifest at 0.1.0.
+// A hub (paperboat#259, P7.2): a folder with .malachite/hub.toml, its id and name. Hubs are Malachite's; Paperboat reads
+// only what a hub's packages need.
+struct HubInfo {
+  fs::path root;
+  std::string id, name;
+};
+HubInfo read_hub(const std::string& folder) {
+  const fs::path root = fs::weakly_canonical(fs::absolute(folder)), file = root / ".malachite" / "hub.toml";
+  std::error_code ec;
+  if (!fs::is_regular_file(file, ec)) throw Failure(folder + " isn't a hub: no .malachite/hub.toml", 2);
+  try {
+    const toml::table t = toml::parse_file(file.string());
+    HubInfo h{root, t["id"].value_or(std::string()), t["name"].value_or(std::string())};
+    if (h.id.empty()) throw Failure(file.string() + " has no id: open the hub in Malachite once", 2);
+    if (h.name.empty()) h.name = root.filename().string();
+    return h;
+  } catch (const toml::parse_error& e) {
+    throw Failure(file.string() + " can't be read: " + std::string(e.description()), 2);
+  }
+}
+
+// A package's folder as a hub's is compared: canonical, without a trailing "/" ("…/mytools/" is that folder); empty when
+// it can't be told. install --hub's clash and check's hub-own row ask the same question.
+fs::path folder_key(const std::string& p) {
+  std::error_code ec;
+  fs::path at = fs::weakly_canonical(p, ec).lexically_normal();
+  if (ec || p.empty()) return {};
+  if (at.filename().empty()) at = at.parent_path();
+  return at;
+}
+
+// `[packages] <name> = { path = "packages/<name>" }` added to a hub's hub.toml as text, so the rest of the file stays as
+// it was (Malachite's settings, its comments): under the [packages] table if there is one, else a new one at the end.
+// The new text is read back before anything is written (review of #335): a [packages] written inline or by dotted keys
+// (`packages = { … }`, `packages.x = …`) can't take a line under a header, and is refused in words rather than made
+// unreadable. make calls this first and writes the text it returns last, once the package's folder is made.
+std::string hub_toml_with(const HubInfo& h, const std::string& name) {
+  const fs::path file = h.root / ".malachite" / "hub.toml";
+  std::string text = read_file(file);
+  const toml::table t = toml::parse(text);
+  if (const auto* pk = t["packages"].as_table(); pk && pk->contains(name)) throw Failure(h.name + " already has " + name + " in its [packages]", 2);
+  const std::string line = name + " = { path = \"packages/" + name + "\" }\n";
+  static const std::regex header(R"((^|\n)\[packages\][ \t]*(#[^\n]*)?\n)");
+  std::smatch m;
+  if (std::regex_search(text, m, header)) text.insert(static_cast<std::size_t>(m.position(0) + m.length(0)), line);
+  else text += std::string(text.empty() || text.ends_with('\n') ? "" : "\n") + "\n[packages]\n" + line;
+  const std::string cant = "can't add " + name + " to " + file.string() + ": ";
+  try {
+    const toml::table back = toml::parse(text);
+    if (back["packages"][name]["path"].value_or(std::string()) != "packages/" + name) throw Failure(cant + "it didn't read back as written", 2);
+  } catch (const toml::parse_error& e) {
+    throw Failure(cant + std::string(e.description()) + " · its [packages] is written inline or by dotted keys: write it as a [packages] table", 2);
+  }
+  return text;
+}
+
+void write_hub_toml(const HubInfo& h, const std::string& text) {
+  const fs::path file = h.root / ".malachite" / "hub.toml", tmp = file.string() + ".tmp";
+  std::ofstream(tmp) << text;
+  fs::rename(tmp, file);
+}
+
 int package_make(Args& a) {
   const std::string name = need_arg(a, "package name");
   const std::vector<std::string> files(a.pos.begin() + 1, a.pos.end());
@@ -2675,6 +2748,10 @@ int package_make(Args& a) {
   const auto kinds = declared_kinds();
   std::map<std::string, std::vector<fs::path>> by_kind;
   std::error_code ec;
+  const bool dry = a.has("--dry-run");
+  json file_list = json::array();  // --dry-run: each file and what takes it (none: said, not refused)
+  if (a.has("--hub") && a.has("--to")) throw Failure("--hub or --to: a package goes in a hub's packages/ or a folder, not both", 2);
+  const std::optional<HubInfo> hub = a.has("--hub") ? std::optional(read_hub(a.get("--hub"))) : std::nullopt;
   for (const auto& f : files) {
     if (fs::is_directory(f, ec)) throw Failure(f + " is a folder: name the files in it", 2);
     if (!fs::is_regular_file(f, ec)) throw Failure("no file " + f, 2);
@@ -2687,6 +2764,17 @@ int package_make(Args& a) {
           if (end.size() > longest) takers.clear(), longest = end.size();
           if (end.size() == longest) takers.insert(k.kind);
         }
+    if (dry) {
+      json entry = {{"file", fs::absolute(f).string()}, {"kind", nullptr}, {"label", nullptr}, {"by", nullptr}};
+      if (takers.size() == 1) {
+        const KindHandler& h = the_handler(kinds, *takers.begin());
+        entry.update({{"kind", h.kind}, {"label", h.label}, {"by", h.by}});
+      } else if (takers.size() > 1) {
+        entry["why"] = base + " is taken by both " + *takers.begin() + " and " + *std::next(takers.begin());
+      }
+      file_list.push_back(entry);
+      if (takers.size() != 1) continue;
+    }
     if (takers.empty()) throw Failure("no installed app or runtime makes an add-on of " + base + " · paperboat addon kinds", 2);
     if (takers.size() > 1) throw Failure(base + " is taken by both " + *takers.begin() + " and " + *std::next(takers.begin()) + ": make it with one of them only", 2);
     by_kind[*takers.begin()].push_back(fs::absolute(f));
@@ -2695,7 +2783,8 @@ int package_make(Args& a) {
   static const std::regex kLicense(R"([A-Za-z0-9][A-Za-z0-9.+()-]*( +(AND|OR|WITH|and|or|with) +[A-Za-z0-9(][A-Za-z0-9.+()-]*)*)");
   if (a.has("--license") && !std::regex_match(a.get("--license"), kLicense))
     throw Failure("'" + a.get("--license") + "' isn't a licence (an SPDX identifier or expression: MIT, Apache-2.0 OR MIT)", 2);
-  const fs::path dir = fs::absolute(a.get("--to", ".")) / name;
+  const fs::path dir = (hub ? hub->root / "packages" : fs::absolute(a.get("--to", "."))) / name;
+  const std::string hub_text = hub ? hub_toml_with(*hub, name) : "";  // read back first: a refusal writes nothing
   std::string text = "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
                      "# page). Try it with `paperboat package install --from " + dir.string() + "`; share it with `paperboat package pack`.\n"
                      "paperboat-package = 1\n\n[package]\nname        = \"" + name + "\"\nversion     = \"0.1.0\"\n";
@@ -2725,6 +2814,18 @@ int package_make(Args& a) {
   } catch (const PackageError& e) {
     throw Failure(std::string("can't make that package: ") + e.what(), 2);
   }
+  if (dry) {  // what it would make: nothing is written
+    json addons = json::array();
+    for (const auto& [kind, paths] : by_kind) {
+      json fl = json::array();
+      for (const auto& f : paths) fl.push_back(f.string());
+      addons.push_back({{"kind", kind}, {"name", the_handler(kinds, kind).via == "runtime" ? "" : name}, {"files", fl}});
+    }
+    const json out = {{"name", name}, {"folder", dir.string()}, {"files", file_list}, {"addons", addons}, {"there", fs::exists(dir, ec)}};
+    if (a.json_out) return print_json(out), 0;
+    for (const auto& f : file_list) std::cout << f["file"].get<std::string>() << ": " << (f["kind"].is_null() ? "nothing takes it" : f["kind"].get<std::string>()) << "\n";
+    return 0;
+  }
   if (fs::exists(dir, ec)) throw Failure(dir.string() + " is there already", 2);
   std::set<std::string> taken;  // checked before anything is written, so a refusal leaves no half-made folder
   for (const auto& [from, to] : copies)
@@ -2739,7 +2840,8 @@ int package_make(Args& a) {
     throw Failure("couldn't make " + dir.string() + ": " + e.what(), 1);
   }
   std::ofstream(dir / "paperboat-package.toml") << text;
-  if (a.json_out) return print_json({{"name", name}, {"folder", dir.string()}, {"files", copies.size()}}), 0;
+  if (hub) write_hub_toml(*hub, hub_text);  // last, once the folder is made
+  if (a.json_out) return print_json({{"name", name}, {"folder", dir.string()}, {"files", copies.size()}, {"hub", hub ? json(hub->name) : json(nullptr)}}), 0;
   std::cout << "made " << dir.string() << ": ";
   bool first = true;
   for (const auto& [kind, paths] : by_kind) std::cout << (first ? "" : ", ") << kind << " (" << paths.size() << (paths.size() == 1 ? " file)" : " files)"), first = false;
@@ -3024,8 +3126,21 @@ int package_install(Args& a) {
   }
   const PackageManifest p = package_from(dir.string());
   if (g_subject.empty()) g_subject = p.name;
+  std::optional<HubInfo> hub;  // one that lives in a hub: installed for you, recorded from it (paperboat#259)
+  if (a.has("--hub")) {
+    hub = read_hub(a.get("--hub"));
+    const auto rel = fs::weakly_canonical(dir).lexically_relative(hub->root / "packages");
+    if (rel.empty() || rel.begin()->string() == ".." || rel.begin()->string() == ".")
+      throw Failure(from + " isn't one of " + hub->name + "'s packages (" + (hub->root / "packages").string() + ")", 2);
+    for (const auto& r : load_all().packages)
+      if (r["name"].value_or(std::string()) == p.name && folder_key(r["source"].value_or(std::string())) != folder_key(dir.string()))
+        throw Failure(p.name + " is installed from " + r["source"].value_or(std::string()) + ", not from hub " + hub->name +
+                          ": keep yours, or remove it (paperboat package remove " + p.name + ") and install the hub's",
+                      2);
+  }
   // from the indexes (install_from_index) it says its own words; else this folder, file or repository
-  const json plan = package_plan(p, project, a.has("again") ? a.get("again") : "paperboat package install --from " + shell_word(from));
+  const json plan = package_plan(p, project, a.has("again") ? a.get("again")
+                                                            : "paperboat package install --from " + shell_word(from) + (hub ? " --hub " + shell_word(a.get("--hub")) : ""));
   const int plan_code = plan["ok"].get<bool>() ? 0 : 1;
   if (a.has("--dry-run")) {
     if (a.json_out) return print_json(plan), plan_code;
@@ -3197,6 +3312,7 @@ int package_install(Args& a) {
   for (const auto& [dep, range] : p.dependencies) deps.insert(dep, range);
   toml::table rec{{"name", p.name}, {"version", p.version}, {"source", source}, {"dependencies", deps}, {"installed", now_utc()}};
   if (!commit.empty()) rec.insert("commit", commit);
+  if (hub) rec.insert("hub", hub->id), rec.insert("hub_name", hub->name), rec.insert("hub_path", hub->root.string());
   s.packages.push_back(rec);
   save_all(s);
   keep_source(dir, p.name, p.version);
@@ -3919,6 +4035,17 @@ int package_update(Args& a) {
                          << "\n";
       fs::rename(tmp, update_journal(name));
     };
+    toml::table from_hub;  // a hub's package stays recorded from its hub (paperboat#259)
+    for (const char* k : {"hub", "hub_name", "hub_path"})
+      if (const auto v = (*rec)[k].value<std::string>()) from_hub.insert(k, *v);
+    const auto keep_hub = [&] {
+      if (from_hub.empty()) return;
+      State now = load_all();
+      for (auto& r : now.packages)
+        if (r["name"].value_or(std::string()) == name)
+          for (const auto& [k, v] : from_hub) r.insert_or_assign(k, v);
+      save_all(now);
+    };
     journal("removing");
     in_update = true;
     {
@@ -3946,8 +4073,10 @@ int package_update(Args& a) {
       }
       in_update = false;
       fs::remove(update_journal(name), ec);
+      keep_hub();
       throw Failure(name + " " + next->version + " failed (" + e.what() + "); " + name + " " + version + " is back", 1);
     }
+    keep_hub();
     if (from_index) {  // recorded as from its index, as installing by name does
       State now = load_all();
       for (auto& r : now.packages)
@@ -3980,14 +4109,15 @@ int package_list_installed(Args& a) {
     for (const auto& x : s.addons)
       if (owned_by(x, name)) ++(x["state"].value_or(std::string("installed")) == "pending" ? pending : installed);
     out.push_back({{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())},
-                   {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}});
+                   {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())},
+                   {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No packages installed · paperboat package install --from <folder>|<git url>\n", 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& r : out)
     rows.push_back({r["name"], r["version"], std::to_string(r["addons"].get<int>()) + (r["pending"].get<int>() ? " (+" + std::to_string(r["pending"].get<int>()) + " waiting)" : ""),
-                    r["source"]});
+                    r["hub"].is_string() ? "from hub " + r["hub"].get<std::string>() : r["source"].get<std::string>()});
   print_table({"PACKAGE", "VERSION", "ADD-ONS", "FROM"}, rows);
   return 0;
 }
@@ -4353,16 +4483,15 @@ json check_hub_own(const json& need, const std::string& folder, const State& s) 
     if (r["name"].value_or(std::string()) == name) {
       const std::string source = r["source"].value_or(std::string());
       row["have"] = r["version"].value_or(std::string()), row["from"] = source;
-      std::error_code ec;
-      fs::path at = fs::weakly_canonical(source, ec).lexically_normal();
-      if (at.filename().empty()) at = at.parent_path();  // "…/mytools/" is that folder
-      ours = !source.empty() && !ec && at == fs::path(folder);
+      const fs::path at = folder_key(source);
+      ours = !at.empty() && at == folder_key(folder);
       break;
     }
   const std::string have = row["have"].is_string() ? row["have"].get<std::string>() : "";
   if (ours && fits(have, range)) return row["state"] = "ok", row;
   if (ours && past(have, range)) return row["state"] = "newer", row;
   if (ours) row["state"] = "old";
+  if (!have.empty() && !ours) row["clash"] = true;  // installing the hub's asks first: keep yours, or remove it (#315)
   row["install"] = {{"package", name}, {"version", range}, {"update", ours}, {"path", folder}};
   return row;
 }
@@ -4926,6 +5055,7 @@ int package_status(Args& a) {
     p["pinned_by"] = app.empty() ? json(nullptr)
                                  : json{{"app", app}, {"label", app_label(app)}, {"version", app_installed.is_null() ? "" : app_installed["version"].get<std::string>()}};
     p["yours"] = r["yours"].value_or(false);
+    p["hub"] = r["hub"].is_string() ? json{{"id", r["hub"].value_or(std::string())}, {"name", r["hub_name"].value_or(std::string())}} : json(nullptr);
     p["used_by"] = json::array();
     for (const auto& [user, label, used] : users)
       if (std::ranges::any_of(its, [&](const std::string& k) { return used.contains(k); })) p["used_by"].push_back({{"app", user}, {"label", label}});
