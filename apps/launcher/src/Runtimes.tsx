@@ -34,13 +34,13 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
     <div className="main">
       <section className="panel" aria-label="Runtimes">
         <div className="phead"><b>Catalog</b><span className="count">{list.length}</span></div>
-        <div className="scroll"><div className="klist">
+        <div className="scroll"><div className="item-list" role="listbox" aria-label="Catalog">
           {list.map(r => {
             const n = instances.filter(l => l.runtime.startsWith(r.name + '@') && alive(l)).length;
             return (
-              <div key={r.name} className={`kr${r === rt ? ' on' : ''}`} onClick={() => setPick(r.name)} role="button" tabIndex={0}>
-                <span className="lang"><RuntimeMark lang={r.name} /></span>
-                <span><b>{r.name}</b><small>{r.version} · {ready(r) ? 'ready' : usable(r) ? 'not pulled' : 'no backend'}</small></span>
+              <div key={r.name} className="item-row" onClick={() => setPick(r.name)} role="option" aria-selected={r === rt} tabIndex={0}>
+                <span className="item-mark"><RuntimeMark lang={r.name} /></span>
+                <span className="item-row-name"><b>{r.name}</b><small>{r.version} · {ready(r) ? 'ready' : usable(r) ? 'not pulled' : 'no backend'}</small></span>
                 {n ? <Pill state="live" label={`${n} running`} /> : !ready(r) && usable(r) ? <Key size="sm" onClick={e => (e.stopPropagation(), void act(`runtime pull ${r.name}`, `Pulling ${r.name}`))}>Pull</Key> : <span />}
               </div>
             );
@@ -57,12 +57,12 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
 
       <div className="bay">{rt && (
         <section className="panel" aria-label={`${rt.name} ${rt.version}`}>
-          <div className="dhead">
-            <span className="lang big"><RuntimeMark lang={rt.name} /></span>
-            <div><div className="dname">{rt.name}<small>{rt.version}</small></div>
-              <div className="dmeta"><Tag>{rt.modes.join(' · ')}</Tag>{image(rt).digest && <Tag>pinned {image(rt).digest.slice(0, 15)}…{image(rt).digest.slice(-4)}</Tag>}
+          <div className="detail-head">
+            <span className="item-mark big"><RuntimeMark lang={rt.name} /></span>
+            <div className="detail-head-text"><div className="detail-name">{rt.name}<small>{rt.version}</small></div>
+              <div className="detail-tags"><Tag>{rt.modes.join(' · ')}</Tag>{image(rt).digest && <Tag>pinned {image(rt).digest.slice(0, 15)}…{image(rt).digest.slice(-4)}</Tag>}
                 <Tag>{image(rt).signer ? 'signed' : 'unsigned upstream image'}</Tag></div></div>
-            <span className="bend">{usable(rt) && <Key onClick={() => void act(`runtime pull ${rt.name}`, `Pulling ${rt.name}`)}>{ready(rt) ? 'Pull again' : 'Pull'}</Key>}</span>
+            <span className="detail-end">{usable(rt) && <Key onClick={() => void act(`runtime pull ${rt.name}`, `Pulling ${rt.name}`)}>{ready(rt) ? 'Pull again' : 'Pull'}</Key>}</span>
           </div>
           <Tabs label="Runtime" value={view} onChange={setView}
             tabs={[{value: 'running', label: 'Running', count: leases.filter(alive).length}, ...(packagesOf(rt) ? [{value: 'packages' as const, label: 'Packages'}] : []), {value: 'image', label: 'Image'}, {value: 'events', label: 'Events'}]} />
@@ -98,8 +98,8 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
 
   return (
     <>
-      <div className="card">
-        <div className="chead"><b>Running now</b><span className="label">instances of this runtime</span></div>
+      <div className="detail-card">
+        <div className="detail-card-head"><b>Running now</b><span className="label">instances of this runtime</span></div>
         {live.length === 0 ? <div className="empty-note">None running. An app starts one when it needs it.</div> : (
           <div className="held-wrap"><table className="t held">
             <thead><tr><th>Held by</th><th>Mode</th><th>State</th><th>CPU</th><th>Memory</th><th>Processes</th><th>Isolation</th><th></th></tr></thead>
@@ -126,9 +126,9 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
         )}
       </div>
       {logs && (
-        <div className="card">
-          <div className="chead"><b>Logs</b><span className="label">{logs.id} · the last 200 lines</span>
-            <span className="bend"><Key size="sm" kind="quiet" onClick={() => showLogs(logs.id)}>Refresh</Key><Key size="sm" kind="quiet" onClick={() => setLogs(null)}>Close</Key></span></div>
+        <div className="detail-card">
+          <div className="detail-card-head"><b>Logs</b><span className="label">{logs.id} · the last 200 lines</span>
+            <span className="detail-end"><Key size="sm" kind="quiet" onClick={() => showLogs(logs.id)}>Refresh</Key><Key size="sm" kind="quiet" onClick={() => setLogs(null)}>Close</Key></span></div>
           <div className="pad"><pre className="screen">{logs.text || 'No output yet.'}</pre></div>
         </div>
       )}
@@ -194,13 +194,13 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
       facts: [p.stars !== null ? `${p.stars} stars` : '', `${p.version_count} versions`, p.topics.length ? `topics: ${p.topics.join(', ')}` : ''].filter(Boolean)};
   };
   return (
-    <div className="card">
+    <div className="detail-card">
       <PackagePanel runtime={null} busy={busy} error={error} output={output} loading={error ? undefined : 'reading the packages'}
         environment={pkgs && {title: 'environment', path: 'yours, in every folder', tags: ['an add reaches the network, for that step only'], packages: pkgs, empty: 'No packages yet. Add one from the registry: it is yours, in every folder.',
           actions: [{label: 'Reload', run: load}], remove: name => void change('remove', name)}}
         registry={{title: reg.registry, source: offline || reg.source || undefined, items: reg.shelf, search, detail: reg.search ? detail : undefined, add: name => void change('add', name),
           itemsLabel: reg.search ? `to start with; or search ${reg.registry}, or type name@version` : 'type a name, or name@version'}} />
-      {pkgs && <div className="cfoot">a running kernel loads new ones after a restart{reg.note && <><br />{reg.note}</>}</div>}
+      {pkgs && <div className="detail-card-foot">a running kernel loads new ones after a restart{reg.note && <><br />{reg.note}</>}</div>}
     </div>
   );
 }
@@ -212,7 +212,7 @@ function Image({act, rt}: {act: Act; rt: Runtime}) {
   return (
     <>
       <div className="pair">
-        <div className="card"><div className="chead"><b>Image</b></div>
+        <div className="detail-card"><div className="detail-card-head"><b>Image</b></div>
           <dl className="facts2">
             <dt>Reference</dt><dd>{img.ref ?? '–'}</dd><dt>Runs</dt><dd title={img.digest}>{img.digest || 'unpinned'}</dd>
             <dt>Signature</dt><dd>{img.signer ? `signed by ${img.signer}` : 'unsigned (upstream image, pinned by digest)'}</dd>
@@ -220,7 +220,7 @@ function Image({act, rt}: {act: Act; rt: Runtime}) {
             <dt>Limits</dt><dd>{[limits.memory, limits.cpus && `${limits.cpus} CPUs`, limits.pids && `${limits.pids} processes`].filter(Boolean).join(' · ') || '–'}</dd>
             <dt>Backends</dt><dd>{backends}</dd>
           </dl></div>
-        <div className="card"><div className="chead"><b>Isolation</b><span className="label">what every runtime gets</span></div>
+        <div className="detail-card"><div className="detail-card-head"><b>Isolation</b><span className="label">what every runtime gets</span></div>
           <div className="checks">
             {[['No network', '--network=none'], ['Read-only system, scratch in memory', '--read-only'], ['No capabilities, no new privileges', '--cap-drop=all'],
               ['Runs as you, not root', 'rootless'], ['Project read-only; packages in their own volume', '/work/project:ro']].map(([t, c]) => (
@@ -228,8 +228,8 @@ function Image({act, rt}: {act: Act; rt: Runtime}) {
             <div className="muted"><Icon name="shield" />More only when an app asks and you approve<code>network · devices · gpu</code></div>
           </div></div>
       </div>
-      <div className="card"><div className="chead"><b>Package volumes</b><span className="label">of projects that no longer exist</span>
-        <span className="bend"><Key size="sm" onClick={() => void act('runtime prune', 'Removing unused package volumes')}>Remove unused</Key></span></div></div>
+      <div className="detail-card"><div className="detail-card-head"><b>Package volumes</b><span className="label">of projects that no longer exist</span>
+        <span className="detail-end"><Key size="sm" onClick={() => void act('runtime prune', 'Removing unused package volumes')}>Remove unused</Key></span></div></div>
     </>
   );
 }
@@ -243,7 +243,7 @@ const EVENT: Record<string, [string, 'play' | 'debug-stop' | 'cloud-download' | 
 
 function Events({events}: {events: {event: string; [k: string]: unknown}[]}) {
   return (
-    <div className="card"><div className="chead"><b>Events</b><span className="label">since the Launcher opened</span></div>
+    <div className="detail-card"><div className="detail-card-head"><b>Events</b><span className="label">since the Launcher opened</span></div>
       {events.length === 0 ? <div className="empty-note">No events yet.</div> : [...events].reverse().map((e, i) => {
         const [word, icon] = EVENT[e.event] ?? [e.event, 'check'];
         const bad = e.event.includes('fail') || (e.event === 'runtime.exited' && Number(e.exit_code) !== 0);

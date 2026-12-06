@@ -91,23 +91,23 @@ export function Hubs({client, act, show}: {client: Client; act: Act; show: Show}
           <Key size="sm" kind="primary" icon="add" onClick={newHub}>New hub…</Key>
           <Key size="sm" icon="folder-opened" onClick={addHub}>Add a hub folder…</Key>
         </div>
-        <div className="scroll"><div className="klist hub-list">
+        <div className="scroll"><div className="item-list" role="listbox" aria-label="Hubs">
           {list?.length === 0 && <p className="empty-note">No hubs yet. Make one, or add a folder that is one.</p>}
           {list?.map(x => (
-            <div key={x.id} className={`kr${x === h ? ' on' : ''}`} role="button" tabIndex={0} onClick={() => setPick(x.id)} onKeyDown={e => e.key === 'Enter' && setPick(x.id)}>
-              <span className="lang">{x.place === 'local' ? <HubMark size={18} /> : <Icon name="cloud" size={18} />}</span>
-              <span><b>{x.name}</b><small>{PLACE_NAMES[x.place]} · {st(x)}</small></span>
+            <div key={x.id} className="item-row" role="option" aria-selected={x === h} tabIndex={0} onClick={() => setPick(x.id)} onKeyDown={e => e.key === 'Enter' && setPick(x.id)}>
+              <span className="item-mark">{x.place === 'local' ? <HubMark size={18} /> : <Icon name="cloud" size={18} />}</span>
+              <span className="item-row-name"><b>{x.name}</b><small>{PLACE_NAMES[x.place]} · {st(x)}</small></span>
             </div>
           ))}
         </div></div>
       </section>
       <div className="bay">{h && (
         <section className="panel" aria-label={h.name}>
-          <div className="dhead hub-head">
-            <span className="lang big">{h.place === 'local' ? <HubMark size={24} /> : <Icon name="cloud" size={24} />}</span>
-            <div><div className="dname">{h.name}</div>
-              <div className="dmeta"><Tag>{h.place === 'local' ? 'this computer' : PLACE_NAMES[h.place]}</Tag><Tag>{h.shown}</Tag>{shown && <Tag>hub format {shown.schema}</Tag>}</div></div>
-            <span className="bend"><Key icon="link-external" busy={opening(h)} disabled={h.missing || (!!opener.opening && !opener.opening.error)} onClick={() => void openInMalachite(h)}>Open in Malachite</Key></span>
+          <div className="detail-head">
+            <span className="item-mark big">{h.place === 'local' ? <HubMark size={24} /> : <Icon name="cloud" size={24} />}</span>
+            <div className="detail-head-text"><div className="detail-name">{h.name}</div>
+              <div className="detail-tags"><Tag>{h.place === 'local' ? 'this computer' : PLACE_NAMES[h.place]}</Tag><Tag>{h.shown}</Tag>{shown && <Tag>hub format {shown.schema}</Tag>}</div></div>
+            <span className="detail-end"><Key icon="link-external" busy={opening(h)} disabled={h.missing || (!!opener.opening && !opener.opening.error)} onClick={() => void openInMalachite(h)}>Open in Malachite</Key></span>
           </div>
           <div className="hub-tabs">
             <Tabs label="Hub" value={tab} onChange={setTab} tabs={[{value: 'overview', label: 'Overview'}, {value: 'history', label: 'History', count: versions?.length || undefined}, {value: 'settings', label: 'Settings'}]} />
@@ -115,29 +115,29 @@ export function Hubs({client, act, show}: {client: Client; act: Act; show: Show}
           </div>
           <div className="scroll"><div className="dbody">
             {h.missing && (
-              <div className="card"><div className="chead"><b className="bad">Can't find the folder</b></div>
+              <div className="detail-card"><div className="detail-card-head"><b className="bad">Can't find the folder</b></div>
                 <p className="pad">{h.shown} was moved or deleted. Point the hub at where it is now, or take it off the list.</p>
-                <div className="cfoot"><Key size="sm" onClick={() => void move(h)}>Find it…</Key><Key size="sm" onClick={() => setAsk({title: `Take ${h.name} off the list?`, ok: 'Remove from the list', danger: true, run: () => void run(`hub remove ${h.id}`, `Removing ${h.name}`)})}>Remove from the list</Key>{cli && <code>paperboat hub move {h.id} &lt;folder&gt;</code>}</div></div>
+                <div className="detail-card-foot"><Key size="sm" onClick={() => void move(h)}>Find it…</Key><Key size="sm" onClick={() => setAsk({title: `Take ${h.name} off the list?`, ok: 'Remove from the list', danger: true, run: () => void run(`hub remove ${h.id}`, `Removing ${h.name}`)})}>Remove from the list</Key>{cli && <code>paperboat hub move {h.id} &lt;folder&gt;</code>}</div></div>
             )}
             {tab === 'overview' && shown && (<>
-              <div className="card hub-stats">
+              <div className="detail-card hub-stats">
                 {[[shown.holds.notes, 'notes'], [shown.holds.runs, 'runs'], [shown.holds.models, 'models'], [shown.holds.files, 'files'], [formatBytes(shown.holds.bytes), 'on disk']].map(([n, l]) => <div key={l}><b>{n}</b><small>{l}</small></div>)}
               </div>
-              <div className="card"><div className="chead"><b>Where it lives</b>{cli && <code className="hub-cmd">paperboat hub show {shown.name}</code>}</div>
+              <div className="detail-card"><div className="detail-card-head"><b>Where it lives</b>{cli && <code className="hub-cmd">paperboat hub show {shown.name}</code>}</div>
                 <dl className="facts2"><dt>Folder</dt><dd>{shown.shown}</dd><dt>History</dt><dd>{versions ? `${versions.length} versions` : '…'} · kept {KEEP[shown.keep]}</dd>
                   <dt>Made</dt><dd>{shown.created.slice(0, 10)} by {shown.author}</dd></dl></div>
             </>)}
             {tab === 'history' && !h.missing && (
-              <div className="card">
-                <div className="chead"><b>Versions</b><span className="label">saved automatically · kept {shown ? KEEP[shown.keep] : ''}</span>
-                  <span className="bend"><label className="well" style={{minWidth: 240}}><input placeholder="Only this file or folder…" value={only} onChange={e => setOnly(e.target.value)} aria-label="Only this file or folder" /></label></span></div>
+              <div className="detail-card">
+                <div className="detail-card-head"><b>Versions</b><span className="label">saved automatically · kept {shown ? KEEP[shown.keep] : ''}</span>
+                  <span className="detail-end"><label className="well" style={{minWidth: 240}}><input placeholder="Only this file or folder…" value={only} onChange={e => setOnly(e.target.value)} aria-label="Only this file or folder" /></label></span></div>
                 {versions?.length === 0 && <p className="empty-note">No versions{only ? ` of ${only}` : ''} yet: saved changes become versions.</p>}
                 {versions?.map((v, i) => (
                   <div key={v.id} className="hub-ver"><time>{when(v.time)}</time><span>{v.what}<small>{v.author}</small></span>
                     {i > 0 && <Key size="sm" onClick={() => setAsk({title: `Restore ${only || `all of ${h.name}`} as it was ${when(v.time)}?`, note: 'The current version stays in the history; you can come back to it.', ok: 'Restore',
                       run: () => void run(`hub restore ${h.id} ${v.id}${only ? ` ${q(only)}` : ''}`, `Restoring ${only || h.name}`)})}>Restore…</Key>}</div>
                 ))}
-                {cli && <div className="cfoot"><code>paperboat hub history {h.name}{only ? ` ${only}` : ''}</code></div>}
+                {cli && <div className="detail-card-foot"><code>paperboat hub history {h.name}{only ? ` ${only}` : ''}</code></div>}
               </div>
             )}
             {tab === 'settings' && shown && (

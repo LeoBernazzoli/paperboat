@@ -102,7 +102,7 @@ test("the kit's faces: the interface in Schibsted Grotesk, code in IBM Plex Mono
 
 test("the Launcher's name, an app's name and a card's head are the body face, never Funnel Display (paperboat-ui#150)", async () => {
   await expect(page.locator('.acard .an').first()).toBeVisible();
-  const faces = await page.evaluate(() => ['.wm', '.wt', '.acard .an', '.chead b'].map((s) => getComputedStyle(document.querySelector(s)!).fontFamily));
+  const faces = await page.evaluate(() => ['.wm', '.wt', '.acard .an', '.detail-card-head b'].map((s) => getComputedStyle(document.querySelector(s)!).fontFamily));
   for (const f of faces) expect(f).toMatch(/^"?Schibsted Grotesk"?,/);
 });
 
@@ -224,20 +224,22 @@ test('a page leaves only for the browser or mail, never navigates off itself (pb
 test('stations: the list by source, one in detail, its keys run its commands', async () => {
   await page.keyboard.press('Alt+2');
   await expect(page.getByRole('group', {name: 'Built-in'})).toContainText('scratchpad');
-  await expect(page.getByRole('group', {name: 'Installed'}).locator('.kr')).toHaveCount(3);
+  await expect(page.getByRole('group', {name: 'Installed'}).locator('.item-row')).toHaveCount(3);
   await expect(page.getByRole('group', {name: 'Installed'})).toContainText('jl');
   await expect(page.getByRole('button', {name: 'Fetch examples'})).toHaveCount(0);  // examples open from each app's Ctrl+K
-  await page.locator('.kr', {hasText: '02-cart-pole'}).click();
-  await expect(page.locator('.dname')).toHaveText('02-cart-pole');
-  await expect(page.locator('.dmeta')).toContainText('ws://127.0.0.1:8766');
+  await page.locator('.item-row', {hasText: '02-cart-pole'}).click();
+  await expect(page.locator('.detail-name')).toHaveText('02-cart-pole');
+  // the kit's list (paperboat-ui#158): the picked row is the listbox's selected option, raised
+  await expect(page.getByRole('listbox', {name: 'Stations'}).getByRole('option', {selected: true})).toContainText('02-cart-pole');
+  await expect(page.locator('.detail-tags')).toContainText('ws://127.0.0.1:8766');
   await expect(page.getByRole('button', {name: 'Build', exact: true})).toBeVisible();  // C++ only
   await shot('stations');
   await page.getByRole('button', {name: 'Check', exact: true}).click();
   await expect(page.locator('.toast').last()).toContainText('stations got: check 02-cart-pole');
-  await page.locator('.kr', {hasText: '01-smart-thermostat'}).click();
+  await page.locator('.item-row', {hasText: '01-smart-thermostat'}).click();
   await expect(page.getByRole('button', {name: 'Build', exact: true})).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Uninstall…'})).toBeVisible();  // installed ones only
-  await page.locator('.kr', {hasText: 'scratchpad'}).click();
+  await page.locator('.item-row', {hasText: 'scratchpad'}).click();
   await expect(page.getByRole('button', {name: /Uninstall/})).toHaveCount(0);
   await page.keyboard.press('Alt+1');
 });
@@ -264,17 +266,17 @@ test('a failure says why: no release to install', async () => {
 
 test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await page.keyboard.press('Alt+3');
-  await expect(page.locator('.kr', {hasText: 'julia'})).toBeVisible();
+  await expect(page.locator('.item-row', {hasText: 'julia'})).toBeVisible();
   await expect(page.locator('.backends')).toContainText('native');
-  await page.locator('.kr', {hasText: 'demo'}).click();
-  await expect(page.locator('.dname')).toContainText('demo');
+  await page.locator('.item-row', {hasText: 'demo'}).click();
+  await expect(page.locator('.detail-name')).toContainText('demo');
   await page.getByRole('tab', {name: /Image/}).click();
   await expect(page.locator('.facts2')).toContainText('paperboat-runtime/0');
   await shot('runtimes');
   await page.getByRole('tab', {name: /Events/}).click();
   // julia's packages: yours, in every folder (user scope only, 2026-12-06), then General through the CLI (a folder
   // here), an add
-  await page.locator('.kr', {hasText: 'julia'}).click();
+  await page.locator('.item-row', {hasText: 'julia'}).click();
   await page.getByRole('tab', {name: /Packages/}).click();
   await expect(page.locator('.pk')).toContainText('No packages yet');
   await expect(page.locator('.pk')).toContainText('yours, in every folder');
@@ -302,9 +304,9 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   // the third with its sandbox weakened every way, as approved: its long Isolation tag shows, and wraps, at every width
   for (const [id, owner, policy] of [[1, 'julix-e2e-held', {}], [2, 'a-rather-long-owner-name-that-is-not-an-app-at-all-really', {}], [3, 'julix-e2e-open', {network: true, devices: ['/dev/null', '/dev/zero'], gpu: true, ipc_host: true, writable_project: true}]] as const)
     held.write(JSON.stringify({id, op: 'acquire', args: {runtime: 'demo@1.0', mode: 'session', owner, project: deep, policy}}) + '\n');
-  await page.locator('.kr', {hasText: 'demo'}).click();
+  await page.locator('.item-row', {hasText: 'demo'}).click();
   await page.getByRole('tab', {name: /Running/}).click();
-  const card = page.locator('.dbody .card').first();
+  const card = page.locator('.dbody .detail-card').first();
   await expect(card.locator('table.t tbody tr')).toHaveCount(3);
   // earlier tests' toasts sit over the panel at the least width: dismiss them, for the screenshots
   const dismiss = page.locator('.toast').getByRole('button', {name: 'Dismiss'});
@@ -328,7 +330,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
         await expect.poll(() => page.evaluate(() => innerWidth), at).toBeCloseTo(width, -1);
         await expect.poll(() => page.locator('.bay .scroll').evaluate(e => e.scrollWidth - e.clientWidth), at).toBe(0);  // nothing scrolls the page sideways
         expect(await page.locator('.held-wrap').evaluate(e => e.scrollWidth - e.clientWidth), at).toBe(0);  // nor the table in its card
-        const [c, tabs, title] = await Promise.all([card, page.locator('.bay .tabs'), card.locator('.chead b')].map(l => l.boundingBox()));
+        const [c, tabs, title] = await Promise.all([card, page.locator('.bay .tabs'), card.locator('.detail-card-head b')].map(l => l.boundingBox()));
         expect(inside(c, tabs), `${at}: the card within the page`).toBe(true);
         expect(inside(title, c), `${at}: the title`).toBe(true);
         for (const row of await card.locator('tbody tr').all()) {

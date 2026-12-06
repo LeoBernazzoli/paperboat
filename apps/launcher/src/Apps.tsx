@@ -66,9 +66,9 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
               onUninstall={() => void act(`app uninstall ${a.name}`, `Removing ${a.label}`)} />
           ))}
         </div>
-        <div className="card">
-          <div className="chead"><b>Active sessions</b><span className="label">apps running now</span>
-            <span className="bend">{sessions.length > 0 && <Key size="sm" kind="quiet" onClick={() => void act('session stop --all', 'Stopping every session')}>Stop all</Key>}</span></div>
+        <div className="detail-card">
+          <div className="detail-card-head"><b>Active sessions</b><span className="label">apps running now</span>
+            <span className="detail-end">{sessions.length > 0 && <Key size="sm" kind="quiet" onClick={() => void act('session stop --all', 'Stopping every session')}>Stop all</Key>}</span></div>
           {sessions.length === 0 ? <div className="empty-note">Nothing is running. Open an app to start it.</div> : (
             <table className="t">
               <thead><tr><th>Session</th><th>Folder</th><th>Address</th><th>State</th><th></th></tr></thead>

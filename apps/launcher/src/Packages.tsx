@@ -139,21 +139,21 @@ function Detail({client, pkg, installed, items, status, run}: {client: Client; p
         tags={(p?.publisher || e?.publisher) && <Tag>{p?.publisher || e?.publisher}{e?.signed ? ' · signed' : ''}</Tag>} />
       <div className="scroll"><div className="dbody">
         {pkg.description && <p className="pp-desc">{pkg.description}</p>}
-        {pkg.pinnedBy && <div className="card"><PinnedNote pkg={{...pkg, pinnedBy: pkg.pinnedBy}} /></div>}
-        <div className="card">
-          <div className="chead"><b>{installed ? 'Add-ons' : 'It adds'}</b><span className="count">{pkg.addons.length}</span></div>
+        {pkg.pinnedBy && <div className="detail-card"><PinnedNote pkg={{...pkg, pinnedBy: pkg.pinnedBy}} /></div>}
+        <div className="detail-card">
+          <div className="detail-card-head"><b>{installed ? 'Add-ons' : 'It adds'}</b><span className="count">{pkg.addons.length}</span></div>
           <AddonTable addons={pkg.addons} third={installed ? 'Version' : ''} value={installed ? undefined : () => ''} />
         </div>
         {examples.length > 0 && (
-          <div className="card">
-            <div className="chead"><b>Examples</b><span className="bend"><Tag>{installed ? 'open read-only' : 'not installed yet'}</Tag></span></div>
+          <div className="detail-card">
+            <div className="detail-card-head"><b>Examples</b><span className="detail-end"><Tag>{installed ? 'open read-only' : 'not installed yet'}</Tag></span></div>
             {examples.map(x => <ExampleRow key={x.name} example={x}
               actions={installed ? <Key size="sm" onClick={() => void run(`example open ${q(x.name)}`, `Opening ${x.name}`)}>Open</Key>
                 : <Key size="sm" onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${pkg.name}`, pkg.name).then(j => void (j.state === 'done' && run(`example open ${q(x.name)}`, `Opening ${x.name}`)))}>Install and open</Key>} />)}
           </div>
         )}
-        <div className="card">
-          <div className="chead"><b>Package</b></div>
+        <div className="detail-card">
+          <div className="detail-card-head"><b>Package</b></div>
           <PackageFacts rows={[
             ['Pinned by', pkg.pinnedBy && `${pkg.pinnedBy.label}${pkg.pinnedBy.version ? ` ${pkg.pinnedBy.version}` : ''} · ${pkg.name} = ${pkg.version}`],
             ['Needs', needs],
@@ -192,21 +192,21 @@ function Developer({client, status, run}: {client: Client; status: PackageStatus
   useEffect(check, [client]);
   return (
     <div className="dbody">
-      <div className="card">
-        <div className="chead"><b>Doctor</b><span className="bend">
+      <div className="detail-card">
+        <div className="detail-card-head"><b>Doctor</b><span className="detail-end">
           <Key size="sm" onClick={check}>Check again</Key>
           <Key size="sm" kind="primary" disabled={!doctor?.problems.length} onClick={() => void run('package doctor --fix', 'Repairing').then(check)}>Repair</Key></span></div>
         <DoctorList findings={doctor?.problems ?? []} fixed={doctor?.fixed} checking={!doctor} />
       </div>
-      <div className="card">
-        <div className="chead"><b>Loose add-ons</b><span className="label">paperboat addon</span></div>
+      <div className="detail-card">
+        <div className="detail-card-head"><b>Loose add-ons</b><span className="label">paperboat addon</span></div>
         {status.loose.length ? status.loose.map(a => (
           <div className="pp-example" key={`${a.kind}/${a.name}`}><span /><span><b>{a.name}</b><small>{a.kind} · {a.source}{a.version ? ` · ${a.version}` : ''}</small></span>
             <Key size="sm" onClick={() => void run(`addon remove ${q(a.kind)} ${q(a.name)}`, `Removing ${a.name}`)}>Remove</Key></div>
         )) : <p className="pp-empty">None: every add-on came with a package.</p>}
       </div>
-      <div className="card">
-        <div className="chead"><b>Kinds</b><span className="count">{status.kinds.length}</span></div>
+      <div className="detail-card">
+        <div className="detail-card-head"><b>Kinds</b><span className="count">{status.kinds.length}</span></div>
         {status.kinds.map(k => <div className="pp-example" key={`${k.kind}/${k.by}`}><span /><span><b>{k.kind}</b><small>{k.label} · {k.by}</small></span><span /></div>)}
       </div>
     </div>
