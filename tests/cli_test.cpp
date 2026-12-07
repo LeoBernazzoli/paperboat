@@ -2834,6 +2834,142 @@ TEST_CASE("example check: each [[check]] run headless against its golden file; -
   fs::remove_all(kHome / "examples");
 }
 
+TEST_CASE("a git source's subdir: that folder of the repository is the add-on; inside it, never ..", "[cli][package-install][examples]") {
+  const fs::path repo = kHome / "repos" / "carts";
+  fs::remove_all(repo);
+  fs::create_directories(repo / "examples" / "pole");
+  fs::create_directories(repo / "engine");
+  std::ofstream(repo / "examples" / "pole" / "example.toml") << "kind = \"flow\"\napp = \"simplicial\"\nname = \"Pole\"\ndescription = \"d\"\n";
+  std::ofstream(repo / "engine" / "solver.cpp") << "// the toolkit beside it\n";
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", repo.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    const auto r = ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20));
+    REQUIRE(r.ok());
+    return r.stdout_text.substr(0, r.stdout_text.find_last_not_of('\n') + 1);
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "one"});
+  git({"tag", "-a", "v1.0.0", "-m", "v1.0.0"});
+  const std::string commit = git({"rev-parse", "HEAD"});
+  const std::string url = "https://example.invalid/carts.git";
+  // the repository over smart HTTP (git http-backend), since a package's git source is never file://
+  const fs::path serve = kHome / "git-http.py";
+  std::ofstream(serve) << "import http.server, os, subprocess, sys\n"
+                          "class H(http.server.BaseHTTPRequestHandler):\n"
+                          "    def go(self):\n"
+                          "        path, _, query = self.path.partition('?')\n"
+                          "        body = self.rfile.read(int(self.headers.get('Content-Length') or 0))\n"
+                          "        env = dict(os.environ, GIT_PROJECT_ROOT=sys.argv[1], GIT_HTTP_EXPORT_ALL='1', PATH_INFO=path,\n"
+                          "                   QUERY_STRING=query, REQUEST_METHOD=self.command, CONTENT_LENGTH=str(len(body)),\n"
+                          "                   CONTENT_TYPE=self.headers.get('Content-Type', ''), REMOTE_ADDR='127.0.0.1',\n"
+                          "                   HTTP_CONTENT_ENCODING=self.headers.get('Content-Encoding', ''),\n"
+                          "                   GIT_PROTOCOL=self.headers.get('Git-Protocol', ''))\n"
+                          "        out = subprocess.run(['git', 'http-backend'], input=body, env=env, capture_output=True).stdout\n"
+                          "        head, _, rest = out.partition(b'\\r\\n\\r\\n')\n"
+                          "        status, headers = 200, []\n"
+                          "        for line in head.decode().split('\\r\\n'):\n"
+                          "            k, _, v = line.partition(':')\n"
+                          "            if k.lower() == 'status': status = int(v.split()[0])\n"
+                          "            elif k: headers.append((k, v.strip()))\n"
+                          "        self.send_response(status)\n"
+                          "        for k, v in headers: self.send_header(k, v)\n"
+                          "        self.send_header('Content-Length', str(len(rest)))\n"
+                          "        self.end_headers()\n"
+                          "        self.wfile.write(rest)\n"
+                          "    do_GET = do_POST = go\n"
+                          "    def log_message(self, *a): pass\n"
+                          "http.server.HTTPServer(('127.0.0.1', 47412), H).serve_forever()\n";
+  const struct Server {  // stopped however the test ends
+    int pid;
+    ~Server() { ProcessRunner::kill_pid(pid); }
+  } server{ProcessRunner::run_detached({"python3", serve.string(), repo.parent_path().string()})};
+  for (int i = 0; i < 50 && ProcessRunner::run_sync({"curl", "-s", "http://127.0.0.1:47412/"}).exit_code == 7; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const std::vector<std::pair<std::string, std::string>> local = {
+      {"GIT_CONFIG_COUNT", "1"}, {"GIT_CONFIG_KEY_0", "url.http://127.0.0.1:47412/carts/.git.insteadOf"}, {"GIT_CONFIG_VALUE_0", url}};
+  const auto addon = [&](const std::string& subdir) {
+    return "[[addon]]\nkind = \"example\"\nname = \"pole\"\nsource = { git = \"" + url + "\", tag = \"v1.0.0\", commit = \"" + commit + "\", subdir = \"" +
+           subdir + "\" }\n";
+  };
+  fs::remove_all(kHome / "examples");
+  const fs::path pkg = package_folder("subcarts", addon("examples/pole"));
+  auto r = cli({"package", "install", "--from", pkg.string()}, {}, local);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const fs::path at = kHome / "examples" / "subcarts" / "pole";
+  CHECK(fs::is_regular_file(at / "example.toml"));
+  CHECK_FALSE(fs::exists(at / "engine"));  // only that folder
+  CHECK(record("subcarts/pole")["source"] == url + "@v1.0.0#examples/pole");
+  CHECK(json::parse(cli({"package", "info", "--from", pkg.string(), "--json"}).stdout_text)["addons"][0]["source"]["subdir"] == "examples/pole");
+  REQUIRE(cli({"package", "remove", "subcarts"}).ok());
+  const auto no_stage = [&] {  // its checkout's stage is gone, its id's / nesting no folder that stays (review of #398)
+    std::error_code ec;
+    return !fs::exists(kHome / "cache" / "addons", ec) || fs::is_empty(kHome / "cache" / "addons", ec);
+  };
+  CHECK(no_stage());
+
+  // a subdir that isn't there: nothing installed; one that leaves the repository, or is absolute: not a manifest
+  set_version(pkg, "subcarts", "1.0.0", addon("examples/nope"));
+  r = cli({"package", "install", "--from", pkg.string()}, {}, local);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("subdir examples/nope isn't a folder in the repository"));
+  CHECK(packages_installed().empty());
+
+  // the same version from a folder, pinned to a new commit (review of #404): the new commit installs, never the
+  // checkout kept from the one before (which has no examples/nope)
+  fs::create_directories(repo / "examples" / "nope");
+  std::ofstream(repo / "examples" / "nope" / "example.toml") << "kind = \"flow\"\napp = \"simplicial\"\nname = \"Nope\"\ndescription = \"d\"\n";
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "nope"});
+  git({"tag", "-a", "v1.0.0-nope", "-m", "nope"});
+  set_version(pkg, "subcarts", "1.0.0",
+              "[[addon]]\nkind = \"example\"\nname = \"nope\"\nsource = { git = \"" + url + "\", tag = \"v1.0.0-nope\", commit = \"" +
+                  git({"rev-parse", "HEAD"}) + "\", subdir = \"examples/nope\" }\n");
+  r = cli({"package", "install", "--from", pkg.string()}, {}, local);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::is_regular_file(kHome / "examples" / "subcarts" / "nope" / "example.toml"));
+  REQUIRE(cli({"package", "remove", "subcarts"}).ok());
+  fs::remove_all(repo / "examples" / "nope");
+
+  for (const std::string bad : {"../x", "/etc", "examples/../../x", "./examples"}) {
+    set_version(pkg, "subcarts", "1.0.0", addon(bad));
+    CHECK(cli({"package", "info", "--from", pkg.string()}).exit_code == 2);
+  }
+
+  // links (review of #404): a subdir that is a link to the repository's top, out of it, or to /tmp, and an example
+  // whose file links out: each refused, nothing installed
+  int n = 0;
+  for (const auto& [subdir, link, target] : std::vector<std::tuple<std::string, std::string, std::string>>{
+           {"examples/top", "examples/top", ".."},
+           {"examples/out", "examples/out", "../.."},
+           {"examples/tmp", "examples/tmp", "/tmp"},
+           {"examples/pole", "examples/pole/leak", "/etc/hostname"}}) {
+    INFO(subdir << " -> " << target);
+    for (const char* l : {"examples/top", "examples/out", "examples/tmp", "examples/pole/leak"}) fs::remove(repo / l);
+    fs::create_symlink(target, repo / link);
+    git({"add", "-A"});
+    git({"commit", "-q", "-m", "link " + std::to_string(++n)});
+    const std::string tag = "v1.0." + std::to_string(n);
+    git({"tag", "-a", tag, "-m", tag});
+    // the same version each time: a kept checkout is a commit's, so each new commit is fetched
+    set_version(pkg, "subcarts", "1.0.0",
+                "[[addon]]\nkind = \"example\"\nname = \"pole\"\nsource = { git = \"" + url + "\", tag = \"" + tag + "\", commit = \"" +
+                    git({"rev-parse", "HEAD"}) + "\", subdir = \"" + subdir + "\" }\n");
+    r = cli({"package", "install", "--from", pkg.string()}, {}, local);
+    CHECK(r.exit_code == 2);
+    CHECK(packages_installed().empty());
+    CHECK_FALSE(fs::exists(kHome / "examples" / "subcarts"));
+    const bool said = r.stderr_text.find("links outside") != std::string::npos ||
+                      r.stderr_text.find("isn't a folder in the repository") != std::string::npos ||
+                      r.stderr_text.find("isn't an example") != std::string::npos;
+    CHECK(said);
+  }
+  CHECK(no_stage());
+  fs::remove_all(kHome / "examples");
+}
+
 TEST_CASE("package update from git: the newest version tag; a failing new version puts the old one back", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
   const fs::path dir = package_folder("upgit", kKit);
@@ -3401,7 +3537,7 @@ TEST_CASE("a git add-on is installed from its kept copy, never fetched again, wh
   // a package whose add-on's repository can't be reached; its copy kept as an install keeps it
   const fs::path dir = package_folder("offline", "[[addon]]\nkind = \"demo-kit\"\nname = \"far\"\n"
                                                  "source = { git = \"https://example.invalid/far.git\", tag = \"v1\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n");
-  const fs::path kept = kHome / "packages" / "src" / "offline" / "1.0.0-addons" / "demo-kit-far";
+  const fs::path kept = kHome / "packages" / "src" / "offline" / "1.0.0-addons" / "demo-kit-far-0123456789abcdef0123456789abcdef01234567";
   fs::create_directories(kept);
   std::ofstream(kept / "kit.toml") << "name = \"far\"\n";
   const auto r = cli({"package", "install", "--from", dir.string()});
@@ -3940,8 +4076,9 @@ void kit_entry(const fs::path& root, const std::string& name, const std::string&
       << "[[addon]]\nkind = \"demo-kit\"\nname = \"" << name << "\"\nprovides = [\"" << name << "_block\"]\n"
       << "source = { git = \"https://example.invalid/" << name << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
 }
+// its kept copy: at the entry's commit, as kept_addon keys it
 void keep_kit(const std::string& name, const std::string& version) {
-  const fs::path kept = kHome / "packages" / "src" / name / (version + "-addons") / ("demo-kit-" + name);
+  const fs::path kept = kHome / "packages" / "src" / name / (version + "-addons") / ("demo-kit-" + name + "-0123456789abcdef0123456789abcdef01234567");
   fs::create_directories(kept);
   std::ofstream(kept / "kit.toml") << "name = \"" << name << "\"\n";
 }
