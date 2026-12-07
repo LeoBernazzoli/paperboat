@@ -54,6 +54,10 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
    - ``provides``: what the add-on provides (block types, modules, libraries).
    - ``host``: a version range over the app or runtime that declares the kind.
    - ``optional = true``: the add-on may fail without failing the package.
+   - ``description``: what it is, in one line (at most 500 characters). ``package search`` matches it,
+     and an index shows it before the package is installed (an example's, pb#296).
+   - ``app``: the app it opens in, for an add-on that is opened in one (an example). It is said before
+     install; installed, an example's own ``example.toml`` decides.
    - An add-on is unique by kind and name within a package.
 
 ``source``
@@ -168,6 +172,13 @@ paperboat-examples is retired (P9), its groups are listed too; a package example
 don't have, whose newest version in an index has that example, it offers to install the package: in a
 terminal it asks, installs it and opens the example. With ``--json`` or no terminal it fails (exit 2),
 and ``--json`` gives ``{"error", "install": {"package", "version", "command"}}`` for an app to offer.
+
+**Before install.** An index entry lists a package's add-ons, so its examples are known before it is
+installed. ``package search <text>`` also matches every add-on's name and ``description`` (and gives
+both, with ``app``, in ``--json``). ``example search <text> --index`` adds the examples of the packages
+you don't have, from the newest version in the index that owns each name: ``source`` ``index``, with
+``package``, ``version``, ``index`` and ``install`` (the command); in a table, ``(install <package>
+<version>)``.
 
 Adding one add-on: ``paperboat addon``
 --------------------------------------
@@ -597,11 +608,12 @@ An index's CI runs ``scripts/check_index.py <index> [--base <rev>]``: every pinn
 still be what its tag points at, and with ``--base`` (a pull request's base) an entry that already
 existed there must be unchanged: a published version is never rewritten, a new version is added.
 With ``--platform <indexes.toml>`` (a paperboat release's), a declared ``[signing]`` key must be the
-one that release records.
+one that release records. Every example add-on must say its ``description`` and ``app``, and its pinned
+commit must have an ``example.toml`` at its top whose ``app`` is that app (pb#296).
 
-``package search <text>`` lists the newest version of every package whose name, label, description or
-``provides`` has the text; with no text, every package. ``--json`` gives each its label, licence,
-publisher, dependencies, add-ons (kind, name, ``provides``) and whether its index is signed: what the
+``package search <text>`` lists the newest version of every package whose name, label, description,
+add-on names and descriptions, or ``provides`` has the text; with no text, every package. ``--json`` gives each its label, licence,
+publisher, dependencies, add-ons (kind, name, ``provides``, ``description``, ``app``) and whether its index is signed: what the
 Launcher's Available tab lists. ``package provides <kind> <symbol>`` lists the packages with an add-on of
 that kind providing it (the block ``kalman``, the module ``JulixOptim``), the newest version that
 does. ``package search julia <name>`` is still Julia's General registry.
