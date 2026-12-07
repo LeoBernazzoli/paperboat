@@ -1533,6 +1533,90 @@ int runtime_pull(Args& a) {
   return 0;
 }
 
+// A C++ station's module (pb#300): station.wasm and station.wasm.json, built from the station's sources as they are in
+// an exec lease of the build image (runtimes/wasm-build): a copy of main.cpp and domain/ read-only, the output folder
+// its work, no network, and no other host folder (its [mounts] only).
+// Container only: with no podman or docker it refuses, saying so (the owner, 2026-12-06: never a .pst without one).
+constexpr const char* kBuildRuntime = "wasm-build";
+std::string tail_of(const std::string& out);
+
+int module_build(Args& a) {
+  const fs::path station = fs::absolute(need_arg(a, "station folder")).lexically_normal();
+  if (!fs::is_directory(station)) throw Failure("no folder " + station.string(), 2);
+  if (!fs::is_regular_file(station / "main.cpp"))
+    throw Failure(station.string() + " has no main.cpp: only a C++ station has a module to build", 2);
+  const fs::path out = fs::absolute(a.has("--to") ? fs::path(a.get("--to")) : station / "build-wasm").lexically_normal();
+  ControlClient& c = daemon(a);
+  const json listed = c.call("runtimes.list");
+  const json* rt = nullptr;
+  for (const auto& r : listed["runtimes"])
+    if (r["name"] == kBuildRuntime) rt = &r;
+  if (!rt) throw Failure("this Paperboat has no build image (" + std::string(kBuildRuntime) + "), so it can't build a station's module yet");
+  std::set<std::string> available;  // the backends this daemon has and can use now
+  for (const auto& b : listed["backends"])
+    if (b.value("available", false)) available.insert(b["name"].get<std::string>());
+  bool container = false;
+  for (const auto& [b, s] : (*rt)["backends"].items())
+    if (b != "native" && available.contains(b) && s["usable"].get<bool>()) container = true;
+  const std::string no_container = "a station's module is built in Paperboat's build image, which needs podman or docker, and neither "
+                                   "is here: install podman (podman.io), then try again";
+  if (!container) throw Failure(no_container);
+  // The lease builds a copy of what the module is made of, main.cpp and domain/ (what the sources hash reads; never
+  // build-wasm/), in Paperboat's own folder: a station in a FUSE-mounted cloud folder would lose podman's keep-id and
+  // build as root. It writes into a folder of its own beside it (a read-only project's work folder can't be inside
+  // it, and the default out, build-wasm/, is), then the two files move to out.
+  std::error_code ec;
+  const fs::path root = paths::home() / "tmp" / ("module-" + std::to_string(::getpid()));
+  const fs::path sources = root / "station", work = root / "out";
+  fs::remove_all(root, ec);
+  fs::create_directories(work, ec);
+  if (ec) throw Failure("can't make " + work.string() + ": " + ec.message());
+  struct Gone {
+    fs::path p;
+    ~Gone() { std::error_code e; fs::remove_all(p, e); }
+  } gone{root};
+  fs::create_directories(sources, ec);
+  if (!ec) fs::copy_file(station / "main.cpp", sources / "main.cpp", ec);
+  if (!ec && fs::is_directory(station / "domain")) fs::copy(station / "domain", sources / "domain", fs::copy_options::recursive, ec);
+  if (ec) throw Failure("can't copy the station's sources to " + sources.string() + ": " + ec.message());
+  if (!a.json_out) std::cerr << "building " << station.filename().string() << "'s module in the build image…\n";
+  json args = {{"runtime", kBuildRuntime}, {"command", json::array({"sh", "/opt/pb/build-module.sh"})}, {"project", sources.string()},
+               {"readonly", true}, {"work", work.string()}};
+  if (a.has("--backend")) args["backend"] = a.get("--backend");
+  int code = -1;
+  std::string log;
+  try {
+    std::tie(code, log) = run_in(a, args);
+  } catch (const std::runtime_error& e) {  // the daemon's own order of backends (PAPERBOAT_BACKENDS) has none that can
+    if (std::string_view(e.what()).find("no backend can run") != std::string_view::npos) throw Failure(no_container + "\n(" + e.what() + ")");
+    throw;
+  }
+  if (code != 0) throw Failure("the module didn't build (exit " + std::to_string(code) + "):\n" + tail_of(log));
+  json about;
+  try {
+    std::ifstream in(work / "station.wasm.json");
+    about = json::parse(in);
+  } catch (const std::exception& e) {
+    throw Failure(std::string("the build image wrote no readable station.wasm.json: ") + e.what());
+  }
+  if (!fs::is_regular_file(work / "station.wasm")) throw Failure("the build image wrote no station.wasm");
+  fs::create_directories(out, ec);
+  if (ec) throw Failure("can't make " + out.string() + ": " + ec.message());
+  for (const char* f : {"station.wasm", "station.wasm.json"}) {
+    fs::copy_file(work / f, out / f, fs::copy_options::overwrite_existing, ec);
+    if (ec) throw Failure("can't write " + (out / f).string() + ": " + ec.message());
+  }
+  const fs::path module = out / "station.wasm";
+  const std::string sha = update::sha256_file(module);
+  if (a.json_out)
+    return print_json({{"module", module.string()}, {"sha256", sha}, {"abi", about.value("abi", 0)},
+                       {"build_image", about.value("build_image", "")}, {"sources", about.value("sources", "")}}),
+           0;
+  std::cout << module.string() << "\n";
+  std::cerr << "sha256 " << sha << " · ABI " << about.value("abi", 0) << " · " << about.value("build_image", "") << "\n";
+  return 0;
+}
+
 int runtime_ps(Args& a) {
   const json r = daemon(a).call("ps");
   if (a.json_out) return print_json(r), 0;
@@ -5481,7 +5565,7 @@ const std::map<std::string, Handler>& handlers() {
       {"app.uninstall", app_uninstall}, {"app.stop", app_stop}, {"session.list", session_list}, {"session.logs", session_logs},
       {"session.restart", session_restart}, {"session.stop", session_stop}, {"toolkit.list", toolkit_list}, {"toolkit.info", toolkit_info},
       {"example.list", example_list}, {"example.open", example_open}, {"example.copy", example_copy},
-      {"runtime.list", runtime_list}, {"runtime.pull", runtime_pull}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats},
+      {"runtime.list", runtime_list}, {"module.build", module_build}, {"runtime.pull", runtime_pull}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats},
       {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune},
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},

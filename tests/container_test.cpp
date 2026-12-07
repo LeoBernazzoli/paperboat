@@ -13,6 +13,7 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <regex>
 #include <sstream>
 #include <thread>
 
@@ -574,4 +575,136 @@ TEST_CASE("a subscriber that stops reading holds up no one", "[podman]") {
   CHECK_NOTHROW(other->call("ps"));  // the lock is free while events go out
   busy.join();
   CHECK(answered);  // and the stalled subscriber was dropped, so the acquire got its answer
+}
+
+// paperboat module build (pb#300): an exec lease of the build runtime with a copy of the station's sources read-only and
+// a work folder of its own, nothing else of the host's ([mounts] only); the module and its station.wasm.json land in
+// build-wasm/. Here the build runtime is a stand-in: the python image with a build-module.sh in /opt/pb (the real one is
+// wasm-build's image), which copies main.cpp as the "module" once it has checked what it was given.
+namespace {
+const char* kStandInBuild =
+    "set -eu\n"
+    "[ \"$(id -u)\" != 0 ] || { echo 'built as root' >&2; exit 4; }\n"
+    "[ \"$(ls -A /work/project | tr '\\n' ' ')\" = 'domain main.cpp ' ] || { echo \"the project holds $(ls -A /work/project)\" >&2; exit 5; }\n"
+    "[ -f /work/project/domain/model.hpp ]\n"
+    "if touch /work/project/written 2>/dev/null; then echo 'the project is writable' >&2; exit 3; fi\n"
+    "for d in /work/deps /work/user /run/pb/control.sock; do [ ! -e \"$d\" ] || { echo \"$d is mounted\" >&2; exit 6; }; done\n"
+    "cp /work/project/main.cpp /work/out/station.wasm\n"
+    "printf '{\"abi\": 1, \"build_image\": \"stand-in\", \"sources\": \"s\"}\\n' > /work/out/station.wasm.json\n";
+
+// The stand-in image, built once from the python runtime's: build-module.sh in it, as wasm-build's own. Its ref and
+// the digest it is pinned by.
+std::pair<std::string, std::string> stand_in_image() {
+  static const std::pair<std::string, std::string> ref = [] {
+    const std::string tag = "localhost/pb-test-wasm-build:1";
+    const fs::path ctx = fs::temp_directory_path() / ("pb-ct-image-" + std::to_string(::getpid()));
+    fs::create_directories(ctx);
+    const Manifest py = load_manifest(fs::path(PAPERBOAT_RUNTIMES_DIR) / "python" / "runtime.toml");
+    std::ofstream(ctx / "build-module.sh") << kStandInBuild;
+    std::ofstream(ctx / "Containerfile") << "FROM " << py.image() << "\nCOPY build-module.sh /opt/pb/build-module.sh\n";
+    const auto r = ProcessRunner::run_sync({"podman", "build", "-q", "-t", tag, ctx.string()}, {}, {}, 600s);
+    fs::remove_all(ctx);
+    INFO(r.stderr_text);
+    REQUIRE(r.ok());
+    const auto digest = ProcessRunner::run_sync({"podman", "image", "inspect", "--format", "{{.Digest}}", tag}, {}, {}, 60s);
+    REQUIRE(digest.ok());
+    return std::pair{tag, digest.stdout_text.substr(0, digest.stdout_text.find_last_not_of(" \n") + 1)};
+  }();
+  return ref;
+}
+
+fs::path fake_build_runtime(const fs::path& extra, const std::pair<std::string, std::string>& image) {
+  const fs::path dir = extra / "wasm-build";
+  fs::create_directories(dir / "lib");
+  std::ofstream toml(dir / "runtime.toml");
+  toml << "name = \"wasm-build\"\nversion = \"0.0.1\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+       << "[image]\nref = \"" << image.first << "\"\ndigest = \"" << image.second << "\"\n[mounts]\nonly = [\"project\", \"work\"]\n";
+  // the installation's copy, never mounted: the image's own build runs
+  std::ofstream(dir / "lib" / "build-module.sh") << "echo 'the installation copy ran' >&2; exit 7\n";
+  return dir;
+}
+
+ProcessResult module_build(const Daemon& d, const std::vector<std::string>& args) {
+  std::vector<std::string> argv = {std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "module", "build"};
+  argv.insert(argv.end(), args.begin(), args.end());
+  return ProcessRunner::run_sync(argv, {}, {{"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()}, {"PAPERBOAT_HOME", (d.root / "home").string()}},
+                                 300s);
+}
+
+fs::path a_station(const Daemon& d) {
+  const fs::path station = d.root / "station";
+  fs::create_directories(station / "domain");
+  fs::create_directories(station / "build-wasm" / "cmake");
+  std::ofstream(station / "main.cpp") << "int main() { return 0; }\n";
+  std::ofstream(station / "domain" / "model.hpp") << "#pragma once\n";
+  std::ofstream(station / "notes.txt") << "not a source\n";
+  std::ofstream(station / "build-wasm" / "cmake" / "old.txt") << "an earlier build\n";
+  return station;
+}
+}  // namespace
+
+TEST_CASE("module build: no podman or docker, no module: it says to install podman", "[podman]") {
+  Daemon d;
+  d.env = {{"PAPERBOAT_BACKENDS", "native"}};
+  fake_build_runtime(d.extra, {"localhost/pb-test-wasm-build:1", "sha256:" + std::string(64, '0')});  // an image, but only the native backend, with no recipe for it
+  d.start();
+  const fs::path station = d.root / "station";
+  fs::create_directories(station);
+  std::ofstream(station / "main.cpp") << "int main() {}\n";
+  const auto r = module_build(d, {station.string()});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("needs podman or docker"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("install podman"));
+  CHECK_FALSE(fs::exists(station / "build-wasm"));
+}
+
+TEST_CASE("module build's lease: the project read-only and the work folder, no other host folder", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  fake_build_runtime(d.extra, stand_in_image());
+  d.start();
+  const fs::path project = d.root / "sources", work = d.root / "work";
+  fs::create_directories(project);
+  fs::create_directories(work);
+  auto c = d.client();
+  const json l = c->call("acquire", {{"runtime", "wasm-build"}, {"mode", "exec"}, {"project", project.string()}, {"readonly", true},
+                                     {"work", work.string()}, {"command", {"sleep", "30"}}, {"owner", "test"}});
+  json listed;
+  for (const auto& x : c->call("ps"))
+    if (x["id"] == l["id"]) listed = x;
+  c->call("release", {{"lease", l["id"]}});
+  INFO(listed.dump());
+  std::vector<std::string> mounts;
+  const auto& iso = listed["isolation"];
+  for (size_t i = 0; i + 1 < iso.size(); ++i)
+    if (iso[i] == "-v") mounts.push_back(iso[i + 1].get<std::string>());
+  REQUIRE(mounts.size() == 2);
+  CHECK(mounts[0].starts_with(project.string() + ":/work/project:ro"));
+  CHECK(mounts[1].starts_with(work.string() + ":/work/out:rw"));
+}
+
+TEST_CASE("module build: a copy of the sources read-only, as the user; the module and its record in build-wasm/", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  fake_build_runtime(d.extra, stand_in_image());
+  d.start();
+  const fs::path station = a_station(d);
+  const auto r = module_build(d, {station.string(), "--json"});
+  INFO(r.stderr_text << d.log());
+  REQUIRE(r.exit_code == 0);
+  const json out = json::parse(r.stdout_text);
+  CHECK(out["module"] == (station / "build-wasm" / "station.wasm").string());
+  CHECK(out["abi"] == 1);
+  CHECK(out["build_image"] == "stand-in");
+  CHECK(std::regex_match(out["sha256"].get<std::string>(), std::regex("[0-9a-f]{64}")));
+  std::ifstream m(station / "build-wasm" / "station.wasm");
+  CHECK(std::string(std::istreambuf_iterator<char>(m), {}) == "int main() { return 0; }\n");
+  CHECK(fs::is_regular_file(station / "build-wasm" / "cmake" / "old.txt"));  // the rest of build-wasm/ as it was
+  CHECK_FALSE(fs::exists(station / "written"));
+  const auto to = module_build(d, {station.string(), "--to", (d.root / "elsewhere").string()});
+  CHECK(to.exit_code == 0);
+  CHECK(fs::is_regular_file(d.root / "elsewhere" / "station.wasm"));
+  CHECK(fs::is_regular_file(d.root / "elsewhere" / "station.wasm.json"));
+  // the copy and the work folder are gone
+  CHECK((!fs::exists(d.root / "home" / "tmp") || fs::is_empty(d.root / "home" / "tmp")));
 }
