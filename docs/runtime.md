@@ -216,3 +216,82 @@ it was when `shm` came (0 in a new file; a call may follow `shm`'s reply at once
 spin, then `FUTEX_WAIT` on the shared word), calls the method with a `Vector{Float64}` / `list[float]`
 and answers in the reply slot the same way. `seq = 0xFFFFFFFF` closes the channel. Little-endian,
 x86-64 and arm64. Measured: ~7 µs a call across a container with futex wake, ~1 µs spinning (RFC §3).
+
+## The precompile cache: station modules
+
+A C++ station runs as a WebAssembly module (`station.wasm`, built by `paperboat module build`, pb#300) in
+Wasmtime. Compiling a module to machine code takes up to a second (the whole toolkit is 9.3 MB); loading code compiled
+before takes milliseconds. So each machine keeps what it compiled, in one cache that Paperboat's station host
+(`paperboat::module_host`, `include/paperboat/module_cache_wasmtime.hpp`) and JulixBase's Wasmtime (`wasmtime_jll`)
+both read and write:
+
+```text
+<PAPERBOAT_HOME>/cache/modules/<wasmtime version>/<cpu>/<sha256>.cwasm
+```
+
+- `<PAPERBOAT_HOME>`: `$PAPERBOAT_HOME`, else `$XDG_DATA_HOME/paperboat`, else `~/.local/share/paperboat`
+  (Windows `%LOCALAPPDATA%\paperboat`).
+- `<wasmtime version>`: the embedding's Wasmtime, as it names itself (`48.0.11`): another version's code never loads.
+- `<cpu>`: `<arch>-<16 hex>`. `arch` is `x86_64` or `aarch64`. The hex is the first 16 of the SHA-256 of what the
+  CPU offers, as text: on Linux the `flags` (x86) or `Features` (arm64) line of the first processor in
+  `/proc/cpuinfo`; on macOS and Windows the CPU's name (`machdep.cpu.brand_string`, `ProcessorNameString`: Julia's
+  `Sys.cpu_info()[1].model`). Its words are sorted, each kept once and joined with one space:
+  `fpu sse2 avx2` → `x86_64-bf17f8520e471888`. In Julia:
+  `bytes2hex(sha256(join(sort(unique(split(text))), " ")))[1:16]`.
+- `<sha256>`: the module's bytes, lowercase hex: a rebuilt module is a new file.
+- `.cwasm`: a header, then what Wasmtime's `Module::serialize` writes (`wasmtime_module_serialize`, with the default
+  engine config), the payload.
+
+**The header ties the file to its name.** Wasmtime checks a `.cwasm` only against its own version, config and CPU,
+never against the module it was compiled from, and its `deserialize` is unsafe on bytes it didn't write: a `.cwasm`
+of module A under B's name (a file copied or renamed, a copied home) would run A's code as B, and a torn or corrupt
+file would go to `deserialize` as it is. So every `.cwasm` starts with these ASCII lines, each ending in `\n`, the last one empty:
+
+```text
+paperboat-cwasm 1
+wasmtime <wasmtime version>
+cpu <cpu>
+module <sha256 of the module>
+payload <sha256 of the payload>
+bytes <the payload's size in bytes, decimal>
+
+```
+
+The payload follows the empty line. A reader computes the key from the module's bytes, then checks the header byte
+for byte against the one it would write for that key and the payload that follows: the size first (a torn file stops
+there), then the payload's sha256 (a flipped bit). Only then does it hand the payload to `Module::deserialize`
+(`wasmtime_module_deserialize`); any mismatch is treated as a refused file: compiled again and replaced. In Julia,
+for the payload `p`: `"paperboat-cwasm 1\nwasmtime $v\ncpu $cpu\nmodule $m\npayload $(bytes2hex(sha256(p)))\nbytes $(length(p))\n\n"`.
+Both hashes are checked: the module's is computed for the key anyway, and the payload's costs about 5 ms a MB
+(SHA-256 at about 200 MB/s, `src/lib/sha256.cpp` at `-O2`: 48 ms for 9.3 MB), against the second a compile takes; the
+header fields alone would stop the wrong-name case but not a corrupt payload.
+
+**The cache trusts its writers.** The header stops a file under another module's name, a torn or flipped file, and
+another Wasmtime's or CPU's. It cannot stop a writer that puts a valid header around the wrong code (a writer's bug
+that compiles A and keys it as B, or a file made by hand): every field comes from the key or from the payload, and
+only a compile ties the code to its module, so no check of the file can tell. The writers are the user's own programs
+(Paperboat's station host, JulixBase), running as the user, who could as well change the station's own files: the
+cache is as trusted as they are, and no more. So a reader loads a `.cwasm` only when it and every folder from
+`cache/modules` down to it are owned by the user, are not symlinks, and are writable by no one else (on Linux and
+macOS; on Windows `%LOCALAPPDATA%` is the user's own). Anything else is a miss: the module is compiled, and the store
+makes the folders `0700` again, or fails and the module runs uncached. (`module_host_test` pins the limit down: a
+valid header around another module's code loads.)
+
+The `<cpu>` part keeps a `.cwasm` for each machine when two share a home, so they don't recompile over each other.
+Wasmtime still checks each payload against its own version, config and CPU when it loads it; when it refuses one, the
+host compiles the module again and replaces the file. Rules for every writer:
+
+- Write the header and payload to a new temp file in the same folder (`.<name>.cwasm.tmp-<random>`, opened with
+  `O_CREAT | O_EXCL`, mode `0600`), `fsync` it, then rename it over the `.cwasm`. Never write a `.cwasm` in place: a
+  reader would see half of it, and a crash before the `fsync` could leave a torn file under the final name.
+- Folders `0700`, files `0600`. What is in them runs as machine code, so the cache is its user's alone: a reader
+  refuses a `.cwasm` that isn't (above).
+- Key a `.cwasm` by the bytes it was compiled from, in the same step: the header can't catch a writer that doesn't.
+- Mark a `.cwasm` used when it loads by setting its modification time to now. A cache that can't be written still
+  runs: the module is compiled each time instead.
+
+`paperboat runtime prune` removes `.cwasm` files unused for 30 days, whatever their Wasmtime version (JulixBase's
+may differ from Paperboat's), along with temp files a writer left a day ago and the folders this leaves empty.
+`--json` lists them in `modules: [{path, bytes}]`. A host that keeps one module loaded for more than 30 days loses only
+the cache file: its code is in its own memory, copied there by `deserialize`, and the next host to load the module
+compiles it again.
