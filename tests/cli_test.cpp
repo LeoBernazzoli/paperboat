@@ -1153,7 +1153,7 @@ json addons(const std::string& kind = "") {
 
 }  // namespace
 
-TEST_CASE("addon kinds: every declared kind, who handles it and its scope", "[cli][addon]") {
+TEST_CASE("addon kinds: every declared kind, who handles it, its scope and the files make turns into it", "[cli][addon]") {
   handler_app("demo-kit");
   const auto j = json::parse(cli({"addon", "kinds", "--json"}).stdout_text);
   const auto find = [&](const std::string& k) {
@@ -1168,7 +1168,15 @@ TEST_CASE("addon kinds: every declared kind, who handles it and its scope", "[cl
   CHECK(find("demo-kit")["by"] == "app demo");
   CHECK(find("demo-kit")["label"] == "Demo kits");
   CHECK(find("demo-kit")["scope"] == "user");
+  CHECK(find("demo-kit")["make"] == json::array());  // it declares none: package make turns no file into one
   CHECK_THAT(cli({"addon", "kinds"}).stdout_text, ContainsSubstring("Demo kits"));
+  // the endings `package make` turns into each kind (an app's make =, a runtime's): an app's Make a package… lists the
+  // files that something takes from them (malachite#204)
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\", \".kit.toml\"]\n";
+  const auto again = json::parse(cli({"addon", "kinds", "--json"}).stdout_text);
+  const auto kit = std::ranges::find_if(again, [](const json& x) { return x["kind"] == "demo-kit"; });
+  REQUIRE(kit != again.end());
+  CHECK((*kit)["make"] == json::array({".kit", ".kit.toml"}));
   remove_app("demo");
 }
 
