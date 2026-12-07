@@ -49,6 +49,10 @@ const appPages = new Set<number>(); // webContents ids of the apps' windows
 const isLocal = (url: string) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url);
 // what leaves for the browser or mail client: never file:, smb: or a custom handler a page (or sites.json) names
 const external = (url: string) => /^(https?|mailto):/i.test(url) && void shell.openExternal(url);
+// The e2e on a desktop someone is using (PAPERBOAT_E2E_BACKGROUND=1, scripts/macos-test.sh): no Dock icon, and windows
+// that show without taking the focus, see-through and letting the mouse through. Never set otherwise.
+const background = process.env.PAPERBOAT_E2E_BACKGROUND === '1';
+if (background && process.platform === 'darwin') void app.whenReady().then(() => app.setActivationPolicy('accessory'));
 const fileOf = (url: string) => {
   try {
     return url.startsWith('file:') ? fileURLToPath(url) : '';
@@ -192,6 +196,7 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
     // no system title bar: the page's bar is it (the kit's WindowKeys); macOS keeps its lights, inside the bar
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 16, y: 22}} : {}),
+    ...(background ? {show: false} : {}),
     webPreferences: {
       preload: join(__dirname, opts.app ? 'app-preload.cjs' : 'preload.cjs'),
       contextIsolation: true,
@@ -201,6 +206,7 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
     },
   });
   if (entry) desktop === undefined ? delete process.env.CHROME_DESKTOP : (process.env.CHROME_DESKTOP = desktop);
+  if (background) w.setOpacity(0), w.setIgnoreMouseEvents(true), w.showInactive();
   const tell = () => !w.webContents.isDestroyed() && w.webContents.send('win:maximized', w.isMaximized());
   w.on('maximize', tell);
   w.on('unmaximize', tell);
@@ -558,7 +564,7 @@ else {
     if (!w) return void launcherWindow(to);
     if (to) w.webContents.send('launcher:goto', to);
     w.isMinimized() && w.restore();
-    w.focus();
+    background ? w.showInactive() : w.focus();
   });
   app.whenReady().then(() => {
     // Screenshot and annotate (the kit's, Alt S): a page's getDisplayMedia shares its own window, without a picker;
