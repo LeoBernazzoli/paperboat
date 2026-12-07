@@ -14,6 +14,13 @@ include(GNUInstallDirs)
 
 option(PAPERBOAT_BUILD_TESTS "Build the Catch2 tests" ${PROJECT_IS_TOP_LEVEL})
 
+# paperboat-station (pb#301) builds against Simplicial's native SDK, static (PAPERBOAT_SIMPLICIAL_SDK, its install
+# prefix), with Wasmtime's C API (PAPERBOAT_WASMTIME). The SDK's prefix comes first, so this build takes its nlohmann_json.
+set(PAPERBOAT_SIMPLICIAL_SDK "" CACHE PATH "Simplicial's SDK, native and static (its install prefix): builds paperboat-station")
+if(PAPERBOAT_SIMPLICIAL_SDK)
+  list(PREPEND CMAKE_PREFIX_PATH ${PAPERBOAT_SIMPLICIAL_SDK})
+endif()
+
 include(FetchContent)
 # The system's first (json-devel, nlohmann-json3-dev, brew's nlohmann-json); else the release, from three URLs:
 # ExternalProject tries each in turn, so a failed download (GitHub's asset store answering 618, pb#218) is tried again.
@@ -89,6 +96,26 @@ if(PAPERBOAT_WASMTIME)
   endif()
 endif()
 
+# The station host (pb#301): a station's Station page and headless runs, every number from its module (station ABI 2)
+if(PAPERBOAT_SIMPLICIAL_SDK)
+  if(NOT PAPERBOAT_WASMTIME)
+    message(FATAL_ERROR "paperboat-station needs PAPERBOAT_WASMTIME (scripts/wasmtime.sh) as well as PAPERBOAT_SIMPLICIAL_SDK")
+  endif()
+  set(PAPERBOAT_NO_INSTALLED_TOOLKITS ON)  # this machine's toolkits never go into the host
+  find_package(Paperboat 0.2 CONFIG REQUIRED)
+  add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
+  target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)
+  install(TARGETS paperboat-station RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
+  # What it links in, with their licences beside it: Wasmtime (Apache-2.0 WITH LLVM-exception), and Simplicial's SDK
+  # (GPL-3.0-only) with its own (SUNDIALS, Boost.Math, pocketfft, IXWebSocket; scripts/station_host_sdk.sh)
+  # share/licenses, not share/doc: container images install no docs (Fedora's dnf tsflags=nodocs, Ubuntu's dpkg
+  # path-exclude), and rpm flags every file under share/doc as one
+  set(PAPERBOAT_STATION_DOCDIR ${CMAKE_INSTALL_DATADIR}/licenses/paperboat-station)
+  install(FILES ${PAPERBOAT_WASMTIME}/LICENSE DESTINATION ${PAPERBOAT_STATION_DOCDIR}/wasmtime COMPONENT cli)
+  install(DIRECTORY ${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_DATADIR}/doc/paperboat/ DESTINATION ${PAPERBOAT_STATION_DOCDIR}/simplicial
+          COMPONENT cli)
+endif()
+
 add_executable(paperboatd src/daemon/main.cpp)
 target_compile_definitions(paperboatd PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
 target_link_libraries(paperboatd PRIVATE paperboat::runtime paperboat_warnings)
@@ -143,7 +170,7 @@ configure_file(LICENSE ${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt COPYONLY)  # prod
 set(CPACK_RESOURCE_FILE_LICENSE ${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt)
 set(CPACK_COMPONENTS_ALL cli devel)
 set(CPACK_COMPONENT_CLI_DISPLAY_NAME "Paperboat CLI")
-set(CPACK_COMPONENT_CLI_DESCRIPTION "paperboat and paperboatd, the runtimes and the registries")
+set(CPACK_COMPONENT_CLI_DESCRIPTION "paperboat and paperboatd, the runtimes and the registries, and paperboat-station (Simplicial's station host)")
 set(CPACK_COMPONENT_CLI_DEPENDS devel)
 set(CPACK_COMPONENT_DEVEL_DISPLAY_NAME "Paperboat development files")
 set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, library and CMake package for paperboat::runtime")

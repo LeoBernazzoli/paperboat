@@ -271,7 +271,7 @@ it reads canonical (`paperboat/system.h`'s NaN rule), which is why canonicalisat
 float code). An engine with another config can't load this one's `.cwasm` (Wasmtime refuses it) and recompiles over
 it. Each instance's store is held to **1 GiB of linear memory** and one instance (`module_cache::limit()`,
 `wasmtime_store_limiter`): past it `memory.grow` fails, as it does in a module out of memory, and the station's run
-fails with its own message.
+fails; paperboat-station says so in the run (below).
 
 **The header ties the file to its name.** Wasmtime checks a `.cwasm` only against its own version, config and CPU,
 never against the module it was compiled from, and its `deserialize` is unsafe on bytes it didn't write: a `.cwasm`
@@ -327,3 +327,47 @@ may differ from Paperboat's), along with temp files a writer left a day ago and 
 missing `.cwasm` is a miss, and the module is compiled again the next time it loads. A host that keeps one module loaded for more than 30 days loses only
 the cache file: its code is in its own memory, copied there by `deserialize`, and the next host to load the module
 compiles it again.
+
+## The station host: paperboat-station
+
+`paperboat-station` (pb#301) serves a station's Station page and runs it headless from its module, as the station's
+own program does from its native build: Simplicial starts it for a station with a module.
+
+```text
+paperboat-station --module <station.wasm> --descriptor <descriptor.toml> [--port N] [--run] [--duration S] [--psf <flow file>] [--var name=value] [--catalog]
+```
+
+- **The station's own command line.** After `--module` and `--descriptor`, the options and `PAPERBOAT_RUN`
+  (station.toml's `[run]`) are a station program's, read by Simplicial's `core::main`, and so is `station.restart`.
+- **Every number from the module.** The host links Simplicial's SDK for the protocol only (`core::Session`, `serve`):
+  each answer that computes (the scene, the variables' values, analyses, a flow file's start, a run) is a call of
+  station ABI 2 (`paperboat/system.h`, `pb_page_*`) into the module, which gives a run's messages, samples and polls
+  back through `paperboat_host.emit`, `.records` and `.poll`. The host writes samples as the protocol's `signal`
+  messages, and gives the run the keys held down, changed variables and speed at each poll.
+- **Its instances.** Each connection's page has two instances of the module, each in a store of its own held to the
+  station's limits: one for the page's calls (the socket's thread), one for its runs (the run's thread). The module is
+  compiled once through the precompile cache with the station engine (above).
+- **What WASI gives a module, exactly** (preview 1, Wasmtime's): the clocks (`clock_time_get`, `clock_res_get`, and
+  `poll_oneoff` on a clock, which is how a paced run sleeps), `random_get` (the host's random bytes; Wasmtime's WASI
+  always has it), and stderr, which goes to the host's stderr. Nothing else: no preopened folders (so no files), no
+  environment variables, no arguments, no stdin or stdout, no sockets.
+- **NaNs leave canonical.** Every number a run records (a number, each component of a vector) reaches the session as
+  the canonical quiet NaN (`0x7ff8000000000000`) when it is a NaN, whatever bits the module's arithmetic gave it, so
+  two CPUs record the same bits. JSON writes a NaN as `null` anyway.
+- **No epoch interruption.** A run stops at its next `paperboat_host.poll` (every step, and while it waits to keep real
+  time). A module that never returns to a poll (a block that loops forever) can't be stopped from the page: only ending
+  `paperboat-station` stops it. The host sets no fuel or epoch deadline, so nothing slows a module down to check.
+- **When a station can't run, the run says why.** A run that outgrows the 1 GiB fails with *the station ran out of
+  memory: a station may use 1 GiB*; a module that traps fails with what stopped it, and the next run starts in a fresh
+  instance. A module the station engine refuses (relaxed SIMD, threads), one for station ABI 1 (*build it again:
+  paperboat module build*), or a station that doesn't open still gets a page: every run fails with the reason. The
+  reason is the run's error log and `run.finished`'s `error`, which the Station page shows where a failed run shows.
+- **Built against Simplicial's SDK at a pin.** `scripts/station_host_sdk.sh` builds Simplicial's native SDK, static,
+  at `SIMPLICIAL_COMMIT`; `-DPAPERBOAT_SIMPLICIAL_SDK=<it>` with `-DPAPERBOAT_WASMTIME` builds the host
+  (`paperboat-station`) and its tests (`paperboat_station_host_tests`: Simplicial's test station live and headless,
+  `tests/station-host/hungry` past its memory, `tests/station-host/nan`'s payload NaNs canonical in the Records sink,
+  a refused module, an ABI 1 module). CI runs them on Linux and macOS.
+- **Shipped beside `paperboat`.** The cli package (deb, rpm, the macOS pkg) installs `paperboat-station` in the same
+  `bin` as `paperboat` and `paperboatd`, and what it links in with their licences under
+  `share/licenses/paperboat-station`: Wasmtime (Apache-2.0 WITH LLVM-exception) and Simplicial's SDK (GPL-3.0-only) with
+  SUNDIALS, Boost.Math, pocketfft and IXWebSocket. It needs nothing but the C and C++ runtimes.
