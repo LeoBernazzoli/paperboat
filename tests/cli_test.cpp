@@ -2487,6 +2487,130 @@ TEST_CASE("package update from a folder: the newer version replaces the installe
   remove_app("demo");
 }
 
+// ── examples in packages (pb#296): the platform's `example` kind ──
+
+namespace {
+// <package folder>/examples/<name>: an example folder, with what a run leaves (build/, __pycache__/) beside it
+void example_in(const fs::path& dir, const std::string& name, const std::string& text) {
+  const fs::path x = dir / "examples" / name;
+  fs::create_directories(x / "build");
+  fs::create_directories(x / "__pycache__");
+  std::ofstream(x / "example.toml") << "kind = \"flow\"\napp = \"simplicial\"\nname = \"" << text << "\"\n";
+  std::ofstream(x / "build" / "out.bin") << "built\n";
+  std::ofstream(x / "__pycache__" / "x.pyc") << "cached\n";
+}
+std::string example_addon(const std::string& name) {
+  return "[[addon]]\nkind = \"example\"\nname = \"" + name + "\"\nsource = { path = \"examples/" + name + "\" }\n";
+}
+bool writable(const fs::path& p) { return (fs::status(p).permissions() & fs::perms::owner_write) != fs::perms::none; }
+}  // namespace
+
+TEST_CASE("example add-ons: by id, read-only in examples/<package>/<example>; update and remove follow the package", "[cli][package-install][examples]") {
+  const fs::path dir = package_folder("optim", example_addon("lqr-cart"));
+  example_in(dir, "lqr-cart", "LQR cart");
+  std::ofstream(dir / "examples" / "lqr-cart" / "old.txt") << "only in 1.0.0\n";
+  const fs::path at = kHome / "examples" / "optim" / "lqr-cart";
+  fs::remove_all(kHome / "examples");
+  auto r = cli({"package", "install", "--from", dir.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  REQUIRE(fs::is_regular_file(at / "example.toml"));
+  CHECK_FALSE(fs::exists(at / "build"));  // what a run leaves stays behind
+  CHECK_FALSE(fs::exists(at / "__pycache__"));
+  CHECK_FALSE(writable(at / "example.toml"));  // read-only on disk, as every example opens
+  CHECK_FALSE(writable(at));
+  const json rec = record("optim/lqr-cart");  // recorded by its id
+  REQUIRE(rec.is_object());
+  CHECK(rec["kind"] == "example");
+  CHECK(rec["owner"] == "optim");
+  CHECK(cli({"package", "doctor"}).ok());  // the record and the folder agree
+
+  // another package's example of the same name is its own, never shared
+  const fs::path other = package_folder("optim2", example_addon("lqr-cart"));
+  example_in(other, "lqr-cart", "Another cart");
+  REQUIRE(cli({"package", "install", "--from", other.string()}).ok());
+  CHECK(record("optim2/lqr-cart")["owner"] == "optim2");
+  CHECK(record("optim/lqr-cart")["owner"] == "optim");
+  REQUIRE(cli({"package", "remove", "optim2"}).ok());
+  CHECK_FALSE(fs::exists(kHome / "examples" / "optim2"));
+  CHECK(fs::exists(at / "example.toml"));
+
+  // an update replaces the folder whole: a file the new version dropped is gone
+  example_in(dir, "lqr-cart", "LQR cart, new");
+  fs::remove(dir / "examples" / "lqr-cart" / "old.txt");
+  set_version(dir, "optim", "1.1.0", example_addon("lqr-cart"));
+  r = cli({"package", "update", "optim"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(at / "example.toml"), ContainsSubstring("LQR cart, new"));
+  CHECK_FALSE(fs::exists(at / "old.txt"));
+  CHECK_FALSE(writable(at / "example.toml"));
+
+  // a folder gone from under its record: doctor says so
+  fs::permissions(at, fs::perms::owner_write, fs::perm_options::add);
+  fs::permissions(at / "example.toml", fs::perms::owner_write, fs::perm_options::add);
+  fs::remove(at / "example.toml");
+  r = cli({"package", "doctor", "--json"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("optim/lqr-cart"));
+  REQUIRE(cli({"package", "remove", "optim"}).ok());
+  CHECK_FALSE(fs::exists(kHome / "examples" / "optim"));
+  fs::remove_all(kHome / "examples");  // the other example tests start without it
+}
+
+TEST_CASE("example add-ons: a failing install leaves no folder and no record (review of #398)", "[cli][package-install][examples]") {
+  fs::remove_all(kHome / "examples");
+  // a later add-on fails: the package's example, already in, goes again with the rest of the transaction
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("optim-breaks", example_addon("lqr-cart") +
+                                                      "[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
+  example_in(dir, "lqr-cart", "LQR cart");
+  auto r = cli({"package", "install", "--from", dir.string()});
+  CHECK_FALSE(r.ok());
+  CHECK_FALSE(fs::exists(kHome / "examples" / "optim-breaks"));
+  CHECK(record("optim-breaks/lqr-cart").is_null());
+  CHECK(packages_installed().empty());
+  remove_app("demo");
+
+  // the copy itself fails (a file it can't read): no half-copied folder, and no package folder it made
+  const fs::path one = package_folder("optim-unreadable", example_addon("lqr-cart"));
+  example_in(one, "lqr-cart", "LQR cart");
+  const fs::path locked = one / "examples" / "lqr-cart" / "data.csv";
+  std::ofstream(locked) << "1,2\n";
+  fs::permissions(locked, fs::perms::none);
+  r = cli({"package", "install", "--from", one.string()});
+  fs::permissions(locked, fs::perms::owner_all);
+  if (!r.ok()) {  // root reads it anyway: then there is nothing to check
+    CHECK_FALSE(fs::exists(kHome / "examples" / "optim-unreadable"));
+    CHECK(record("optim-unreadable/lqr-cart").is_null());
+  } else {
+    REQUIRE(cli({"package", "remove", "optim-unreadable"}).ok());
+  }
+  fs::remove_all(kHome / "examples");
+}
+
+TEST_CASE("addon add example: a loose example is local/<name>; addon remove takes it out", "[cli][addon][examples]") {
+  const fs::path src = kHome / "my-examples";
+  fs::remove_all(src);
+  example_in(src, "water-tank", "Water tank");
+  auto r = cli({"addon", "add", "example", (src / "examples" / "water-tank").string(), "--json"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["name"] == "local/water-tank");
+  const fs::path at = kHome / "examples" / "local" / "water-tank";
+  CHECK(fs::is_regular_file(at / "example.toml"));
+  CHECK_FALSE(writable(at / "example.toml"));
+  // again: replaced whole, never refused
+  REQUIRE(cli({"addon", "add", "example", (src / "examples" / "water-tank").string()}).ok());
+  // a folder without an example.toml isn't one
+  fs::create_directories(src / "nothing");
+  CHECK(cli({"addon", "add", "example", (src / "nothing").string()}).exit_code == 2);
+  CHECK(cli({"addon", "add", "example", (src / "examples" / "water-tank").string(), "--name", "a/b"}).exit_code == 2);  // a loose one is local's
+  REQUIRE(cli({"addon", "remove", "example", "local/water-tank"}).ok());
+  CHECK_FALSE(fs::exists(kHome / "examples" / "local"));
+  fs::remove_all(kHome / "examples");  // the other example tests start without it
+}
+
 TEST_CASE("package update from git: the newest version tag; a failing new version puts the old one back", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
   const fs::path dir = package_folder("upgit", kKit);
@@ -3308,6 +3432,7 @@ TEST_CASE("package check compares the version a package's add-on was installed a
 
   REQUIRE(cli({"package", "remove", "kitpkg"}).ok());
   fs::remove(log);
+  remove_app("demo");  // its rewritten demo would be the next test's (package doctor's "couldn't list", seed 2370257149)
 }
 
 // pb#344: package check offers only an install that would happen. Not a package you have at that version already (its
