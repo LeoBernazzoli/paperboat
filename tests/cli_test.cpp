@@ -105,6 +105,65 @@ TEST_CASE("module build takes a C++ station's folder (pb#300)", "[cli]") {
   CHECK_THAT(cli({"module", "build"}).stderr_text, ContainsSubstring("which station folder?"));
 }
 
+TEST_CASE("module toolkits: the optional toolkits a station's module links, as the build image carries them (pb#392)", "[cli]") {
+  // a build image (newer than the build's own) carrying optimization and control, which needs it
+  const fs::path rt = kHome / "runtimes" / "wasm-build";
+  fs::create_directories(rt);
+  const std::string a(64, 'a'), b(64, 'b');
+  std::ofstream(rt / "runtime.toml") << "name = \"wasm-build\"\nversion = \"999.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                                        "[image]\nref = \"example.org/wasm-build:999\"\n[toolkits]\n"
+                                        "optimization = { version = \"0.1.1\", sources = \"" << a << "\" }\n"
+                                        "control = { version = \"0.3.0\", sources = \"" << b << "\", needs = [\"optimization\"] }\n";
+  const fs::path data = kHome / "data";  // toolkits.toml's registry, which knows meshop; no index
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "";
+  std::ofstream(data / "toolkits.toml") << "[[toolkits]]\nname = \"base\"\nkind = \"base\"\n[[toolkits]]\nname = \"control\"\nkind = \"optional\"\n"
+                                           "[[toolkits]]\nname = \"meshop\"\nkind = \"optional\"\n";
+  const auto station = [&](const std::string& name, const std::string& station_toml, const std::string& descriptor, const std::string& reqs = "") {
+    const fs::path d = kHome / name;
+    fs::create_directories(d);
+    std::ofstream(d / "main.cpp") << "int main() {}\n";
+    std::ofstream(d / "station.toml") << "[station]\nname = \"" << name << "\"\nlanguage = \"cpp\"\n" << station_toml;
+    std::ofstream(d / "descriptor.toml") << descriptor;
+    if (!reqs.empty()) std::ofstream(d / "toolkit_requirements.toml") << reqs;
+    return d.string();
+  };
+  // the cart-pole's way: toolkit_requirements.toml and the descriptor's import; optimization comes with control
+  auto r = cli({"module", "toolkits", station("cart-pole", "", "import = [\"base\", \"control\", \"math\"]\n",
+                                                "[[toolkits]]\nname = \"control\"\n"), "--json"}, data);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["toolkits"] ==
+        json::parse(R"([{"name": "control", "version": "0.3.0", "sources": ")" + b + R"(", "from": "image"},
+                        {"name": "optimization", "version": "0.1.1", "sources": ")" + a + R"(", "from": "image"}])"));
+  // station.toml's toolkits, and a block's use
+  r = cli({"module", "toolkits", station("planner", "toolkits = [\"optimization\"]\n", "[[blocks]]\nuse = \"optimization/qp\"\n"), "--json"}, data);
+  CHECK(json::parse(r.stdout_text)["toolkits"].size() == 1);
+  // none: built-in packages only
+  r = cli({"module", "toolkits", station("plain", "", "import = [\"base\", \"board\"]\n")}, data);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("links no optional toolkit"));
+  // an index that can't be fetched: never fetched here (Simplicial asks at every Start), and its copy isn't here
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"far\"\nsource = \"file://" << (kHome / "no-such-index").string() << "\"\n";
+  r = cli({"module", "toolkits", (kHome / "plain").string()}, data);
+  CHECK(r.ok());
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("index"));
+  CHECK_FALSE(fs::exists(kHome / "cache" / "indexes" / "far"));
+  std::ofstream(data / "indexes.toml") << "";
+  // a toolkit the registry has and the image doesn't carry: missing (Simplicial starts it natively), and no module
+  r = cli({"module", "toolkits", station("mesher", "", "import = [\"meshop\", \"control\"]\n"), "--json"}, data);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["missing"] == json::array({"meshop"}));
+  CHECK(json::parse(r.stdout_text)["toolkits"].size() == 2);
+  r = cli({"module", "toolkits", (kHome / "mesher").string()}, data);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("mesher needs the meshop toolkit, which Paperboat's build image doesn't carry "
+                                              "(it carries control, optimization), so it has no module yet"));
+  r = cli({"module", "build", (kHome / "mesher").string()}, data);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("needs the meshop toolkit"));
+  fs::remove_all(kHome / "runtimes");
+}
+
 TEST_CASE("unknown commands and apps fail cleanly", "[cli]") {
   const auto r = cli({"frobnicate"});
   CHECK(r.exit_code == 2);
