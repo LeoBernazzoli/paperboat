@@ -18,7 +18,7 @@
     "typecheck": "tsc --noEmit",
     "docs:export": "node scripts/docs-export.ts",
     "test": "node --test test/*.test.ts",
-    "e2e": "../../scripts/sandbox.sh -- xvfb-run -a nice -n 15 playwright test -c e2e/playwright.config.ts"
+    "e2e": "../../scripts/sandbox.sh -- ../../scripts/headless.sh nice -n 15 playwright test -c e2e/playwright.config.ts"
   },
   "devDependencies": {
     "@paperboat/client": "*",
