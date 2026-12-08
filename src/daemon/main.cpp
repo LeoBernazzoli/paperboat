@@ -147,6 +147,23 @@ void stop_daemon() {
   [[maybe_unused]] const auto n = ::write(g_wake, &c, 1);  // async-signal-safe; a full pipe is woken already
 }
 std::atomic<long long> g_last_activity{0};
+std::atomic<int> g_in_flight{0};  // requests being answered
+std::atomic<int> g_acquiring{0};  // acquires being answered
+std::atomic<bool> g_retiring{false};  // it goes: every acquire from now on is refused
+std::mutex g_retire_mutex;
+
+// Whether paperboatd may stop now, as nothing runs in it (an upgrade replaced it, or `daemon stop --if-idle`). Once
+// it says yes, every acquire is refused, so no session starts in a daemon that is going: the acquire counts itself
+// before it looks at g_retiring, and this sets g_retiring before it looks at the count (both sequentially consistent),
+// so one of the two always sees the other.
+bool may_retire(const Manager& m) {
+  std::lock_guard lock(g_retire_mutex);
+  if (g_retiring) return true;
+  g_retiring = true;
+  if (g_acquiring == 0 && m.running() == 0) return true;
+  g_retiring = false;
+  return false;
+}
 
 long long now_s() {
   return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -239,7 +256,14 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
                   [&](std::string_view stream, std::string_view line) {
                     c.send({{"event", "pull.progress"}, {"stream", stream}, {"line", line}});
                   });
-  if (op == "acquire") return m.acquire(acquire_request(args, "client-" + std::to_string(c.id)), c.id);
+  if (op == "acquire") {
+    ++g_acquiring;
+    const struct Done {
+      ~Done() { --g_acquiring; }
+    } done;
+    if (g_retiring) throw std::runtime_error("paperboatd is stopping (an update replaced it, or it was asked to): connect again");
+    return m.acquire(acquire_request(args, "client-" + std::to_string(c.id)), c.id);
+  }
   if (op == "release") {
     m.release(args.at("lease").get<std::string>(), c.id, args.value("stop", false));
     return json::object();
@@ -257,6 +281,11 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
     return json::object();
   }
   if (op == "shutdown") {
+    // if_idle: only when nothing runs (after an upgrade, `paperboat daemon stop --if-idle`); no acquire slips in
+    if (args.value("if_idle", false) && !may_retire(m)) {
+      const auto n = std::max<std::size_t>(1, m.running());  // 0: an acquire under way
+      throw std::runtime_error(std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run") + " in paperboatd: it keeps running");
+    }
     stop_daemon();
     return json::object();
   }
@@ -282,12 +311,15 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
         continue;
       }
       const json id = req.value("id", json());
+      ++g_in_flight;
       try {
         const json result = handle(m, *c, req.value("op", std::string()), req.value("args", json::object()), daemon_id);
         c->send({{"id", id}, {"ok", true}, {"result", result}});
       } catch (const std::exception& e) {
         c->send({{"id", id}, {"ok", false}, {"error", e.what()}});
       }
+      --g_in_flight;
+      g_last_activity = now_s();
     }
   }
   m.drop_client(c->id);  // a client that goes away releases what it held
@@ -297,6 +329,22 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
   }
   ::close(c->fd);
   g_last_activity = now_s();
+}
+
+// The binary as it was at its path when this daemon started. An upgrade (rpm, dpkg, the macOS pkg) writes a new file
+// there, and this daemon would serve on as the version before, with that version's runtime registry: modules built
+// with the old build image (QA of 0.5.0, B1).
+struct ExeId {
+  bool ok = false;
+  dev_t dev = 0;
+  ino_t ino = 0;
+  long long mtime = 0;
+  bool operator==(const ExeId&) const = default;
+};
+ExeId exe_id(const fs::path& p) {
+  struct stat st {};
+  if (::stat(p.c_str(), &st) != 0) return {};
+  return {true, st.st_dev, st.st_ino, static_cast<long long>(st.st_mtime)};
 }
 
 int listen_on(const fs::path& socket) {
@@ -457,12 +505,26 @@ int main(int argc, char** argv) {
   });
   signals.detach();
 
+  const fs::path exe = paths::exe_dir() / "paperboatd";
+  const ExeId started_as = exe_id(exe);
   std::thread ticker([&] {
+    bool replaced = false;
     while (!g_stop) {
       std::this_thread::sleep_for(std::chrono::seconds(1));
       static int n = 0;
       manager.reinterrupt();
       if (++n % 2 == 0) manager.tick();
+      // replaced by an upgrade: it goes once nothing runs in it and nothing is asked for a moment, whoever is connected
+      // (a subscriber follows again); the next client, an app's own connection too, starts the new one
+      if (started_as.ok && !replaced && n % 2 == 0 && !(exe_id(exe) == started_as)) {
+        replaced = true;
+        log(exe.string() + " was replaced (an update): exiting once nothing runs in this one");
+      }
+      if (replaced && manager.running() == 0 && g_in_flight == 0 && now_s() - g_last_activity >= 3 && may_retire(manager)) {
+        log("nothing runs in it: exiting, so that the next client starts the new paperboatd");
+        stop_daemon();
+        break;
+      }
       bool clients = false;
       {
         std::lock_guard lock(g_clients_mutex);

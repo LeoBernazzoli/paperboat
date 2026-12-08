@@ -1,0 +1,28 @@
+#!/bin/sh
+# paperboat-cli, after an install or upgrade (rpm's posttrans; deb's postinst configure): a user's paperboatd that
+# still runs the binary this upgrade replaced serves the version before, with its runtime registry (QA of 0.5.0, B1).
+# Each such one is asked, as its user and on its own socket, to stop if nothing runs in it (`paperboat daemon stop
+# --if-idle`); the next client starts the new one in the user's own session. One that runs something is left alone:
+# the CLI says so when it connects, and paperboatd itself exits once nothing runs in it (one from 0.5.0 on).
+# Nothing is signalled, killed or started from here, and a failure never fails the install. The daemon is only ever
+# reached through its socket, by the CLI running as the daemon's user with a clean environment, within 30 s: a daemon
+# that doesn't answer (stopped, hung) can't hold up the transaction.
+# Only daemons the CLI started from /usr/bin (a checkout's, a sandbox's or another prefix's are not this package's).
+case "${1:-}" in abort-* | triggered | remove | purge) exit 0 ;; esac
+proc=${PAPERBOAT_PROC:-/proc}  # the tests' stand-in for /proc
+# at most $1 s (coreutils' timeout; the tests also run where there is none)
+limit() { if command -v timeout >/dev/null 2>&1; then timeout -k 5 "$@"; else shift; "$@"; fi; }
+for d in "$proc"/[0-9]*; do
+  sock=$(tr '\0' '\n' <"$d/cmdline" 2>/dev/null | sed -n '/^--socket$/{n;p;q;}')
+  uid=$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "$d/status" 2>/dev/null)
+  [ -n "$uid" ] && [ -n "$sock" ] || continue
+  entry=$(getent passwd "$uid") || continue
+  # no percent sign anywhere: CPack puts this file in the rpm spec, whose macros would change it
+  user=$(echo "$entry" | cut -d: -f1) home=$(echo "$entry" | cut -d: -f6)
+  # root without CAP_SYS_PTRACE (a container's) can't read another user's exe link: its owner can
+  exe=$(readlink "$d/exe" 2>/dev/null) || exe=$(limit 10 runuser -u "$user" -- readlink "$d/exe" 2>/dev/null) || continue
+  [ "$exe" = "/usr/bin/paperboatd (deleted)" ] || continue
+  limit 30 runuser -u "$user" -- env -i HOME="$home" PATH=/usr/bin:/bin \
+    /usr/bin/paperboat daemon stop --if-idle --socket "$sock" >/dev/null 2>&1 </dev/null || :
+done
+exit 0
