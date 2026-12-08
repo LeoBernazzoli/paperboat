@@ -618,13 +618,22 @@ const char* kStandInBuild =
     "if touch /work/project/written 2>/dev/null; then echo 'the project is writable' >&2; exit 3; fi\n"
     "for d in /work/deps /work/user /run/pb/control.sock; do [ ! -e \"$d\" ] || { echo \"$d is mounted\" >&2; exit 6; }; done\n"
     "cp /work/project/main.cpp /work/out/station.wasm\n"
-    "printf '{\"abi\": 1, \"build_image\": \"stand-in\", \"sources\": \"s\"}\\n' > /work/out/station.wasm.json\n";
+    // linking opencv (paperboat#452): its web part beside the module, as the image's build-module.sh puts it
+    "if [ \"${STATION_TOOLKITS:-}\" = opencv ]; then\n"
+    "  mkdir -p /work/out/web-parts/opencv && echo 'export function register() {}' > /work/out/web-parts/opencv/index.js\n"
+    "  echo '.opencv {}' > /work/out/web-parts/opencv/index.css\n"
+    // a build that leaves a link to a file of the host's in its place: never followed
+    "  if grep -q LINK_OUT /work/project/main.cpp; then ln -sf /etc/passwd /work/out/web-parts/opencv/index.css; fi\n"
+    "  printf '{\"abi\": 1, \"build_image\": \"stand-in\", \"sources\": \"s\", \"toolkits\": [{\"name\": \"opencv\", \"version\": \"0.2.2\", \"sources\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}\\n' > /work/out/station.wasm.json\n"
+    "else\n"
+    "  printf '{\"abi\": 1, \"build_image\": \"stand-in\", \"sources\": \"s\"}\\n' > /work/out/station.wasm.json\n"
+    "fi\n";
 
 // The stand-in image, built once from the python runtime's: build-module.sh in it, as wasm-build's own. Its ref and
 // the digest it is pinned by.
 std::pair<std::string, std::string> stand_in_image() {
   static const std::pair<std::string, std::string> ref = [] {
-    const std::string tag = "localhost/pb-test-wasm-build:1";
+    const std::string tag = "localhost/pb-test-wasm-build:3";  // 2: the web parts (paperboat#452); 3: a link in them
     const fs::path ctx = fs::temp_directory_path() / ("pb-ct-image-" + std::to_string(::getpid()));
     fs::create_directories(ctx);
     const Manifest py = load_manifest(fs::path(PAPERBOAT_RUNTIMES_DIR) / "python" / "runtime.toml");
@@ -647,7 +656,8 @@ fs::path fake_build_runtime(const fs::path& extra, const std::pair<std::string, 
   std::ofstream toml(dir / "runtime.toml");
   // above the shipped wasm-build's version (enabled since its image is pinned): the highest version is the one leased
   toml << "name = \"wasm-build\"\nversion = \"99.0.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
-       << "[image]\nref = \"" << image.first << "\"\ndigest = \"" << image.second << "\"\n[mounts]\nonly = [\"project\", \"work\"]\n";
+       << "[image]\nref = \"" << image.first << "\"\ndigest = \"" << image.second << "\"\n[mounts]\nonly = [\"project\", \"work\"]\n"
+       << "[toolkits]\nopencv = { version = \"0.2.2\", sources = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" }\n";
   // the installation's copy, never mounted: the image's own build runs
   std::ofstream(dir / "lib" / "build-module.sh") << "echo 'the installation copy ran' >&2; exit 7\n";
   return dir;
@@ -656,7 +666,9 @@ fs::path fake_build_runtime(const fs::path& extra, const std::pair<std::string, 
 ProcessResult module_build(const Daemon& d, const std::vector<std::string>& args) {
   std::vector<std::string> argv = {std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "module", "build"};
   argv.insert(argv.end(), args.begin(), args.end());
-  return ProcessRunner::run_sync(argv, {}, {{"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()}, {"PAPERBOAT_HOME", (d.root / "home").string()}},
+  return ProcessRunner::run_sync(argv, {}, {{"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()}, {"PAPERBOAT_HOME", (d.root / "home").string()},
+                                  // the catalog the daemon reads, which the CLI reads too for what a station links
+                                  {"PAPERBOAT_RUNTIMES_PATH", d.extra.string()}},
                                  300s);
 }
 
@@ -736,6 +748,45 @@ TEST_CASE("module build: a copy of the sources read-only, as the user; the modul
   CHECK(fs::is_regular_file(d.root / "elsewhere" / "station.wasm.json"));
   // the copy and the work folder are gone
   CHECK((!fs::exists(d.root / "home" / "tmp") || fs::is_empty(d.root / "home" / "tmp")));
+}
+
+// paperboat#452: the web part of each toolkit the module links, which the image bundles beside the toolkit's library,
+// goes to the paperboat home as web-parts/<name>@<version>/, where the app that runs the module (Simplicial's page
+// server) lists it, as an installed toolkit's; an earlier one of that version is replaced, the module's folder holds none.
+TEST_CASE("module build: the linked toolkits' web parts in the paperboat home, by name and version", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  fake_build_runtime(d.extra, stand_in_image());
+  d.start();
+  const fs::path station = a_station(d);
+  std::ofstream(station / "station.toml") << "[station]\nname = \"tracker\"\nlanguage = \"cpp\"\ntoolkits = [\"opencv\"]\n";
+  const fs::path part = d.root / "home" / "web-parts" / "opencv@0.2.2";
+  fs::create_directories(part);
+  std::ofstream(part / "old.js") << "an earlier build's\n";
+  const auto r = module_build(d, {station.string(), "--json"});
+  INFO(r.stderr_text << d.log());
+  REQUIRE(r.exit_code == 0);
+  const json out = json::parse(r.stdout_text);
+  CHECK(out["web_parts"] == json::array({{{"name", "opencv"}, {"version", "0.2.2"}, {"dir", part.string()}}}));
+  std::ifstream js(part / "index.js");
+  CHECK(std::string(std::istreambuf_iterator<char>(js), {}) == "export function register() {}\n");
+  CHECK(fs::is_regular_file(part / "index.css"));
+  CHECK_FALSE(fs::exists(part / "old.js"));
+  CHECK_FALSE(fs::exists(station / "build-wasm" / "web-parts"));
+  // a link the build left (to the host's /etc/passwd) is not followed: that file isn't copied
+  std::ofstream(station / "main.cpp") << "// LINK_OUT\nint main() { return 0; }\n";
+  const auto linked = module_build(d, {station.string(), "--json"});
+  INFO(linked.stderr_text);
+  REQUIRE(linked.exit_code == 0);
+  CHECK(fs::is_regular_file(part / "index.js"));
+  CHECK_FALSE(fs::exists(part / "index.css"));
+  // a module that links none puts none there
+  fs::remove(station / "station.toml");
+  fs::remove_all(d.root / "home" / "web-parts");
+  const auto none = module_build(d, {station.string(), "--json"});
+  REQUIRE(none.exit_code == 0);
+  CHECK(json::parse(none.stdout_text)["web_parts"] == json::array());
+  CHECK_FALSE(fs::exists(d.root / "home" / "web-parts"));
 }
 
 // W3's "done when" (pb#300): a station's module from the build image runtimes/wasm-build pins, through `paperboat module
