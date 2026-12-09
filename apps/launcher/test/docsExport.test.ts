@@ -118,8 +118,8 @@ test('a failed command\'s toast links Learn more to the CLI\'s message, in the p
 
 test('no toast with its own words: each is toast(id, values), news(said) or the kit\'s kitToast', () => {
   // a show(…) spreads its words first, after the id it replaces: toast(…), kitToast(…), news(…), or a package's
-  // word(…), which says them so (Packages.tsx)
-  const words = /^show\((?:toast\(|\{(?:id(?::[^,]+)?,\s*)?\.\.\.(?:toast|kitToast|news|word|wait\.word)\()/;
+  // word(…), which says them so (Packages.tsx); on one line or, as the formatter writes a long one, over several
+  const words = /^show\((?:toast\(|\{\s*(?:id(?::[^,]+)?,\s*)?\.\.\.(?:toast|kitToast|news|word|wait\.word)\()/;
   let n = 0;
   for (const {file, text} of src) {
     for (const m of text.matchAll(/\bshow\(/g)) {
