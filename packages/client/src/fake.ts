@@ -10,7 +10,9 @@ export function fakeTransport(answers: Record<string, Answer>): Transport & {cal
   const calls: string[] = [];
   return {
     calls,
-    emit: item => streams.forEach(f => f(item)),
+    emit: item => {
+      for (const f of streams) f(item);
+    },
     async call(argv, onLine, json = true) {
       const key = argv.join(' ');
       calls.push(key);
@@ -29,6 +31,10 @@ export function fakeTransport(answers: Record<string, Answer>): Transport & {cal
     /** How many streams are open. */
     streams: () => ends.size,
     /** Every stream ends, as when paperboatd restarts. */
-    endStreams: () => (streams.clear(), ends.forEach(e => e()), ends.clear()),
+    endStreams: () => {
+      streams.clear();
+      for (const e of ends) e();
+      ends.clear();
+    },
   };
 }

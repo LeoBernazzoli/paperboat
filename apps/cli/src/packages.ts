@@ -112,7 +112,9 @@ function listLines(v: PackagesView, s: PackageStatus | null, rows: Row[], pick: 
       if (g !== group) out.push(...(group ? [[]] : []), [seg(` ${g}`, C.mu)]), (group = g);
       out.push(row(r, i));
     });
-  } else rows.forEach((r, i) => out.push(row(r, i)));
+  } else rows.forEach((r, i) => {
+    out.push(row(r, i));
+  });
   if (!rows.length && v.tab !== 'waiting' && v.tab !== 'developer')
     out.push([seg(' ' + (v.tab === 'installed' ? 'No packages yet: Available lists what the indexes have.' : v.tab === 'updates' ? 'Everything is the newest its index has.'
       : v.query ? `No package has "${v.query}".` : 'The indexes have no packages.'), C.mu)]);

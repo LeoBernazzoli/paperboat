@@ -254,7 +254,7 @@ function listenForOpen() {
       c.setEncoding('utf8').on('error', () => {}).on('data', (d: string) => {
         buf += d;
         for (let nl = buf.indexOf('\n'); nl >= 0; buf = buf.slice(nl + 1), nl = buf.indexOf('\n')) {
-          let reply;
+          let reply: unknown;
           try {
             reply = answer(buf.slice(0, nl));
           } catch (e) {

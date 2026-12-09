@@ -212,7 +212,9 @@ test('a page leaves only for the browser or mail, never navigates off itself (pb
   const w = await next;
   await expect(w).toHaveTitle('demo hub');
   // an app's page (notebook output in it): only http(s) and mailto reach the system
-  await w.evaluate(() => ['file:///etc/passwd', 'smb://host/share', 'x-custom:run', 'https://example.org/', 'mailto:a@example.org'].forEach(u => window.open(u)));
+  await w.evaluate(() => ['file:///etc/passwd', 'smb://host/share', 'x-custom:run', 'https://example.org/', 'mailto:a@example.org'].forEach(u => {
+    window.open(u);
+  }));
   await expect.poll(opened).toEqual(['https://example.org/', 'mailto:a@example.org']);
   // a link elsewhere goes to the browser, the window stays; one within the app is followed
   await w.evaluate(() => void setTimeout(() => (location.href = 'https://example.org/away')));

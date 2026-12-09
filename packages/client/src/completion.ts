@@ -208,6 +208,7 @@ export function edit(line: Line, key: EditKey): Line | null {
   if (key.home) return {text, cursor: 0};
   if (key.end) return {text, cursor: text.length};
   // Typed or pasted text; a paste's newlines and tabs become spaces, other controls go.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters are what it takes out
   const typed = key.input.replace(/[\t\r\n]+/g, ' ').replace(/[\x00-\x1f\x7f]/g, '');
   return typed ? {text: text.slice(0, cursor) + typed + text.slice(cursor), cursor: cursor + typed.length} : null;
 }
