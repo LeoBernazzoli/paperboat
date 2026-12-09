@@ -13,21 +13,35 @@ import {MESSAGES, say} from '../src/messages.ts';
 
 const root = path.join(import.meta.dirname, '..');
 const repo = path.join(root, '../..');
-const out = path.join(repo, 'docs/export/launcher'), platformOut = path.join(repo, 'docs/export/paperboat');
+const out = path.join(repo, 'docs/export/launcher'),
+  platformOut = path.join(repo, 'docs/export/paperboat');
 type Entry = {id: string; level?: string; title: string; params?: Record<string, string>; meaning: string; fix: string};
 const platform = (parse(fs.readFileSync(path.join(repo, 'src/cli/messages.toml'), 'utf8')) as {message: Entry[]}).message;
 /** What says the platform's messages: the CLI and paperboatd. */
-const cli = ['src/cli', 'src/daemon'].flatMap(dir => fs.readdirSync(path.join(repo, dir)).filter(f => f.endsWith('.cpp'))
-  .map(f => ({file: `${dir}/${f}`, text: fs.readFileSync(path.join(repo, dir, f), 'utf8')})));
-const src = fs.readdirSync(path.join(root, 'src')).filter(f => /\.tsx?$/.test(f))
+const cli = ['src/cli', 'src/daemon'].flatMap(dir =>
+  fs
+    .readdirSync(path.join(repo, dir))
+    .filter(f => f.endsWith('.cpp'))
+    .map(f => ({file: `${dir}/${f}`, text: fs.readFileSync(path.join(repo, dir, f), 'utf8')})),
+);
+const src = fs
+  .readdirSync(path.join(root, 'src'))
+  .filter(f => /\.tsx?$/.test(f))
   .map(f => ({file: `src/${f}`, text: fs.readFileSync(path.join(root, 'src', f), 'utf8')}));
 const text = (file: string) => src.find(f => f.file === file)!.text;
 /** INTERFACE's ids, read from src/docs.ts (it imports the kit, which node doesn't load as it is). */
-const iface = [...text('src/docs.ts').matchAll(/\{id: '(launcher\.(?:panel|page|dialog)\.[a-z0-9-]+)', kind: '(\w+)'/g)]
-  .map(m => ({id: m[1], kind: m[2]}));
+const iface = [...text('src/docs.ts').matchAll(/\{id: '(launcher\.(?:panel|page|dialog)\.[a-z0-9-]+)', kind: '(\w+)'/g)].map(m => ({
+  id: m[1],
+  kind: m[2],
+}));
 /** The pages the rail shows (src/keys.ts), by the name App.tsx gives HELP[page]. */
-const pages = [...text('src/keys.ts').match(/ALL_PAGES = \[([^\]]+)\]/)![1].matchAll(/'(\w+)'/g)].map(m => m[1].toLowerCase());
-const exportCheck = () => spawnSync(process.execPath, [path.join(root, 'scripts/docs-export.ts'), '--check'], {cwd: root, encoding: 'utf8'});
+const pages = [
+  ...text('src/keys.ts')
+    .match(/ALL_PAGES = \[([^\]]+)\]/)![1]
+    .matchAll(/'(\w+)'/g),
+].map(m => m[1].toLowerCase());
+const exportCheck = () =>
+  spawnSync(process.execPath, [path.join(root, 'scripts/docs-export.ts'), '--check'], {cwd: root, encoding: 'utf8'});
 
 test('every rail, page and dialog id is used by the window, and every one it uses is exported', () => {
   assert.ok(iface.length >= 20, 'INTERFACE read from src/docs.ts');
@@ -40,9 +54,21 @@ test('every rail, page and dialog id is used by the window, and every one it use
     assert.doesNotMatch(text, /['"]launcher\.(panel|page|dialog)\./, `${file} types an id out: use HELP`);
   }
   const names = new Set(iface.map(e => e.id.split('.')[2]));
-  assert.deepEqual([...used].filter(n => !names.has(n)), [], 'used, not in INTERFACE');
-  assert.deepEqual([...names].filter(n => !used.has(n)), [], 'in INTERFACE, used nowhere');
-  assert.deepEqual(iface.filter(e => e.kind === 'page').map(e => e.id.split('.')[2]), pages, 'a page for each the rail shows, in its order');
+  assert.deepEqual(
+    [...used].filter(n => !names.has(n)),
+    [],
+    'used, not in INTERFACE',
+  );
+  assert.deepEqual(
+    [...names].filter(n => !used.has(n)),
+    [],
+    'in INTERFACE, used nowhere',
+  );
+  assert.deepEqual(
+    iface.filter(e => e.kind === 'page').map(e => e.id.split('.')[2]),
+    pages,
+    'a page for each the rail shows, in its order',
+  );
 });
 
 test('every message id the window says is in the catalogue, and every one in it is said', () => {
@@ -55,39 +81,53 @@ test('every message id the window says is in the catalogue, and every one in it 
       used.add(m[1]);
     }
   }
-  assert.deepEqual([...ids].filter(id => !used.has(id)), [], 'in the catalogue, said nowhere');
+  assert.deepEqual(
+    [...ids].filter(id => !used.has(id)),
+    [],
+    'in the catalogue, said nowhere',
+  );
 });
 
 test('the catalogue: ids of the form, said once, meaning and fix, every {value} declared and used', () => {
   const seen = new Set<string>();
   for (const m of MESSAGES) {
     assert.match(m.id, /^launcher\.msg\.[a-z0-9]+(-[a-z0-9]+)*$/);
-    assert.ok(!seen.has(m.id), `${m.id} twice`); seen.add(m.id);
+    assert.ok(!seen.has(m.id), `${m.id} twice`);
+    seen.add(m.id);
     assert.equal(m.from, 'page', `${m.id}: the Launcher's own words are its window's`);
     assert.ok(m.meaning.length > 10 && m.fix.length > 5, `${m.id}: meaning and fix`);
     const holes = new Set([...`${m.title} ${'detail' in m ? m.detail : ''}`.matchAll(/\{(\w+)\}/g)].map(x => x[1]));
     const params = new Set(Object.keys(('params' in m ? m.params : undefined) ?? {}));
     assert.deepEqual([...holes].sort(), [...params].sort(), `${m.id}: its {values} and params`);
   }
-  assert.deepEqual(say('launcher.msg.app-not-started', {app: 'Julix', error: 'no port'}),
-    {id: 'launcher.msg.app-not-started', title: 'Julix did not start', detail: 'no port'});
+  assert.deepEqual(say('launcher.msg.app-not-started', {app: 'Julix', error: 'no port'}), {
+    id: 'launcher.msg.app-not-started',
+    title: 'Julix did not start',
+    detail: 'no port',
+  });
   // a value given as null leaves out its detail
   assert.equal(say('launcher.msg.update-installed', {version: '0.9.0', restart: null}).detail, undefined);
 });
 
-test('the platform\'s catalogue: every id the CLI or paperboatd says is in it and every one in it is said; ids of the form, {values} declared', () => {
-  const ids = new Set(platform.map(m => m.id)), used = new Set<string>();
+test("the platform's catalogue: every id the CLI or paperboatd says is in it and every one in it is said; ids of the form, {values} declared", () => {
+  const ids = new Set(platform.map(m => m.id)),
+    used = new Set<string>();
   for (const {file, text} of cli)
     for (const m of text.matchAll(/"(paperboat\.msg\.[a-z0-9-]+)"/g)) {
       assert.ok(ids.has(m[1]), `${file}: ${m[1]} isn't in src/cli/messages.toml`);
       used.add(m[1]);
     }
   assert.ok(used.size > 200, 'the ids read from src/cli');
-  assert.deepEqual([...ids].filter(id => !used.has(id)), [], 'in the catalogue, said nowhere');
+  assert.deepEqual(
+    [...ids].filter(id => !used.has(id)),
+    [],
+    'in the catalogue, said nowhere',
+  );
   const seen = new Set<string>();
   for (const m of platform) {
     assert.match(m.id, /^paperboat\.msg\.[a-z0-9]+(-[a-z0-9]+)*$/);
-    assert.ok(!seen.has(m.id), `${m.id} twice`); seen.add(m.id);
+    assert.ok(!seen.has(m.id), `${m.id} twice`);
+    seen.add(m.id);
     assert.ok(m.meaning.length > 10 && m.fix.length > 5, `${m.id}: meaning and fix`);
     assert.ok(m.level === undefined || ['error', 'warning', 'info', 'done'].includes(m.level), `${m.id}: its level`);
     const holes = new Set([...m.title.matchAll(/\{(\w+)\}/g)].map(x => x[1]));
@@ -97,8 +137,11 @@ test('the platform\'s catalogue: every id the CLI or paperboatd says is in it an
   // words of what it caught (the lib's FetchError: its words are the lib's, a later step)
   const main = cli.find(f => f.file === 'src/cli/main.cpp')!.text;
   const made = [...main.matchAll(/(?:throw|return) Failure\(([^;]*);/g)].map(m => m[1]);
-  assert.deepEqual(made.filter(m => !/^said::words\(|^e\.what\(\), e\.code\)$/.test(m) && !m.startsWith('e.what(), code == 0')), [],
-    'a Failure with its own words: say(id, values)');
+  assert.deepEqual(
+    made.filter(m => !/^said::words\(|^e\.what\(\), e\.code\)$/.test(m) && !m.startsWith('e.what(), code == 0')),
+    [],
+    'a Failure with its own words: say(id, values)',
+  );
   assert.doesNotMatch(main, /Failure [a-z]+\("/, 'a Failure with its own words');
   // paperboatd: its own refusals are said::error(id, values), never a runtime_error with its words
   const daemon = cli.find(f => f.file === 'src/daemon/main.cpp')!.text;
@@ -106,7 +149,7 @@ test('the platform\'s catalogue: every id the CLI or paperboatd says is in it an
   assert.match(daemon, /no\["msg"\] = e\.id/, 'its reply carries the id');
 });
 
-test('a failed command\'s toast links Learn more to the CLI\'s message, in the platform\'s docs', () => {
+test("a failed command's toast links Learn more to the CLI's message, in the platform's docs", () => {
   const docs = text('src/docs.ts');
   assert.match(docs, /export const PLATFORM = 'paperboat'/);
   assert.match(docs, /helpUrl\(PLATFORM, docsAt\(\).version, msg\)/);
@@ -116,7 +159,7 @@ test('a failed command\'s toast links Learn more to the CLI\'s message, in the p
       assert.match(m[0], /cliHelp\((job|j)\)/, `${file}: ${m[0].slice(0, 80)}`);
 });
 
-test('no toast with its own words: each is toast(id, values), news(said) or the kit\'s kitToast', () => {
+test("no toast with its own words: each is toast(id, values), news(said) or the kit's kitToast", () => {
   // a show(…) spreads its words first, after the id it replaces: toast(…), kitToast(…), news(…), or a package's
   // word(…), which says them so (Packages.tsx); on one line or, as the formatter writes a long one, over several
   const words = /^show\((?:toast\(|\{\s*(?:id(?::[^,]+)?,\s*)?\.\.\.(?:toast|kitToast|news|word|wait\.word)\()/;
@@ -139,12 +182,19 @@ test('docs/export/launcher is as the code makes it, and holds every id', () => {
   assert.equal(help.schema, 'paperboat-help-ids/1');
   assert.equal(help.app, 'launcher');
   const ids = help.ids.map((e: {id: string}) => e.id);
-  assert.deepEqual(ids.slice(0, iface.length), iface.map(e => e.id), 'the interface first, in window order');
+  assert.deepEqual(
+    ids.slice(0, iface.length),
+    iface.map(e => e.id),
+    'the interface first, in window order',
+  );
   for (const m of MESSAGES) assert.ok(ids.includes(m.id), m.id);
   for (const k of ['kit.msg.package-made', 'kit.msg.copied']) assert.ok(ids.includes(k), k);
   const keys = JSON.parse(fs.readFileSync(path.join(out, 'keys.json'), 'utf8')).keys as {keys: string; does?: string}[];
   assert.match(keys.find(k => k.keys === 'F1')?.does ?? '', /On a page or dialog: its page in the Interface reference/);
-  assert.ok(keys.some(k => k.keys === 'Alt 1'), 'the pages\' keys');
+  assert.ok(
+    keys.some(k => k.keys === 'Alt 1'),
+    "the pages' keys",
+  );
   // the settings the Launcher shows: General and its own; no Editor page (no code editor)
   const settings = JSON.parse(fs.readFileSync(path.join(out, 'settings.json'), 'utf8')).settings as {page: string}[];
   assert.deepEqual([...new Set(settings.map(s => s.page))], ['General', 'Launcher']);
@@ -152,15 +202,22 @@ test('docs/export/launcher is as the code makes it, and holds every id', () => {
   assert.ok(messages.some(m => m.id.startsWith('launcher.msg.')) && messages.some(m => m.from === 'kit'));
   // the platform's: the CLI's catalogue, at the platform's version
   const said = JSON.parse(fs.readFileSync(path.join(platformOut, 'messages.json'), 'utf8'));
-  assert.deepEqual([said.app, said.version], ['paperboat', fs.readFileSync(path.join(repo, 'CMakeLists.txt'), 'utf8').match(/project\(paperboat VERSION ([\d.]+)/)![1]]);
-  assert.deepEqual(said.messages.map((m: {id: string}) => m.id), platform.map(m => m.id));
+  assert.deepEqual(
+    [said.app, said.version],
+    ['paperboat', fs.readFileSync(path.join(repo, 'CMakeLists.txt'), 'utf8').match(/project\(paperboat VERSION ([\d.]+)/)![1]],
+  );
+  assert.deepEqual(
+    said.messages.map((m: {id: string}) => m.id),
+    platform.map(m => m.id),
+  );
   assert.ok(said.messages.every((m: {from: string; level: string}) => m.from === 'server' && m.level === 'error'));
   // nothing left where the Launcher's export was before docs/export/launcher (the docs build reads the repository's)
   assert.ok(!fs.existsSync(path.join(root, 'docs/export')), 'apps/launcher/docs/export');
 });
 
 test('--check fails on a stale file, a missing one or one left over, and writes nothing', () => {
-  const file = path.join(out, 'messages.json'), extra = path.join(out, 'stale.json');
+  const file = path.join(out, 'messages.json'),
+    extra = path.join(out, 'stale.json');
   const was = fs.readFileSync(file, 'utf8');
   try {
     fs.writeFileSync(file, was.replace('"launcher.msg.', '"launcher.msg.x'));
@@ -176,17 +233,18 @@ test('--check fails on a stale file, a missing one or one left over, and writes 
     fs.rmSync(extra, {force: true});
   }
   // the platform's folder too
-  const pfile = path.join(platformOut, 'messages.json'), pwas = fs.readFileSync(pfile, 'utf8');
+  const pfile = path.join(platformOut, 'messages.json'),
+    pwas = fs.readFileSync(pfile, 'utf8');
   try {
     fs.writeFileSync(pfile, pwas.replace('"paperboat.msg.', '"paperboat.msg.x'));
-    assert.notEqual(exportCheck().status, 0, 'a stale file of the platform\'s');
+    assert.notEqual(exportCheck().status, 0, "a stale file of the platform's");
   } finally {
     fs.writeFileSync(pfile, pwas);
   }
   assert.equal(exportCheck().status, 0);
 });
 
-test('the build opens the next docs in a checkout, a release its own version\'s', () => {
+test("the build opens the next docs in a checkout, a release its own version's", () => {
   const build = fs.readFileSync(path.join(root, 'scripts/build.ts'), 'utf8');
   assert.match(build, /__DOCS__/);
   assert.match(build, /const docs = pre \? 'next' : /);

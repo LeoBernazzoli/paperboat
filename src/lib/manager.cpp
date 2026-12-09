@@ -337,7 +337,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   spec.readonly = req.readonly;
   spec.readonly_paths = readonly_paths;
 #ifdef __linux__
-  struct statfs sf {};
+  struct statfs sf{};
   spec.project_on_fuse = !project.empty() && statfs(project.c_str(), &sf) == 0 && sf.f_type == 0x65735546;  // FUSE_SUPER_MAGIC
 #endif
   spec.log = l.dir / "log.txt";
@@ -354,15 +354,14 @@ json Manager::acquire(const AcquireRequest& req, int client) {
       libs_copied_.insert(m->id());
     }
   }
-  spec.labels = {{"paperboat.daemon", options_.daemon_id}, {"paperboat.lease", l.id}, {"paperboat.runtime", m->id()},
-                 {"paperboat.mode", req.mode}, {"paperboat.owner", l.owner}, {"paperboat.digest", m->image_digest}};
+  spec.labels = {{"paperboat.daemon", options_.daemon_id}, {"paperboat.lease", l.id}, {"paperboat.runtime", m->id()}, {"paperboat.mode", req.mode}, {"paperboat.owner", l.owner}, {"paperboat.digest", m->image_digest}};
   l.instance.name = spec.name;
   l.isolation = backend->name() == "native"
                     ? std::vector<std::string>{req.readonly ? "native: environment cleaned, project read-only (" +
                                                                   ReadOnlyProject::mechanism() + ")"
-                                                            : readonly_paths.empty()
-                                                                  ? "native: environment cleaned, no sandbox"
-                                                                  : "native: environment cleaned, no sandbox (readonly_paths not kept)"}
+                                               : readonly_paths.empty()
+                                                   ? "native: environment cleaned, no sandbox"
+                                                   : "native: environment cleaned, no sandbox (readonly_paths not kept)"}
                     : isolation_flags(spec, backend->name(), availability_[backend->name()].selinux,
                                       availability_[backend->name()].rootless);
   for (const auto& w : req.policy.weakened()) later({{"event", "policy.weakened"}, {"lease", l.id}, {"runtime", l.runtime}, {"what", w}});
@@ -376,7 +375,8 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   try {
     // The image is pulled by its sha256 digest, which fixes its content. Its signer is checked once, in CI, when the
     // digest is pinned (scripts/check_runtime_signers.py), never on a user's machine: no cosign here (pb#300)
-    verified = backend->name() == "native" ? "native" : m->pinned() ? "digest" : "unpinned";
+    verified = backend->name() == "native" ? "native" : m->pinned() ? "digest"
+                                                                    : "unpinned";
     if (!backend->has_image(*m)) {
       emit({{"event", "runtime.pulling"}, {"runtime", m->id()}, {"backend", backend->name()}});
       const auto r = backend->pull(*m);
@@ -406,8 +406,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   done.verified = verified;
   done.state = "running";
   started_.notify_all();
-  later({{"event", "runtime.started"}, {"lease", done.id}, {"runtime", done.runtime}, {"backend", done.backend},
-         {"instance", done.instance.name}, {"mode", done.mode}, {"owner", done.owner}});
+  later({{"event", "runtime.started"}, {"lease", done.id}, {"runtime", done.runtime}, {"backend", done.backend}, {"instance", done.instance.name}, {"mode", done.mode}, {"owner", done.owner}});
   return to_json(done);
 }
 
@@ -567,11 +566,9 @@ void Manager::tick() {
         auto& l = it->second;
         // An exec runtime that finished with 0 did its job; anything else ending on its own failed.
         l->state = e.code == 0 && l->mode == "exec" ? "exited" : "failed";
-        l->error = l->state == "exited" ? "" : l->runtime + " exited" + (e.code >= 0 ? " with code " + std::to_string(e.code) : "") +
-                   (e.code == 137 ? " (killed: out of memory or SIGKILL)" : "");
+        l->error = l->state == "exited" ? "" : l->runtime + " exited" + (e.code >= 0 ? " with code " + std::to_string(e.code) : "") + (e.code == 137 ? " (killed: out of memory or SIGKILL)" : "");
         l->last_log = log;
-        later({{"event", "runtime.exited"}, {"lease", e.lease}, {"runtime", l->runtime}, {"exit_code", e.code},
-               {"state", l->state}, {"error", l->error}});
+        later({{"event", "runtime.exited"}, {"lease", e.lease}, {"runtime", l->runtime}, {"exit_code", e.code}, {"state", l->state}, {"error", l->error}});
       }
     }
     later.flush();
@@ -630,8 +627,7 @@ json Manager::backends() {
     const auto& a = availability_[b->name()];
     const std::string no = unavailable(b->name());
     std::lock_guard lock(unlisted_mutex_);
-    out.push_back({{"name", b->name()}, {"available", no.empty()}, {"detail", no.empty() ? a.detail : no}, {"rootless", a.rootless},
-                   {"selinux", a.selinux}, {"listed", !unlisted_.contains(b->name())}});
+    out.push_back({{"name", b->name()}, {"available", no.empty()}, {"detail", no.empty() ? a.detail : no}, {"rootless", a.rootless}, {"selinux", a.selinux}, {"listed", !unlisted_.contains(b->name())}});
   }
   return out;
 }
@@ -817,8 +813,7 @@ json Manager::volumes() {
       std::ifstream many(vol.path() / "projects.txt");  // a shared volume: a row per project it serves
       for (std::string p; std::getline(many, p);)
         if (!p.empty())
-          out.push_back({{"runtime", runtime.path().filename().string()}, {"project", p}, {"path", vol.path().string()},
-                         {"exists", fs::exists(p, ec)}, {"shared", true}});
+          out.push_back({{"runtime", runtime.path().filename().string()}, {"project", p}, {"path", vol.path().string()}, {"exists", fs::exists(p, ec)}, {"shared", true}});
     }
   return out;
 }

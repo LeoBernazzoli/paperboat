@@ -46,11 +46,10 @@ const fs::path kHome = fs::temp_directory_path() / ("pb-cli-test-" + std::to_str
 ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std::vector<std::pair<std::string, std::string>> env = {},
                   const fs::path& cwd = {}) {
   args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
-  env.insert(env.end(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()},
-                          {"PAPERBOAT_LAUNCHER_SOCKET", ""},
-                          // never GitHub: a test that reached it cached the real paperboat-examples for the next one (an
-                          // example's id is looked up there too); a test that wants a GitHub names its own
-                          {"PAPERBOAT_GITHUB_API", "file:///nowhere"}});  // never a running Launcher's (a test's own, given first, wins)
+  env.insert(env.end(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""},
+                         // never GitHub: a test that reached it cached the real paperboat-examples for the next one (an
+                         // example's id is looked up there too); a test that wants a GitHub names its own
+                         {"PAPERBOAT_GITHUB_API", "file:///nowhere"}});  // never a running Launcher's (a test's own, given first, wins)
   // by default no platform index: the shipped indexes.toml is paperboatlab's on GitHub, never read by a test (the
   // other data files aren't in this folder, so they're the build's)
   const fs::path no_indexes = kHome / "no-indexes";  // made each time: tests remove kHome
@@ -158,7 +157,8 @@ TEST_CASE("module toolkits names the build image's digest (Simplicial QA B2)", "
   fs::create_directories(rt);
   const std::string digest = "sha256:" + std::string(64, 'c');
   std::ofstream(rt / "runtime.toml") << "name = \"wasm-build\"\nversion = \"999.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
-                                        "[image]\nref = \"example.org/wasm-build:999\"\ndigest = \"" << digest << "\"\n";
+                                        "[image]\nref = \"example.org/wasm-build:999\"\ndigest = \""
+                                     << digest << "\"\n";
   const fs::path d = kHome / "digest-station";
   fs::create_directories(d);
   std::ofstream(d / "main.cpp") << "int main() {}\n";
@@ -178,8 +178,10 @@ TEST_CASE("module toolkits: the optional toolkits a station's module links, as t
   const std::string a(64, 'a'), b(64, 'b');
   std::ofstream(rt / "runtime.toml") << "name = \"wasm-build\"\nversion = \"999.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
                                         "[image]\nref = \"example.org/wasm-build:999\"\n[toolkits]\n"
-                                        "optimization = { version = \"0.1.1\", sources = \"" << a << "\" }\n"
-                                        "control = { version = \"0.3.0\", sources = \"" << b << "\", needs = [\"optimization\"] }\n";
+                                        "optimization = { version = \"0.1.1\", sources = \""
+                                     << a << "\" }\n"
+                                             "control = { version = \"0.3.0\", sources = \""
+                                     << b << "\", needs = [\"optimization\"] }\n";
   const fs::path data = kHome / "data";  // toolkits.toml's registry, which knows meshop; no index
   fs::create_directories(data);
   std::ofstream(data / "indexes.toml") << "";
@@ -189,19 +191,20 @@ TEST_CASE("module toolkits: the optional toolkits a station's module links, as t
     const fs::path d = kHome / name;
     fs::create_directories(d);
     std::ofstream(d / "main.cpp") << "int main() {}\n";
-    std::ofstream(d / "station.toml") << "[station]\nname = \"" << name << "\"\nlanguage = \"cpp\"\n" << station_toml;
+    std::ofstream(d / "station.toml") << "[station]\nname = \"" << name << "\"\nlanguage = \"cpp\"\n"
+                                      << station_toml;
     std::ofstream(d / "descriptor.toml") << descriptor;
     if (!reqs.empty()) std::ofstream(d / "toolkit_requirements.toml") << reqs;
     return d.string();
   };
   // the cart-pole's way: toolkit_requirements.toml and the descriptor's import; optimization comes with control
-  auto r = cli({"module", "toolkits", station("cart-pole", "", "import = [\"base\", \"control\", \"math\"]\n",
-                                                "[[toolkits]]\nname = \"control\"\n"), "--json"}, data);
+  auto r = cli({"module", "toolkits", station("cart-pole", "", "import = [\"base\", \"control\", \"math\"]\n", "[[toolkits]]\nname = \"control\"\n"), "--json"}, data);
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   CHECK(json::parse(r.stdout_text)["toolkits"] ==
         json::parse(R"([{"name": "control", "version": "0.3.0", "sources": ")" + b + R"(", "from": "image"},
-                        {"name": "optimization", "version": "0.1.1", "sources": ")" + a + R"(", "from": "image"}])"));
+                        {"name": "optimization", "version": "0.1.1", "sources": ")" +
+                    a + R"(", "from": "image"}])"));
   // station.toml's toolkits, and a block's use
   r = cli({"module", "toolkits", station("planner", "toolkits = [\"optimization\"]\n", "[[blocks]]\nuse = \"optimization/qp\"\n"), "--json"}, data);
   CHECK(json::parse(r.stdout_text)["toolkits"].size() == 1);
@@ -291,8 +294,7 @@ TEST_CASE("settings: a patch merged under a lock (null drops a key); twenty writ
 // `script` in sh with the CLI's environment ($1 the CLI, then `args`): for stdin and limits cli() can't give
 ProcessResult cli_sh(const std::string& script, std::vector<std::string> args = {}) {
   args.insert(args.begin(), {"sh", "-c", script, "sh", std::string(PAPERBOAT_BIN_DIR) + "/paperboat"});
-  return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()},
-                                            {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}}, std::chrono::seconds(30));
+  return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}}, std::chrono::seconds(30));
 }
 
 TEST_CASE("settings: nothing written over a file it can't read, nor a cut file on a failed write; a patch on stdin", "[cli]") {
@@ -320,7 +322,10 @@ TEST_CASE("settings: nothing written over a file it can't read, nor a cut file o
   const auto cut = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" settings set "$2")", {big});
   CHECK(cut.exit_code != 0);
   CHECK_THAT(cut.stderr_text + cut.stdout_text, ContainsSubstring("the file stays as it was"));
-  { std::ifstream in(file); CHECK(std::string((std::istreambuf_iterator<char>(in)), {}) == before); }
+  {
+    std::ifstream in(file);
+    CHECK(std::string((std::istreambuf_iterator<char>(in)), {}) == before);
+  }
   // stdin, past any argument's limit (128 KiB)
   const std::string huge = json{{"editor.themes", {{"mine", {{"base", std::string(200000, 'y')}}}}}}.dump();
   std::ofstream(kHome / "patch.json") << huge;
@@ -353,7 +358,8 @@ TEST_CASE("settings set with $fill: only what the file hasn't, a table merged by
   fs::create_directories(kHome);
   std::ofstream(file) << R"({"version": 1, "editor.keymap": "vim", "editor.themes": {"mine": {"base": "fleet"}}})";
   const json s = json::parse(cli({"settings", "set", R"({"$fill": true, "editor.keymap": "helix", "editor.lineHeight": 24,
-    "editor.themes": {"mine": {"base": "paperboat"}, "paper2": {"base": "paperboat"}}, "moved.malachite.toml": true})"}).stdout_text);
+    "editor.themes": {"mine": {"base": "paperboat"}, "paper2": {"base": "paperboat"}}, "moved.malachite.toml": true})"})
+                                 .stdout_text);
   CHECK(s["editor.keymap"] == "vim");                              // there already: stays
   CHECK(s["editor.lineHeight"] == 24);                             // missing: filled
   CHECK(s["editor.themes"]["mine"]["base"] == "fleet");            // a name there stays
@@ -561,7 +567,8 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
     if (key == "[packages]") text += line + "\n";
     std::ofstream(good / "app.toml") << text;
     const auto r = cli({"app", "check", good.string(), "--json"});
-    INFO(key << " → " << line << "\n" << text << r.stdout_text << r.stderr_text);
+    INFO(key << " → " << line << "\n"
+             << text << r.stdout_text << r.stderr_text);
     CHECK(r.exit_code == 1);
     const json j = json::parse(r.stdout_text);
     CHECK(j["ok"] == false);
@@ -570,7 +577,8 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
     CHECK_THAT(problems, ContainsSubstring(said));
     // and app install from it refuses, saying it
     const auto i = cli({"app", "install", j["name"].is_string() && !j["name"].get<std::string>().empty() ? j["name"].get<std::string>() : "good",
-                        "--from", good.string()}, data);
+                        "--from", good.string()},
+                       data);
     CHECK(i.exit_code == 2);
     CHECK_FALSE(fs::exists(kHome / "apps" / "good.toml"));
   }
@@ -608,9 +616,7 @@ TEST_CASE("toolkit info reads the repository, caches it, and says when it can't"
   const fs::path gh = kHome / "github", r = gh / "repos" / "paperboatlab" / "simplicial-toolkit-control";
   const auto put = [](const fs::path& f, const std::string& text) { fs::create_directories(f.parent_path()), std::ofstream(f) << text; };
   const std::string src = "engine/toolkit/control/src/";
-  put(r / "git" / "trees" / "HEAD", json{{"tree", {{{"path", src + "control/pid/pid.cpp"}, {"type", "blob"}}, {{"path", src + "control/pid"}, {"type", "tree"}},
-                                                   {{"path", src + "control/common.hpp"}, {"type", "blob"}}, {{"path", src + "register.cpp"}, {"type", "blob"}},
-                                                   {{"path", src + "control/blocks.toml"}, {"type", "blob"}}, {{"path", src + "control/lqr/lqr.cpp"}, {"type", "blob"}}}}}.dump());
+  put(r / "git" / "trees" / "HEAD", json{{"tree", {{{"path", src + "control/pid/pid.cpp"}, {"type", "blob"}}, {{"path", src + "control/pid"}, {"type", "tree"}}, {{"path", src + "control/common.hpp"}, {"type", "blob"}}, {{"path", src + "register.cpp"}, {"type", "blob"}}, {{"path", src + "control/blocks.toml"}, {"type", "blob"}}, {{"path", src + "control/lqr/lqr.cpp"}, {"type", "blob"}}}}}.dump());
   put(r / "contents" / src / "control" / "blocks.toml", "[[blocks]]\nuse = \"control/pid\"\ntype = \"pi\"\n");
   put(r / "contents" / "engine/toolkit/control/toolkit.toml", "name = \"control\"\nversion = \"0.3.0\"\n");
   put(r / "license", R"({"license": {"spdx_id": "GPL-3.0"}})");
@@ -724,11 +730,12 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
 TEST_CASE("package search and info read Julia's General registry, cache it, and say when they can't", "[cli]") {
   const fs::path gh = kHome / "github", g = gh / "repos" / "JuliaRegistries" / "General" / "contents";
   const auto put = [](const fs::path& f, const std::string& text) { fs::create_directories(f.parent_path()), std::ofstream(f) << text; };
-  put(g / "Registry.toml", "name = \"General\"\n[packages]\n"
-                           "a93c6f00-e57d-5684-b7b6-d8193f3e46c0 = { name = \"DataFrames\", path = \"D/DataFrames\" }\n"
-                           "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8 = { name = \"DataStructures\", path = \"D/DataStructures\" }\n"
-                           "11111111-1111-1111-1111-111111111111 = { name = \"MyData\", path = \"M/MyData\" }\n"
-                           "91a5bcdd-55d7-5caf-9e0b-520d859cae80 = { name = \"Plots\", path = \"P/Plots\" }\n");
+  put(g / "Registry.toml",
+      "name = \"General\"\n[packages]\n"
+      "a93c6f00-e57d-5684-b7b6-d8193f3e46c0 = { name = \"DataFrames\", path = \"D/DataFrames\" }\n"
+      "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8 = { name = \"DataStructures\", path = \"D/DataStructures\" }\n"
+      "11111111-1111-1111-1111-111111111111 = { name = \"MyData\", path = \"M/MyData\" }\n"
+      "91a5bcdd-55d7-5caf-9e0b-520d859cae80 = { name = \"Plots\", path = \"P/Plots\" }\n");
   put(g / "D" / "DataFrames" / "Package.toml", "name = \"DataFrames\"\nuuid = \"a93c6f00-e57d-5684-b7b6-d8193f3e46c0\"\nrepo = \"https://github.com/JuliaData/DataFrames.jl.git\"\n");
   put(g / "D" / "DataFrames" / "Versions.toml", "[\"1.9.0\"]\ngit-tree-sha1 = \"a\"\n[\"1.10.0\"]\ngit-tree-sha1 = \"b\"\n[\"2.0.0\"]\ngit-tree-sha1 = \"c\"\nyanked = true\n");
   put(gh / "repos" / "JuliaData" / "DataFrames.jl", R"({"description": "In-memory tabular data", "stargazers_count": 1845, "topics": ["data", "julia"], "html_url": "u"})");
@@ -961,7 +968,8 @@ TEST_CASE("an upgrade stops each user's idle paperboatd of the version before", 
   // dpkg's postinst on an aborted upgrade or remove: nothing
   fs::remove(said);
   CHECK(ProcessRunner::run_sync({"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh", "abort-upgrade"}, {},
-                                {{"PATH", bin.string() + ":/usr/bin:/bin"}, {"PAPERBOAT_PROC", proc.string()}}).ok());
+                                {{"PATH", bin.string() + ":/usr/bin:/bin"}, {"PAPERBOAT_PROC", proc.string()}})
+            .ok());
   CHECK_FALSE(fs::exists(said));
   fs::remove_all(kHome);
 }
@@ -1186,8 +1194,9 @@ TEST_CASE("session stop ends what its server started, also in a session of its o
   std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"spawn\"\nrepo = \"x/spawn\"\nlaunch = \"bin/serve\"\nport = 47230\n";
   std::ofstream(checkout / "bin" / "serve")
       << "#!/bin/sh\npython3 -c 'import os, sys, time\nos.setsid()\nopen(sys.argv[1] + \".new\", \"w\").write(str(os.getpid()))\n"
-         "os.rename(sys.argv[1] + \".new\", sys.argv[1])\ntime.sleep(300)' " << escaped.string() << " </dev/null >/dev/null 2>&1 &\n"
-         "exec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
+         "os.rename(sys.argv[1] + \".new\", sys.argv[1])\ntime.sleep(300)' "
+      << escaped.string() << " </dev/null >/dev/null 2>&1 &\n"
+                             "exec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   REQUIRE(cli({"app", "install", "spawn", "--from", checkout.string()}, data).ok());
   const int other = ProcessRunner::run_detached({"sleep", "300"});  // not the session's
@@ -1243,8 +1252,7 @@ TEST_CASE("app install from a release checks the tarball's SHA-256 first", "[cli
   const std::string good = "sha256:" + paperboat::update::sha256_file(tgz);
   const auto install = [&](const json& digest) {
     fs::create_directories(gh / "repos" / "x" / "demo");
-    std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{{{"tag_name", "v1.0.0"}, {"html_url", "u"},
-        {"assets", {{{"name", "demo-1.0.0.tar.gz"}, {"browser_download_url", "file://" + tgz.string()}, {"digest", digest}, {"size", 1}}}}}}.dump();
+    std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{{{"tag_name", "v1.0.0"}, {"html_url", "u"}, {"assets", {{{"name", "demo-1.0.0.tar.gz"}, {"browser_download_url", "file://" + tgz.string()}, {"digest", digest}, {"size", 1}}}}}}.dump();
     fs::remove_all(kHome / "cache");
     return cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}});
   };
@@ -1345,9 +1353,7 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
 
   const auto all = json::parse(run({"example", "list", "--json"}).stdout_text);
   REQUIRE(all.size() == 2);  // the pending one is left out
-  CHECK(all[0] == json{{"id", "hubs/lab"}, {"app", "malachite"}, {"kind", "hub"}, {"name", "Lab"}, {"description", "A study across the apps"},
-                       {"path", (repo / "hubs" / "lab").string()}, {"root", repo.string()}, {"source", "examples"}, {"package", nullptr},
-                       {"version", nullptr}, {"cache", false}});  // root: where examples are; source: paperboat-examples (pb#296)
+  CHECK(all[0] == json{{"id", "hubs/lab"}, {"app", "malachite"}, {"kind", "hub"}, {"name", "Lab"}, {"description", "A study across the apps"}, {"path", (repo / "hubs" / "lab").string()}, {"root", repo.string()}, {"source", "examples"}, {"package", nullptr}, {"version", nullptr}, {"cache", false}});  // root: where examples are; source: paperboat-examples (pb#296)
   CHECK(all[1]["id"] == "simplicial/09-synth-cpp");
   const auto sx = json::parse(run({"examples", "--app", "simplicial", "--json"}).stdout_text);
   REQUIRE(sx.size() == 1);
@@ -1355,7 +1361,7 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   CHECK(json::parse(run({"example", "list", "--app", "julix", "--json"}).stdout_text).empty());
   CHECK(run({"example", "open", "nope/nothing"}).exit_code == 2);
 
-   // its app not installed: said which to install
+  // its app not installed: said which to install
   CHECK_THAT(run({"example", "open", "simplicial/09-synth-cpp"}).stderr_text, ContainsSubstring("paperboat app install simplicial"));
   REQUIRE(run({"app", "install", "malachite", "--from", checkout.string()}).ok());
   const fs::path lab = repo / "hubs" / "lab", mine = kHome / "my hubs";
@@ -1410,7 +1416,7 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   CHECK(told(co["session"]).empty());
   CHECK(run({"app", "stop", "malachite"}).ok());
 
- // no checkout: GitHub's copy (a folder here, its tarball one top folder), kept a day
+  // no checkout: GitHub's copy (a folder here, its tarball one top folder), kept a day
   if (fs::exists(fs::path(PAPERBOAT_BIN_DIR).parent_path().parent_path() / "paperboat-examples" / "golden.py")) SKIP("a paperboat-examples checkout is beside this one");
   const fs::path gh = kHome / "github", tgz = gh / "repos" / "paperboatlab" / "paperboat-examples" / "tarball";
   fs::create_directories(tgz.parent_path());
@@ -1455,8 +1461,10 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
   // refused (126), or runs the script as it is, with a dnf that writes down what it installs; TAMPER changes the first
   // package in the cache while the "prompt" is open
   const fs::path bin = kHome / "pkexec-bin", installed = kHome / "dnf-installed";
-  put(stub, "#!/bin/sh\necho \"$1 $6 $7 $9\" >> " + said.string() + "\ncase ${STUB_EXIT:-0} in 126|127) echo 'Not authorized' >&2; exit $STUB_EXIT;; esac\n"
-            "[ -z \"$TAMPER\" ] || echo tampered >> \"$7\"\nshift\nPATH=" + bin.string() + ":$PATH exec \"$@\"\n");
+  put(stub, "#!/bin/sh\necho \"$1 $6 $7 $9\" >> " + said.string() +
+                "\ncase ${STUB_EXIT:-0} in 126|127) echo 'Not authorized' >&2; exit $STUB_EXIT;; esac\n"
+                "[ -z \"$TAMPER\" ] || echo tampered >> \"$7\"\nshift\nPATH=" +
+                bin.string() + ":$PATH exec \"$@\"\n");
   put(bin / "dnf", "#!/bin/sh\necho \"$*\" >> " + installed.string() + "\nexit ${STUB_EXIT:-0}\n");
   fs::permissions(stub, fs::perms::owner_all);
   fs::permissions(bin / "dnf", fs::perms::owner_all);
@@ -1465,8 +1473,7 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
   const auto update = [&](std::vector<std::string> args, std::string exit = "0", std::string sys = "rpm x86_64 cli devel", std::string tamper = "",
                           std::vector<std::pair<std::string, std::string>> env = {}) {
     args.insert(args.begin(), "update");
-    env.insert(env.end(), {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_UPDATE_SYSTEM", sys},
-                           {"PAPERBOAT_UPDATE_RUNNER", stub.string()}, {"STUB_EXIT", exit}, {"TAMPER", tamper}});
+    env.insert(env.end(), {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_UPDATE_SYSTEM", sys}, {"PAPERBOAT_UPDATE_RUNNER", stub.string()}, {"STUB_EXIT", exit}, {"TAMPER", tamper}});
     return cli(args, {}, env);
   };
   const auto stub_said = [&] { std::ifstream in(said); std::string l; std::getline(in, l); return l; };
@@ -1723,7 +1730,7 @@ TEST_CASE("package install: from where it says; a bad manifest names its key", "
   const fs::path bad = kHome / "bad-package";
   fs::create_directories(bad);
   std::ofstream(bad / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"b\"\nversion = \"1.0.0\"\n"
-                                                    "[[addon]]\nkind = \"toolkit\"\nname = \"x\"\nsource = { git = \"https://example.org/x.git\" }\n";
+                                                   "[[addon]]\nkind = \"toolkit\"\nname = \"x\"\nsource = { git = \"https://example.org/x.git\" }\n";
   const auto b = cli({"package", "info", "--from", bad.string()});
   CHECK(b.exit_code == 2);
   CHECK_THAT(b.stderr_text, ContainsSubstring("addon[0].source.commit: missing"));
@@ -2121,8 +2128,9 @@ fs::path package_folder(const std::string& name, const std::string& addons, cons
   fs::create_directories(dir / "rt");
   std::ofstream(dir / "kits" / "kit-a" / "kit.toml") << "name = \"kit-a\"\n";
   std::ofstream(dir / "rt" / "tiny.runtime.toml") << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
-                                                      "[native]\nrequires = \"sh\"\n";
-  std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"1.0.0\"\n" << extra << addons;
+                                                     "[native]\nrequires = \"sh\"\n";
+  std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"1.0.0\"\n"
+                                                << extra << addons;
   return dir;
 }
 const std::string kKit = "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-a\"\nsource = { path = \"kits/kit-a\" }\n";
@@ -2294,10 +2302,11 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                          "[packages]\nkind = \"demo-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
                       // the versioned one keeps its own folder: its remove leaves a marker there, which no other test should list
                       << "start = 'L=\"$PAPERBOAT_DEPS/" << dir << "\"; mkdir -p \"$L\"; '\n"
-                      << (user ? "user_start = 'L=\"$PAPERBOAT_DEPS/" + dir + "\"; mkdir -p \"$L\"; '\n"
-                                 // the check: the adds on a scratch copy; a name starting Bad conflicts, as a resolver would say
-                                 "user_check = 'S=$(mktemp -d); cp -R \"$L/.\" \"$S\"; L=$S; '\n"
-                                 "user_check_end = 'true'\n"
+                      << (user ? "user_start = 'L=\"$PAPERBOAT_DEPS/" + dir +
+                                     "\"; mkdir -p \"$L\"; '\n"
+                                     // the check: the adds on a scratch copy; a name starting Bad conflicts, as a resolver would say
+                                     "user_check = 'S=$(mktemp -d); cp -R \"$L/.\" \"$S\"; L=$S; '\n"
+                                     "user_check_end = 'true'\n"
                                : "")
                       // Kill*: the check (or add) killed, as SIGKILL would (pb#410)
                       // Offline*: the resolver can't reach the server, as Pkg says it offline (QA of P8, B7)
@@ -2309,12 +2318,12 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                          "add_url = 'n={name}; n=${n##*/}; echo {name} > \"$L/${n%.git}\"; '\n"
                       // a URL at a commit (a package's git source, pb#260): the file keeps both
                       << (git ? "add_url_rev = 'n={name}; n=${n##*/}; echo {name} {version} > \"$L/${n%.git}\"; '\n" : "")
-                      << 
-                         // from a folder (a made package's, paperboat#259): its own name, so a test sees which way it went in, and
-                         // what the folder held
-                         "make = ['.lib']\nadd_path = 'ls \"$PAPERBOAT_SOURCE\" > \"$L/folder-{name}\"; '\n"
-                         "remove = 'rm -f \"$L/{name}\"; '\n"
-                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n"
+                      <<
+      // from a folder (a made package's, paperboat#259): its own name, so a test sees which way it went in, and
+      // what the folder held
+      "make = ['.lib']\nadd_path = 'ls \"$PAPERBOAT_SOURCE\" > \"$L/folder-{name}\"; '\n"
+      "remove = 'rm -f \"$L/{name}\"; '\n"
+      "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n"
                       // a remove that names the version it was given, so a test sees which one went
                       << (versioned ? "remove_version = 'rm \"$L/{name}\"; echo {version} > \"$L/removed-{name}-{version}\"; '\n" : "");
   const auto r = cli({"addon", "add", "runtime", file.string()}, {}, env);
@@ -2654,12 +2663,12 @@ TEST_CASE("an add that replaces your record of a library removes the version it 
   const std::string start = "L='" + host.string() + "'; ";
   const auto runtime = [&](const std::string& name, const std::string& add_version) {
     std::ofstream(file) << "name = \"" << name << "\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
-                           "[native]\nrequires = \"sh\"\n"
-                           "[packages]\nkind = \"multi2-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                                                  "[native]\nrequires = \"sh\"\n"
+                                                  "[packages]\nkind = \"multi2-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
                         << "start = \"" << start << "\"\nuser_start = \"" << start << "\"\n"
                         << "add = 'touch \"$L/{name} 9.9.9\"; '\nadd_version = '" << add_version << "'\n"
-                           "remove = 'rm -f \"$L/{name} \"*; '\nremove_version = 'rm \"$L/{name} {version}\"; touch \"$L/.removed-{name}-{version}\"; '\n"
-                           "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/}\"; done; true'\n";
+                                                                                                    "remove = 'rm -f \"$L/{name} \"*; '\nremove_version = 'rm \"$L/{name} {version}\"; touch \"$L/.removed-{name}-{version}\"; '\n"
+                                                                                                    "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/}\"; done; true'\n";
     REQUIRE(cli({"addon", "add", "runtime", file.string()}).ok());
   };
   runtime("multi2rt", "touch \"$L/{name} {version}\"; ");  // omc's: a folder per version, side by side
@@ -2872,8 +2881,9 @@ TEST_CASE("package install --replace: the package's pinned version takes the pla
   // a failed install puts yours back, at the version you had, loose
   REQUIRE(cli({"addon", "add", "demo-mlib", "Mod@4.1"}, {}, kNative).ok());
   handler_app("demo-kit");  // its install of `breaks` fails
-  const fs::path breaking = package_folder("msl-breaks", "[[addon]]\nkind = \"demo-mlib\"\nname = \"Mod\"\nsource = { registry = \"Demo\", version = \"4.0\" }\n"
-                                                         "[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
+  const fs::path breaking = package_folder("msl-breaks",
+                                           "[[addon]]\nkind = \"demo-mlib\"\nname = \"Mod\"\nsource = { registry = \"Demo\", version = \"4.0\" }\n"
+                                           "[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
   r = cli({"package", "install", "--from", breaking.string(), "--replace"}, {}, kNative);
   INFO(r.stdout_text << r.stderr_text);
   CHECK(r.exit_code == 1);
@@ -2930,8 +2940,9 @@ TEST_CASE("for every folder, the adds are checked on a scratch copy first; a con
   CHECK(record("BadOne").is_null());
 
   // a package: its add-ons checked together before any goes in
-  const fs::path dir = package_folder("lib-clash", "[[addon]]\nkind = \"demo-lib\"\nname = \"Good\"\nsource = { registry = \"Demo\", version = \"1\" }\n"
-                                                   "[[addon]]\nkind = \"demo-lib\"\nname = \"BadTwo\"\nsource = { registry = \"Demo\", version = \"1\" }\n");
+  const fs::path dir = package_folder("lib-clash",
+                                      "[[addon]]\nkind = \"demo-lib\"\nname = \"Good\"\nsource = { registry = \"Demo\", version = \"1\" }\n"
+                                      "[[addon]]\nkind = \"demo-lib\"\nname = \"BadTwo\"\nsource = { registry = \"Demo\", version = \"1\" }\n");
   r = cli({"package", "install", "--from", dir.string()}, {}, kNative);
   INFO(r.stdout_text << r.stderr_text);
   CHECK(r.exit_code == 1);
@@ -3301,7 +3312,8 @@ TEST_CASE("package pack with its defaults, run inside the package's folder", "[c
   const fs::path file = dir / "here-1.0.0.pbpkg";
   REQUIRE(fs::exists(file));
   // the next version, packed in the same folder, never carries the last one's archive
-  std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"here\"\nversion = \"1.0.1\"\n" << kKit;
+  std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"here\"\nversion = \"1.0.1\"\n"
+                                                << kKit;
   REQUIRE(cli({"package", "pack"}, {}, {}, dir).ok());
   const auto list = ProcessRunner::run_sync({"tar", "-tzf", (dir / "here-1.0.1.pbpkg").string()}, {}, {}, std::chrono::seconds(20));
   CHECK_THAT(list.stdout_text, ContainsSubstring("kits/kit-a/kit.toml"));
@@ -3362,7 +3374,8 @@ void tag_folder(const fs::path& dir, const std::string& tag) {
   git({"tag", tag});
 }
 void set_version(const fs::path& dir, const std::string& name, const std::string& version, const std::string& addons, const std::string& extra = "") {
-  std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << version << "\"\n" << extra << addons;
+  std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << version << "\"\n"
+                                                << extra << addons;
 }
 
 }  // namespace
@@ -3479,12 +3492,13 @@ std::string publish(const std::string& file, const fs::path& folder, const std::
 std::string publish_odd(const std::string& file, const std::string& name, const std::string& kind, const std::string& target = "") {
   const fs::path to = kWeb / "example.org" / file;
   fs::create_directories(to.parent_path());
-  const std::string py = "import io, sys, tarfile\n"
-                         "with tarfile.open(sys.argv[1], 'w:gz') as t:\n"
-                         "  d = tarfile.TarInfo('top'); d.type = tarfile.DIRTYPE; d.mode = 0o755; t.addfile(d)\n"
-                         "  i = tarfile.TarInfo(sys.argv[2])\n"
-                         "  if sys.argv[3] == 'link':\n    i.type = tarfile.SYMTYPE; i.linkname = sys.argv[4]; t.addfile(i)\n"
-                         "  else:\n    i.size = 2; t.addfile(i, io.BytesIO(b'x\\n'))\n";
+  const std::string py =
+      "import io, sys, tarfile\n"
+      "with tarfile.open(sys.argv[1], 'w:gz') as t:\n"
+      "  d = tarfile.TarInfo('top'); d.type = tarfile.DIRTYPE; d.mode = 0o755; t.addfile(d)\n"
+      "  i = tarfile.TarInfo(sys.argv[2])\n"
+      "  if sys.argv[3] == 'link':\n    i.type = tarfile.SYMTYPE; i.linkname = sys.argv[4]; t.addfile(i)\n"
+      "  else:\n    i.size = 2; t.addfile(i, io.BytesIO(b'x\\n'))\n";
   REQUIRE(ProcessRunner::run_sync({"python3", "-c", py, to.string(), name, kind, target}).ok());
   return paperboat::update::sha256_file(to);
 }
@@ -3860,7 +3874,7 @@ TEST_CASE("example add-ons: a failing install leaves no folder and no record (re
   // a later add-on fails: the package's example, already in, goes again with the rest of the transaction
   handler_app("demo-kit");
   const fs::path dir = package_folder("optim-breaks", example_addon("lqr-cart") +
-                                                      "[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
+                                                          "[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
   example_in(dir, "lqr-cart", "LQR cart");
   auto r = cli({"package", "install", "--from", dir.string()});
   CHECK_FALSE(r.ok());
@@ -4058,12 +4072,14 @@ TEST_CASE("example check: each [[check]] run headless against its golden file; -
            "[[check]]\nrun = [\"sh\", \"-c\", \"echo '{\\\"x\\\": 1.0000001, \\\"y\\\": [1, 2], \\\"z\\\": 9}'\"]\noutput = \"json\"\nvars = [\"x\", \"y\"]\n"
            "golden = \"golden.json\"\natol = 1e-3\n");
   put(ex / "json" / "golden.json", "{\n  \"x\": 1.0,\n  \"y\": [1, 2]\n}\n");
-  manifest(ex / "csv", "[[check]]\nrun = [\"sh\", \"-c\", \"printf '\\\"time\\\",\\\"x\\\"\\\\n0,1\\\\n1,2.5\\\\n' > res.csv\"]\noutput = \"csv\"\nfile = \"res.csv\"\n"
-                       "vars = [\"time\", \"x\"]\ngolden = \"golden.json\"\n");
+  manifest(ex / "csv",
+           "[[check]]\nrun = [\"sh\", \"-c\", \"printf '\\\"time\\\",\\\"x\\\"\\\\n0,1\\\\n1,2.5\\\\n' > res.csv\"]\noutput = \"csv\"\nfile = \"res.csv\"\n"
+           "vars = [\"time\", \"x\"]\ngolden = \"golden.json\"\n");
   put(ex / "csv" / "golden.json", "{\n  \"time\": [0, 1],\n  \"x\": [1, 2.5]\n}\n");
-  manifest(ex / "station", "[[check]]\nrun = [\"sh\", \"-c\", \"echo '{\\\"type\\\":\\\"signal\\\",\\\"node\\\":\\\"n1\\\",\\\"v\\\":0.5}'; "
-                           "echo '{\\\"type\\\":\\\"log\\\",\\\"text\\\":\\\"settled at 0.5\\\"}'; echo '{\\\"type\\\":\\\"run.finished\\\",\\\"status\\\":\\\"done\\\"}'\"]\n"
-                           "output = \"simplicial\"\ngolden = \"expected.json\"\n");
+  manifest(ex / "station",
+           "[[check]]\nrun = [\"sh\", \"-c\", \"echo '{\\\"type\\\":\\\"signal\\\",\\\"node\\\":\\\"n1\\\",\\\"v\\\":0.5}'; "
+           "echo '{\\\"type\\\":\\\"log\\\",\\\"text\\\":\\\"settled at 0.5\\\"}'; echo '{\\\"type\\\":\\\"run.finished\\\",\\\"status\\\":\\\"done\\\"}'\"]\n"
+           "output = \"simplicial\"\ngolden = \"expected.json\"\n");
   put(ex / "station" / "expected.json", "{\"status\": \"done\", \"signals\": {\"n1\": [0.4, 0.2]}, \"logs\": [\"settled\"]}\n");
   manifest(ex / "builds", "[[check]]\nbuild = [[\"sh\", \"-c\", \"mkdir -p build && touch build/made\"]]\nrun = [\"test\", \"-f\", \"{dir}/build/made\"]\noutput = \"exit\"\n");
   manifest(ex / "waits", "pending = \"ex#1: not yet\"\n");
@@ -4169,7 +4185,8 @@ std::shared_ptr<void> serve_git(const fs::path& root, int port) {
                           "        self.wfile.write(rest)\n"
                           "    do_GET = do_POST = go\n"
                           "    def log_message(self, *a): pass\n"
-                          "http.server.HTTPServer(('127.0.0.1', " << port << "), H).serve_forever()\n";
+                          "http.server.HTTPServer(('127.0.0.1', "
+                       << port << "), H).serve_forever()\n";
   const int pid = ProcessRunner::run_detached({"python3", serve.string(), root.string()});
   std::shared_ptr<void> server(nullptr, [pid](void*) { ProcessRunner::kill_pid(pid); });
   for (int i = 0; i < 50 && ProcessRunner::run_sync({"curl", "-s", "http://127.0.0.1:" + std::to_string(port) + "/"}).exit_code == 7; ++i)
@@ -4739,9 +4756,7 @@ TEST_CASE("a command that changes packages while another one does is refused, na
     REQUIRE(fs::exists(journal));
     // while installing, neither upbusy nor kit-a is in installed.toml: an add-on add or remove found no package to wait for
     for (const std::vector<std::string>& c : std::vector<std::vector<std::string>>{
-             {"package", "remove", "upbusy"}, {"package", "update", "upbusy"}, {"package", "install", "--from", dir.string()}, {"package", "install", "upbusy"},
-             {"addon", "add", "demo-kit", "kit-a"}, {"addon", "remove", "demo-kit", "kit-a"}, {"package", "install", "--from", other.string()},
-             {"package", "doctor", "--fix"}}) {
+             {"package", "remove", "upbusy"}, {"package", "update", "upbusy"}, {"package", "install", "--from", dir.string()}, {"package", "install", "upbusy"}, {"addon", "add", "demo-kit", "kit-a"}, {"addon", "remove", "demo-kit", "kit-a"}, {"package", "install", "--from", other.string()}, {"package", "doctor", "--fix"}}) {
       const auto r = cli(c);
       INFO(c[0] << " " << c[1] << ": " << r.stdout_text << r.stderr_text);
       CHECK(r.exit_code == 2);
@@ -4847,8 +4862,9 @@ TEST_CASE("doctor reports a package with two records (pb#342)", "[cli][package-i
 TEST_CASE("a git add-on is installed from its kept copy, never fetched again, when one is kept (a restore, offline)", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
   // a package whose add-on's repository can't be reached; its copy kept as an install keeps it
-  const fs::path dir = package_folder("offline", "[[addon]]\nkind = \"demo-kit\"\nname = \"far\"\n"
-                                                 "source = { git = \"https://example.invalid/far.git\", tag = \"v1\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n");
+  const fs::path dir = package_folder("offline",
+                                      "[[addon]]\nkind = \"demo-kit\"\nname = \"far\"\n"
+                                      "source = { git = \"https://example.invalid/far.git\", tag = \"v1\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n");
   const fs::path kept = kHome / "packages" / "src" / "offline" / "1.0.0-addons" / "demo-kit-far-0123456789abcdef0123456789abcdef01234567";
   fs::create_directories(kept);
   std::ofstream(kept / "kit.toml") << "name = \"far\"\n";
@@ -4871,7 +4887,8 @@ TEST_CASE("package update keeps a package's project add-ons in their project", "
     std::ofstream(kHome / "packages" / "installed.toml")
         << "[[package]]\nname = 'upproj'\nversion = '1.0.0'\nsource = '" << dir.string() << "'\ninstalled = '2026-12-05T00:00:00Z'\n"
         << "\n[[addon]]\nkind = 'julia-package'\nname = 'Example'\nowner = 'upproj'\nowners = ['upproj']\nby = 'runtime julia'\nsource = 'General Example@0.5.4'\n"
-           "project = '" << project.string() << "'\n";
+           "project = '"
+        << project.string() << "'\n";
   }
   set_version(dir, "upproj", "1.1.0", "[[addon]]\nkind = \"julia-package\"\nname = \"Example\"\nsource = { registry = \"General\", version = \"0.5.5\" }\n");
   const auto plan_free = cli({"package", "update", "upproj", "--dry-run", "--json"});
@@ -5033,7 +5050,8 @@ TEST_CASE("package check compares the version a package's add-on was installed a
   {  // the app's install is told the version
     const fs::path bin = kHome / "apps" / "demo" / "bin" / "demo";
     const std::string script = slurp(bin);
-    std::ofstream(bin) << "#!/bin/sh\necho \"$PAPERBOAT_ADDON_VERSION\" >> '" << (kHome / "demo-versions").string() << "'\n" << script.substr(script.find('\n') + 1);
+    std::ofstream(bin) << "#!/bin/sh\necho \"$PAPERBOAT_ADDON_VERSION\" >> '" << (kHome / "demo-versions").string() << "'\n"
+                       << script.substr(script.find('\n') + 1);
     fs::remove(kHome / "demo-versions");
   }
   const fs::path dir = package_folder("kitpkg", kKit);  // kit-a, at its package's version, 1.0.0
@@ -5123,7 +5141,8 @@ TEST_CASE("package check offers no install that can't happen, and says why (pb#3
   const auto entry = [&](const std::string& pkg, const std::string& version, const std::string& addon) {
     fs::create_directories(lab / "packages" / pkg);
     std::ofstream(lab / "packages" / pkg / (version + ".toml"))
-        << "paperboat-package = 1\n[package]\nname = \"" << pkg << "\"\nversion = \"" << version << "\"\n" << addon;
+        << "paperboat-package = 1\n[package]\nname = \"" << pkg << "\"\nversion = \"" << version << "\"\n"
+        << addon;
   };
   const auto toolkit = [](const std::string& name, const std::string& tag, const std::string& provides) {
     return "[[addon]]\nkind = \"toolkit\"\nname = \"" + name + "\"\nprovides = [" + provides + "]\nsource = { git = \"https://example.org/" + name +
@@ -5176,7 +5195,8 @@ TEST_CASE("package check: each need's state, and an install only when a version 
                          const std::string& extra = "") {
     fs::create_directories(lab / "packages" / pkg);
     std::ofstream(lab / "packages" / pkg / (version + ".toml"))
-        << "paperboat-package = 1\n[package]\nname = \"" << pkg << "\"\nversion = \"" << version << "\"\n" << extra << "[[addon]]\nkind = \"" << kind
+        << "paperboat-package = 1\n[package]\nname = \"" << pkg << "\"\nversion = \"" << version << "\"\n"
+        << extra << "[[addon]]\nkind = \"" << kind
         << "\"\nname = \"" << addon << "\"\nprovides = [" << provides << "]\n"
         << "source = { git = \"https://example.org/" << pkg << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
   };
@@ -5389,7 +5409,8 @@ namespace {
 void kit_entry(const fs::path& root, const std::string& name, const std::string& version, const std::string& deps = "") {
   fs::create_directories(root / "packages" / name);
   std::ofstream(root / "packages" / name / (version + ".toml"))
-      << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << version << "\"\ndescription = \"" << name << " kit\"\n" << deps
+      << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << version << "\"\ndescription = \"" << name << " kit\"\n"
+      << deps
       << "[[addon]]\nkind = \"demo-kit\"\nname = \"" << name << "\"\nprovides = [\"" << name << "_block\"]\n"
       << "source = { git = \"https://example.invalid/" << name << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
 }
@@ -5592,7 +5613,8 @@ TEST_CASE("two refreshes of an index at once: from a cold cache both read it, an
 
   fs::remove_all(cache);  // cold: no copy yet
   auto [a, b] = both("cold");
-  INFO(a.stderr_text << "\n" << b.stderr_text);
+  INFO(a.stderr_text << "\n"
+                     << b.stderr_text);
   REQUIRE(a.ok());
   REQUIRE(b.ok());
   CHECK(json::parse(a.stdout_text)[0]["version"] == "0.3.0");
@@ -5603,7 +5625,8 @@ TEST_CASE("two refreshes of an index at once: from a cold cache both read it, an
   // stale: an hour old, so both would fetch; the second finds it fetched once it has the lock
   fs::last_write_time(cache / ".paperboat-fetched", fs::file_time_type::clock::now() - std::chrono::hours(2));
   auto [c, d] = both("stale");
-  INFO(c.stderr_text << "\n" << d.stderr_text);
+  INFO(c.stderr_text << "\n"
+                     << d.stderr_text);
   REQUIRE(c.ok());
   REQUIRE(d.ok());
   CHECK_THAT(c.stderr_text + d.stderr_text, !ContainsSubstring("offline"));
@@ -5830,10 +5853,13 @@ TEST_CASE("a signed index's serial only goes up: an older signed snapshot is ref
   // signed without a serial: refused
   std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"replay\"\n";
   std::ofstream(idx / "SHA256SUMS") << "";
-  REQUIRE(ProcessRunner::run_sync({"python3", "-c", "import sys,hashlib,pathlib,subprocess;r=pathlib.Path(sys.argv[1]);"
+  REQUIRE(ProcessRunner::run_sync({"python3", "-c",
+                                   "import sys,hashlib,pathlib,subprocess;r=pathlib.Path(sys.argv[1]);"
                                    "(r/'SHA256SUMS').write_text(hashlib.sha256((r/'index.toml').read_bytes()).hexdigest()+'  index.toml\\n');"
                                    "(r/'SHA256SUMS.sig').unlink();subprocess.run(['ssh-keygen','-q','-Y','sign','-f',sys.argv[2],'-n','paperboat-index',str(r/'SHA256SUMS')],check=True)",
-                                   idx.string(), key.string()}, {}, {}, std::chrono::seconds(30)).ok());
+                                   idx.string(), key.string()},
+                                  {}, {}, std::chrono::seconds(30))
+              .ok());
   CHECK_THAT(cli({"package", "search", "o"}).stderr_text, ContainsSubstring("signed without a serial"));
   REQUIRE(cli({"index", "remove", "replay"}).ok());  // forgets its serial: added again, the old snapshot is fresh trust
   CHECK(slurp(kHome / "index-serials.toml").find("replay") == std::string::npos);
@@ -5844,7 +5870,7 @@ TEST_CASE("a signed index's serial only goes up: an older signed snapshot is ref
   fs::remove_all(idx);
   fs::copy(old, idx, fs::copy_options::recursive);
   for (const std::string& bad : std::vector<std::string>{bare + "\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                                                    bare + " test\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ssh-rsa AAAA"}) {
+                                                         bare + " test\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ssh-rsa AAAA"}) {
     std::ofstream(kHome / "indexes.toml") << "[[index]]\nname = \"replay\"\nsource = \"" << idx.string() << "\"\nkey = " << json(bad).dump() << "\n";
     r = cli({"package", "search", "o", "--json"});
     CHECK(json::parse(r.stdout_text).empty());
@@ -5899,7 +5925,8 @@ TEST_CASE("two reads of a signed index at once both read it: its serial is recor
   std::this_thread::sleep_for(std::chrono::milliseconds(700));
   std::ofstream(go) << "go\n";
   const auto a = first.get(), b = second.get();
-  INFO(a.stderr_text << "\n" << b.stderr_text);
+  INFO(a.stderr_text << "\n"
+                     << b.stderr_text);
   CHECK(lists_control(a));
   CHECK(lists_control(b));
   CHECK(toml::parse_file((kHome / "index-serials.toml").string())["serialrace"].value_or(std::int64_t{0}) > 0);
@@ -5912,7 +5939,8 @@ TEST_CASE("two reads of a signed index at once both read it: its serial is recor
     auto x = std::async(std::launch::async, [&] { return cli({"package", "search", "control", "--json"}); });
     auto y = std::async(std::launch::async, [&] { return cli({"package", "search", "control", "--json"}); });
     const auto rx = x.get(), ry = y.get();
-    if (!lists_control(rx) || !lists_control(ry)) ++lost, UNSCOPED_INFO(rx.stderr_text << "\n" << ry.stderr_text);
+    if (!lists_control(rx) || !lists_control(ry)) ++lost, UNSCOPED_INFO(rx.stderr_text << "\n"
+                                                                                       << ry.stderr_text);
   }
   CHECK(lost == 0);
   REQUIRE(cli({"index", "remove", "serialrace"}).ok());
@@ -6100,7 +6128,8 @@ TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a pub
   const auto example_entry = [&](const std::string& keys) {
     fs::create_directories(idx / "packages" / "carts");
     std::ofstream(idx / "packages" / "carts" / "1.0.0.toml")
-        << "paperboat-package = 1\n[package]\nname = \"carts\"\nversion = \"1.0.0\"\n[[addon]]\nkind = \"example\"\nname = \"pole\"\n" << keys
+        << "paperboat-package = 1\n[package]\nname = \"carts\"\nversion = \"1.0.0\"\n[[addon]]\nkind = \"example\"\nname = \"pole\"\n"
+        << keys
         << "source = { git = \"file://" << exrepo.string() << "\", tag = \"v1.0.0\", commit = \"" << excommit << "\" }\n";
   };
   entry(commit);
@@ -6198,7 +6227,8 @@ TEST_CASE("toolkit list: the index's toolkit packages over toolkits.toml, with n
   const auto entry = [&](const std::string& name, const std::string& v, const std::string& provides, const std::string& deps) {
     std::ofstream(idx / "packages" / name / (v + ".toml"))
         << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << v << "\"\ndescription = \"" << name << " " << v
-        << "\"\nrepo = \"https://example.org/" << name << ".git\"\n" << deps << "[[addon]]\nkind = \"toolkit\"\nname = \"" << name
+        << "\"\nrepo = \"https://example.org/" << name << ".git\"\n"
+        << deps << "[[addon]]\nkind = \"toolkit\"\nname = \"" << name
         << "\"\nsource = { git = \"https://example.org/" << name << ".git\", tag = \"v" << v << "\", commit = \"" << std::string(40, v[0])
         << "\" }\nprovides = [" << provides << "]\n";
   };
@@ -6383,7 +6413,8 @@ TEST_CASE("an app's packages: installed with it at its version, refused to remov
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   const auto registry = [&](const std::string& pins) {
     std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"pinapp\"\nlabel = \"Pin App\"\nrepo = \"x/pinapp\"\nlaunch = \"bin/serve\"\nport = 47220\n"
-                                         "uses = [\"demo-kit\", \"example\"]\n" << pins;
+                                         "uses = [\"demo-kit\", \"example\"]\n"
+                                      << pins;
   };
   registry("packages = { plots = \"0.4.1\" }\n");
   std::ofstream(kHome / "demo-list.json") << "[{\"name\": \"plots\"}]";  // what the kit handler says it has
@@ -6527,7 +6558,8 @@ TEST_CASE("an app's pin never loses the package you had: back from its kept sour
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   const auto registry = [&](const std::string& pins) {
     std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"pinapp\"\nlabel = \"Pin App\"\nrepo = \"x/pinapp\"\nlaunch = \"bin/serve\"\nport = 47220\n"
-                                         "uses = [\"demo-kit\"]\n" << pins;
+                                         "uses = [\"demo-kit\"]\n"
+                                      << pins;
   };
   std::ofstream(kHome / "demo-list.json") << "[{\"name\": \"plots\"}]";
   const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data); };
@@ -6714,7 +6746,8 @@ void app_entry(const fs::path& index, const std::string& app, const std::string&
   fs::create_directories(index / "packages" / app);
   std::ofstream(index / "packages" / app / (version + ".toml"))
       << "paperboat-package = 1\n[package]\nname = \"" << app << "\"\nversion = \"" << version << "\"\ndescription = \"The " << app << " app\"\n"
-      << "repo = \"https://example.org/" << app << "\"\n" << url_addon("app", app, file, sha) << "[[addon]]\nkind = \"example\"\nname = \"hello\"\ndescription = \"Hello\"\napp = \"" << app
+      << "repo = \"https://example.org/" << app << "\"\n"
+      << url_addon("app", app, file, sha) << "[[addon]]\nkind = \"example\"\nname = \"hello\"\ndescription = \"Hello\"\napp = \"" << app
       << "\"\nsource = { url = \"https://example.org/" << file << "\", sha256 = \"" << sha << "\", subdir = \"examples/hello\" }\n";
   fs::copy_file(rel / "app.toml", index / "packages" / app / (version + ".app.toml"), fs::copy_options::overwrite_existing);
 }
@@ -6951,7 +6984,8 @@ TEST_CASE("scripts/check_index.py: a runtime add-on's image is pinned by digest 
     fs::remove_all(src);
     fs::create_directories(src / "patio-0.1.0" / "runtime" / "ros2");
     std::ofstream(src / "patio-0.1.0" / "runtime" / "ros2" / "runtime.toml")
-        << "name = \"ros2\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n[image]\n" << image;
+        << "name = \"ros2\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n[image]\n"
+        << image;
     const std::string sha = publish("patio-0.1.0.tar.gz", src, {"patio-0.1.0"});
     fs::create_directories(idx / "packages" / "patio");
     std::ofstream(idx / "packages" / "patio" / "0.1.0.toml") << "paperboat-package = 1\n[package]\nname = \"patio\"\nversion = \"0.1.0\"\n"
@@ -6998,11 +7032,13 @@ TEST_CASE("scripts/apps_from_index.py: apps.toml's entries for the index's apps,
   fs::remove_all(kHome);
   const fs::path idx = index_folder("apps-make"), apps = kHome / "apps.toml";
   app_entry(idx, "demoapp", "1.0.0", 30475);
-  app_entry(idx, "demoapp", "1.1.0", 30475, "commands = [\"demoapp-word\"]\nopens = [\"demoappx\"]\nruntimes = [\"julia@1.11\"]\n"
-                                            "uses = [\"julia-package\"]\npackages = { julixplot = \"0.2.0\" }\n");
+  app_entry(idx, "demoapp", "1.1.0", 30475,
+            "commands = [\"demoapp-word\"]\nopens = [\"demoappx\"]\nruntimes = [\"julia@1.11\"]\n"
+            "uses = [\"julia-package\"]\npackages = { julixplot = \"0.2.0\" }\n");
   fs::create_directories(kHome);
   const std::string hand = "[[apps]]\nname        = \"handapp\"\nlabel       = \"Hand\"   # written by hand\nlaunch      = \"bin/hand\"\nport        = 30477\n";
-  std::ofstream(apps) << "# The app registry\n\n" << hand << "\n[[apps]]\nname = \"demoapp\"\nlabel = \"Old\"\nlaunch = \"bin/old\"\nport = 30475\n";
+  std::ofstream(apps) << "# The app registry\n\n"
+                      << hand << "\n[[apps]]\nname = \"demoapp\"\nlabel = \"Old\"\nlaunch = \"bin/old\"\nport = 30475\n";
   const auto r = ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/apps_from_index.py", idx.string(), apps.string()}, {}, {},
                                          std::chrono::seconds(30));
   INFO(out_of(r));

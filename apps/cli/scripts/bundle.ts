@@ -11,10 +11,15 @@ await build({
   target: 'node22',
   jsx: 'automatic',
   // Ink's devtools (only with DEV=true) import react-devtools-core statically: an empty module here
-  plugins: [{name: 'no-devtools', setup: b => {
-    b.onResolve({filter: /^react-devtools-core$/}, () => ({path: 'devtools', namespace: 'empty'}));
-    b.onLoad({filter: /.*/, namespace: 'empty'}, () => ({contents: 'export default {}'}));
-  }}],
+  plugins: [
+    {
+      name: 'no-devtools',
+      setup: b => {
+        b.onResolve({filter: /^react-devtools-core$/}, () => ({path: 'devtools', namespace: 'empty'}));
+        b.onLoad({filter: /.*/, namespace: 'empty'}, () => ({contents: 'export default {}'}));
+      },
+    },
+  ],
   define: {'process.env.NODE_ENV': '"production"'},
   banner: {js: "import {createRequire as __cr} from 'node:module'; const require = __cr(import.meta.url);"},
   minify: true,

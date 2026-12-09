@@ -7,12 +7,35 @@ import {spawn} from 'node:child_process';
 import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {ElectronApplication, Page, TestInfo} from '@playwright/test';
-import {atMost, bin, browserLog, env, examples, expect, knownBug, needsMachineToItself, openFolder, root, sh, shot, test, versionOf, windowAt, type App} from './lib.ts';
+import {
+  atMost,
+  bin,
+  browserLog,
+  env,
+  examples,
+  expect,
+  knownBug,
+  needsMachineToItself,
+  openFolder,
+  root,
+  sh,
+  shot,
+  test,
+  versionOf,
+  windowAt,
+  type App,
+} from './lib.ts';
 
 const FLOW = {
-  paperboat: 1, station: {name: 'scratchpad'},
-  flow: {nodes: [{id: 'c1', type: 'constant', params: {}, pos: [0, 0]}, {id: 'd1', type: 'display', params: {}, pos: [200, 0]}],
-    edges: [{from: ['c1', 'y'], to: ['d1', 'in']}]},
+  paperboat: 1,
+  station: {name: 'scratchpad'},
+  flow: {
+    nodes: [
+      {id: 'c1', type: 'constant', params: {}, pos: [0, 0]},
+      {id: 'd1', type: 'display', params: {}, pos: [200, 0]},
+    ],
+    edges: [{from: ['c1', 'y'], to: ['d1', 'in']}],
+  },
   run: {duration: 0.2},
 };
 
@@ -42,7 +65,7 @@ async function bindK(page: Page, info: TestInfo) {
   const k = page.locator('.param-hint').filter({has: page.locator('b', {hasText: /^k$/})});
   await expect(k).toBeVisible({timeout: 60_000});
   await shot(page, info, 'dropdown');
-  await k.click();  // by mouse
+  await k.click(); // by mouse
   await expect(field).toHaveValue('k');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
@@ -53,7 +76,12 @@ test('k = 2.5 in Julix shows in Simplicial with no station running', async ({ope
   const lab = await julixThenSimplicial(launcher, open, info);
   const since = browserLog().length;
   sh(['app', 'open', 'simplicial', lab], 60_000);
-  const {page} = await windowAt(launcher, /127\.0\.0\.1:\d+/, {since, title: 'Simplicial', timeout: 60_000, old: new Set(launcher.windows())});
+  const {page} = await windowAt(launcher, /127\.0\.0\.1:\d+/, {
+    since,
+    title: 'Simplicial',
+    timeout: 60_000,
+    old: new Set(launcher.windows()),
+  });
   expect(sh(['session', 'list']), 'a station runs').not.toMatch(/scratchpad/);
   // the flow without a station: what its splash's "Open without a station" opens
   await page.goto(new URL('/?open=:live.psf&nostation=1', page.url()).href);
@@ -61,7 +89,9 @@ test('k = 2.5 in Julix shows in Simplicial with no station running', async ({ope
   // reads that dir only without a runtime dir of its own, which the journeys give every app (a desktop has none, so
   // the pair meets there). The same Julix and a Simplicial with #97 meet in the runtime dir.
   if (!atMost(versionOf('julix'), '0.1.0-beta.14'))
-    knownBug('simplicial#97', 'a Julix after julix#66 reads no /tmp records with its own PAPERBOAT_RUNTIME_DIR', {simplicial: '0.1.0-beta.14'});
+    knownBug('simplicial#97', 'a Julix after julix#66 reads no /tmp records with its own PAPERBOAT_RUNTIME_DIR', {
+      simplicial: '0.1.0-beta.14',
+    });
   // without a station a flow's blocks are unknown (no params to bind): k is listed From Julix, read-only
   const fromJulix = page.locator('.var-group[aria-label="From Julix"]');
   await expect(fromJulix).toContainText('k', {timeout: 60_000});
@@ -69,7 +99,10 @@ test('k = 2.5 in Julix shows in Simplicial with no station running', async ({ope
   await shot(page, info);
 });
 
-test('a flow opened on a station lists Julix\'s k in its variable dropdown, a mouse click binds it, a run uses it', async ({open, launcher}, info) => {
+test("a flow opened on a station lists Julix's k in its variable dropdown, a mouse click binds it, a run uses it", async ({
+  open,
+  launcher,
+}, info) => {
   test.setTimeout(900_000);
   const lab = await julixThenSimplicial(launcher, open, info);
   const since = browserLog().length;
@@ -86,7 +119,9 @@ test('a flow opened on a station lists Julix\'s k in its variable dropdown, a mo
     await expect(page.locator('.display output')).toHaveText('2.5');
     await shot(page, info);
   } finally {
-    try { process.kill(-opener.pid!); } catch {}
+    try {
+      process.kill(-opener.pid!);
+    } catch {}
   }
 });
 
@@ -101,7 +136,12 @@ test('My Hub: knobs.jl run in Julix shows drive and tone_hz in Simplicial with n
   await expect(julix.getByRole('region', {name: 'Workspace'})).toContainText('tone_hz', {timeout: 600_000});
   const since = browserLog().length;
   sh(['app', 'open', 'simplicial', pedal], 60_000);
-  const {page} = await windowAt(launcher, /127\.0\.0\.1:\d+/, {since, title: 'Simplicial', timeout: 60_000, old: new Set(launcher.windows())});
+  const {page} = await windowAt(launcher, /127\.0\.0\.1:\d+/, {
+    since,
+    title: 'Simplicial',
+    timeout: 60_000,
+    old: new Set(launcher.windows()),
+  });
   await page.goto(new URL('/?open=:tone.psf&nostation=1', page.url()).href);
   const fromJulix = page.locator('.var-group[aria-label="From Julix"]');
   await expect(fromJulix).toContainText('drive', {timeout: 60_000});
@@ -130,14 +170,16 @@ test('a .md clicked in Julix turns the window into Malachite; New window opens a
   await shot(julix, info, 'morphed');
 
   // New window: today's way, a window of its own. settings.json as it was after, pass or fail
-  const settings = join(env.PAPERBOAT_HOME, 'settings.json'), was = existsSync(settings) ? readFileSync(settings, 'utf8') : null;
+  const settings = join(env.PAPERBOAT_HOME, 'settings.json'),
+    was = existsSync(settings) ? readFileSync(settings, 'utf8') : null;
   writeFileSync(settings, JSON.stringify({...(was ? JSON.parse(was) : {version: 1}), open: 'window'}));
   try {
     const second = await openFolder(launcher, await open('julix'), lab);
-    const old = new Set(launcher.windows()), since = browserLog().length;
+    const old = new Set(launcher.windows()),
+      since = browserLog().length;
     await second.getByRole('treeitem', {name: /^step\.md/}).click();
     const {page} = await windowAt(launcher, /127\.0\.0\.1:\d+\/\?open=step\.md/, {since, title: 'Malachite', timeout: 60_000, old});
-    expect(second.url()).not.toMatch(/open=step\.md/);  // Julix stays in its window
+    expect(second.url()).not.toMatch(/open=step\.md/); // Julix stays in its window
     await shot(page, info, 'new-window');
   } finally {
     if (was === null) rmSync(settings, {force: true});

@@ -43,9 +43,20 @@ export interface State {
 /** The jobs kept: the newest, and every one still running. */
 export const MAX_JOBS = 200;
 /** watch(): the first wait before following an ended event stream again, and the longest. */
-export const WATCH_RETRY_MS = 2000, WATCH_RETRY_MAX_MS = 60_000;
+export const WATCH_RETRY_MS = 2000,
+  WATCH_RETRY_MAX_MS = 60_000;
 
-export const emptyState = (): State => ({commands: [], apps: [], sessions: [], runtimes: null, instances: [], packages: null, events: [], jobs: [], errors: {}});
+export const emptyState = (): State => ({
+  commands: [],
+  apps: [],
+  sessions: [],
+  runtimes: null,
+  instances: [],
+  packages: null,
+  events: [],
+  jobs: [],
+  errors: {},
+});
 
 export interface Client {
   getState(): State;
@@ -113,7 +124,11 @@ export function createClient(t: Transport): Client {
       const job: Job = {id, line, command: found?.cmd.id ?? '', state: 'running', output: [], started: Date.now()};
       set(s => ({jobs: capped([...s.jobs, job])}));
       try {
-        const result = await t.call(words, l => set(s => ({jobs: s.jobs.map(j => (j.id === id ? {...j, output: [...j.output, l]} : j))})), !opts.text);
+        const result = await t.call(
+          words,
+          l => set(s => ({jobs: s.jobs.map(j => (j.id === id ? {...j, output: [...j.output, l]} : j))})),
+          !opts.text,
+        );
         setJob(id, {state: 'done', result, ended: Date.now()});
       } catch (e) {
         const extra = e instanceof CliError ? e.extra : undefined;
@@ -127,7 +142,9 @@ export function createClient(t: Transport): Client {
     },
     query: line => t.call(splitWords(line)),
     watch() {
-      let stopped = false, s: ReturnType<Transport['stream']>, again: ReturnType<typeof setTimeout> | undefined;
+      let stopped = false,
+        s: ReturnType<Transport['stream']>,
+        again: ReturnType<typeof setTimeout> | undefined;
       // 2 s after it ends, twice that after each end with no event between (paperboatd failing to start), up to a minute
       let delay = WATCH_RETRY_MS;
       const follow = () => {

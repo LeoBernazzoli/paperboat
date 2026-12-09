@@ -23,7 +23,6 @@ namespace test {
 using namespace paperboat;
 using namespace std::chrono_literals;
 
-
 inline bool podman_ok() {
   static const bool ok = !which("podman").empty() && ProcessRunner::run_sync({"podman", "info"}, {}, {}, 20s).ok();
   return ok;

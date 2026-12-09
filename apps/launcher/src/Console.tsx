@@ -11,15 +11,15 @@ export function Console({client, line, onLine}: {client: Client; line: string | 
   const [history, setHistory] = useState<string[]>([]);
   const [hi, setHi] = useState(-1);
   const [pick, setPick] = useState(0);
-  const [shown, setShown] = useState<number[]>([]);  // job ids in this console
+  const [shown, setShown] = useState<number[]>([]); // job ids in this console
   const input = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (line !== null) (setText(line), onLine(null));
+    if (line !== null) setText(line), onLine(null);
     input.current?.focus();
   }, [line, onLine]);
   useEffect(() => {
-    end.current?.scrollIntoView({block: 'end'});  // it returns a Promise in Chromium 14x: not an effect's clean-up
+    end.current?.scrollIntoView({block: 'end'}); // it returns a Promise in Chromium 14x: not an effect's clean-up
   }, [shown.length, state.jobs]);
 
   const commands = state.commands.filter(c => !c.tui);
@@ -80,39 +80,69 @@ export function Console({client, line, onLine}: {client: Client; line: string | 
 
   const jobs = state.jobs.filter(j => shown.includes(j.id));
   return (
-    <div className="bay"><section className="panel page console" aria-label="Console">
-      <div className="phead"><span className="count">the same as paperboat &lt;command&gt; in a shell</span></div>
-      <div className="scroll screen transcript">
-        {jobs.length === 0 && (
-          <div className="d">Type a command: app list, runtime ps, help…  Tab completes, ↑ history.</div>
-        )}
-        {jobs.map(j => (
-          <div key={j.id} className="entry">
-            <div className="cmd">› {j.line}</div>
-            {j.state === 'running' ? <div className="d"><Spinner size={12} /> {j.output.at(-1) ?? 'working…'}</div>
-              : j.state === 'failed' ? <div className="bad">✗ {j.error}{j.app ? `\n  app install ${j.app} adds it` : ''}</div>
-              : <div>{String(j.result ?? '').replace(/\n$/, '') || '✓ done'}</div>}
-          </div>
-        ))}
-        <div ref={end} />
-      </div>
-      <div className="console-prompt">
-        <span className="caret">›</span>
-        <label className="well">
-          <input ref={input} value={text} spellCheck={false} aria-label="Command" onChange={e => (setText(e.target.value), setPick(0))} onKeyDown={onKey} />
-          <span className="ghost" aria-hidden><span>{text}</span>{ghost}</span>
-        </label>
-        <Key size="sm" kind="primary" onClick={() => void run(text)} disabled={!text.trim()}>Run</Key>
-        {text && menu.length > 0 && (
-          <ul className="menu complete" role="listbox">
-            {menu.map((c, i) => (
-              <li key={c.value} role="option" aria-selected={i === at} className="menu-item" onMouseDown={e => (e.preventDefault(), setText(fill(c.value)), input.current?.focus())}>
-                <b>{c.value}</b><span className="muted">{c.detail}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </section></div>
+    <div className="bay">
+      <section className="panel page console" aria-label="Console">
+        <div className="phead">
+          <span className="count">the same as paperboat &lt;command&gt; in a shell</span>
+        </div>
+        <div className="scroll screen transcript">
+          {jobs.length === 0 && <div className="d">Type a command: app list, runtime ps, help… Tab completes, ↑ history.</div>}
+          {jobs.map(j => (
+            <div key={j.id} className="entry">
+              <div className="cmd">› {j.line}</div>
+              {j.state === 'running' ? (
+                <div className="d">
+                  <Spinner size={12} /> {j.output.at(-1) ?? 'working…'}
+                </div>
+              ) : j.state === 'failed' ? (
+                <div className="bad">
+                  ✗ {j.error}
+                  {j.app ? `\n  app install ${j.app} adds it` : ''}
+                </div>
+              ) : (
+                <div>{String(j.result ?? '').replace(/\n$/, '') || '✓ done'}</div>
+              )}
+            </div>
+          ))}
+          <div ref={end} />
+        </div>
+        <div className="console-prompt">
+          <span className="caret">›</span>
+          <label className="well">
+            <input
+              ref={input}
+              value={text}
+              spellCheck={false}
+              aria-label="Command"
+              onChange={e => (setText(e.target.value), setPick(0))}
+              onKeyDown={onKey}
+            />
+            <span className="ghost" aria-hidden>
+              <span>{text}</span>
+              {ghost}
+            </span>
+          </label>
+          <Key size="sm" kind="primary" onClick={() => void run(text)} disabled={!text.trim()}>
+            Run
+          </Key>
+          {text && menu.length > 0 && (
+            <ul className="menu complete" role="listbox">
+              {menu.map((c, i) => (
+                <li
+                  key={c.value}
+                  role="option"
+                  aria-selected={i === at}
+                  className="menu-item"
+                  onMouseDown={e => (e.preventDefault(), setText(fill(c.value)), input.current?.focus())}
+                >
+                  <b>{c.value}</b>
+                  <span className="muted">{c.detail}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+    </div>
   );
 }

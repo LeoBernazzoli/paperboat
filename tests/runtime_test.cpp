@@ -99,8 +99,7 @@ pb.register("gain", Gain, definition={"inputs": ["u"], "outputs": ["y"]})
 )py";
     d.start();
     control = d.client();
-    lease = control->call("acquire", {{"runtime", runtime}, {"mode", mode}, {"backend", backend}, {"project", project.string()},
-                                      {"readonly", readonly}});
+    lease = control->call("acquire", {{"runtime", runtime}, {"mode", mode}, {"backend", backend}, {"project", project.string()}, {"readonly", readonly}});
     rt = std::make_unique<RuntimeClient>(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
   }
   std::string file(const std::string& runtime) { return runtime == "julia" ? "blocks.jl" : "blocks.py"; }
@@ -138,9 +137,10 @@ TEST_CASE("an interrupt through a slow podman kill never stops the next cell (pb
   SECTION("sent again") {
     // Cell 1 takes its interrupts (as Julia drops one in type inference) and ends once the daemon sends one
     // again (its second signal), with that signal's kill still under way when cell 2 starts.
-    auto first = eval(rt, "f = joinpath(ENV[\"PAPERBOAT_IPC\"], \"interrupting\"); "
-                          "while true; try; w = split(read(f, String)); w[1] == \"sending\" && parse(Int, w[2]) >= 2 && break; sleep(0.01); "
-                          "catch; end; end; disable_sigint(() -> sleep(0.2)); 1");
+    auto first = eval(rt,
+                      "f = joinpath(ENV[\"PAPERBOAT_IPC\"], \"interrupting\"); "
+                      "while true; try; w = split(read(f, String)); w[1] == \"sending\" && parse(Int, w[2]) >= 2 && break; sleep(0.01); "
+                      "catch; end; end; disable_sigint(() -> sleep(0.2)); 1");
     std::this_thread::sleep_for(1s);
     CHECK(control->call("interrupt", {{"lease", lease["id"]}})["delivered"] == true);
     auto second = eval(queued, "sleep(5); 2");
@@ -274,8 +274,8 @@ TEST_CASE("session mode", "[runtime]") {
     CHECK(shown[0]["text/plain"] == "42");
     if (jl) {  // a figure goes as itself, with no images rendered beside it
       const json r = rt.request("eval", {{"code",
-        "struct Fig end; Base.show(io::IO, ::MIME\"application/vnd.paperboat.figure+json\", ::Fig) = print(io, \"{\\\"scene\\\":{}}\"); "
-        "Base.show(io::IO, ::MIME\"image/svg+xml\", ::Fig) = error(\"rendered\"); Fig()"}});
+                                          "struct Fig end; Base.show(io::IO, ::MIME\"application/vnd.paperboat.figure+json\", ::Fig) = print(io, \"{\\\"scene\\\":{}}\"); "
+                                          "Base.show(io::IO, ::MIME\"image/svg+xml\", ::Fig) = error(\"rendered\"); Fig()"}});
       CHECK(r["data"]["application/vnd.paperboat.figure+json"] == "{\"scene\":{}}");
       CHECK_FALSE(r["data"].contains("image/svg+xml"));
       CHECK(text(rt.request("eval", {{"code", "Base.active_project() == joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"Project.toml\")"}})) == "true");
@@ -422,7 +422,8 @@ TEST_CASE("session mode", "[runtime]") {
         {
           std::lock_guard l(m);
           std::vector<json> s;
-          for (const auto& e : events) if (e["event"] == "stopped") s.push_back(e);
+          for (const auto& e : events)
+            if (e["event"] == "stopped") s.push_back(e);
           if (s.size() >= n) return s[n - 1];
         }
         std::this_thread::sleep_for(100ms);
@@ -540,7 +541,8 @@ TEST_CASE("python: a figure says it isn't shown yet", "[runtime]") {
             "Normalize.__module__ = 'matplotlib.colors'\n"
             "plt = types.ModuleType('matplotlib.pyplot'); figs = []; plt.get_fignums = lambda: list(figs)\n"
             "sys.modules['matplotlib.pyplot'] = plt\n"
-            "1 + 1").empty());
+            "1 + 1")
+            .empty());
   CHECK_THAT(err("Figure()"), ContainsSubstring(note));
   CHECK(err("Normalize()").empty());  // matplotlib, but not a figure
   CHECK_THAT(err("figs.append(1)"), ContainsSubstring(note));  // plt.plot or plt.show: a new figure
@@ -557,10 +559,10 @@ TEST_CASE("python: the package volume's venv is on sys.path", "[runtime]") {
   INFO("python on " << backend);
   Rig rig("python", backend, "session");
   rig.rt->request("eval", {{"code",
-    "import os, sys\n"
-    "sp = os.path.join(os.environ['PAPERBOAT_DEPS'], 'venv', 'lib', f'python{sys.version_info[0]}.{sys.version_info[1]}', 'site-packages')\n"
-    "os.makedirs(sp, exist_ok=True)\n"
-    "open(os.path.join(sp, 'pb_dep_probe.py'), 'w').write('VALUE = 7\\n')"}});
+                            "import os, sys\n"
+                            "sp = os.path.join(os.environ['PAPERBOAT_DEPS'], 'venv', 'lib', f'python{sys.version_info[0]}.{sys.version_info[1]}', 'site-packages')\n"
+                            "os.makedirs(sp, exist_ok=True)\n"
+                            "open(os.path.join(sp, 'pb_dep_probe.py'), 'w').write('VALUE = 7\\n')"}});
   // the venv appeared while this session ran: it is on sys.path for the next eval (pb#90)
   CHECK(text(rig.rt->request("eval", {{"code", "import pb_dep_probe; pb_dep_probe.VALUE"}})) == "7");
   rig.rt.reset();
@@ -634,10 +636,10 @@ TEST_CASE("julia: variables is the same, and bounded", "[runtime]") {
   Rig rig("julia", backend, "session");
   RuntimeClient& rt = *rig.rt;
   rt.request("eval", {{"code",
-    "for i in 1:300; Core.eval(@__MODULE__, :($(Symbol(:vec, i)) = rand(100))); end\n"
-    "big = collect(1:10^6); d = Dict(\"α\" => 1); u = \"αβγ\"^100; nt = (a = 1, b = [1, 2]);\n"
-    "struct Endless end; Base.show(io::IO, ::Endless) = while true; print(io, \"ab\"); end\n"
-    "never = Endless();"}});
+                       "for i in 1:300; Core.eval(@__MODULE__, :($(Symbol(:vec, i)) = rand(100))); end\n"
+                       "big = collect(1:10^6); d = Dict(\"α\" => 1); u = \"αβγ\"^100; nt = (a = 1, b = [1, 2]);\n"
+                       "struct Endless end; Base.show(io::IO, ::Endless) = while true; print(io, \"ab\"); end\n"
+                       "never = Endless();"}});
   const auto t0 = std::chrono::steady_clock::now();
   const json vars = rt.request("variables");  // never finishes printing `never`, but stops at its summary
   CHECK(std::chrono::steady_clock::now() - t0 < 30s);
@@ -748,20 +750,20 @@ TEST_CASE("julia: a session with policy.writable_project writes into the opened 
   d.start();
   auto control = d.client();
   const auto owned = [](const fs::path& p) {
-    struct stat st {};
+    struct stat st{};
     return ::stat(p.c_str(), &st) == 0 && st.st_uid == ::getuid() && st.st_gid == ::getgid();
   };
 
   SECTION("the opened folder") {
-    const json lease = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend},
-                                                 {"project", project.string()}, {"policy", {{"writable_project", true}}}});
+    const json lease = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend}, {"project", project.string()}, {"policy", {{"writable_project", true}}}});
     CHECK(lease["readonly"] == false);
     CHECK(lease["weakened"] == json::array({"writable project"}));
     RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
     // as Julix runs a script: in its file's folder, then relative names
-    rt.request("eval", {{"code", "cd(joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"scripts\")); write(\"figure.svg\", \"<svg/>\"); "
-                                 "mkpath(\"out\"); write(joinpath(\"out\", \"data.csv\"), \"a,b\\n1,2\\n\"); "
-                                 "write(joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"top.txt\"), \"x\"); nothing"}});
+    rt.request("eval", {{"code",
+                         "cd(joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"scripts\")); write(\"figure.svg\", \"<svg/>\"); "
+                         "mkpath(\"out\"); write(joinpath(\"out\", \"data.csv\"), \"a,b\\n1,2\\n\"); "
+                         "write(joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"top.txt\"), \"x\"); nothing"}});
     for (const auto& p : {project / "scripts" / "figure.svg", project / "scripts" / "out", project / "scripts" / "out" / "data.csv",
                           project / "top.txt"}) {
       INFO(p);
@@ -787,11 +789,9 @@ TEST_CASE("julia: a session with policy.writable_project writes into the opened 
 
   SECTION("an example, opened in place, refuses every write, and writable_project can't undo that") {
     if (backend == "native" && ReadOnlyProject::mechanism().empty()) SKIP("no native sandbox for read-only projects here");
-    CHECK_THROWS_WITH(control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend}, {"project", project.string()},
-                                                {"readonly", true}, {"policy", {{"writable_project", true}}}}),
+    CHECK_THROWS_WITH(control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend}, {"project", project.string()}, {"readonly", true}, {"policy", {{"writable_project", true}}}}),
                       ContainsSubstring("can't also be writable"));
-    const json lease = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend},
-                                                 {"project", project.string()}, {"readonly", true}});
+    const json lease = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend}, {"project", project.string()}, {"readonly", true}});
     RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
     try {
       rt.request("eval", {{"code", "cd(joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"scripts\")); write(\"figure.svg\", \"<svg/>\")"}});
@@ -819,8 +819,7 @@ TEST_CASE("python: readonly_paths keeps an app's own folder in a writable projec
   std::ofstream(hub / ".malachite" / "history" / "m.bundle") << "bundle";
   d.start();
   auto control = d.client();
-  const json lease = control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}, {"project", hub.string()},
-                                               {"policy", {{"writable_project", true}}}, {"readonly_paths", {".malachite"}}});
+  const json lease = control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}, {"project", hub.string()}, {"policy", {{"writable_project", true}}}, {"readonly_paths", {".malachite"}}});
   if (backend == "native") {
     CHECK(lease["readonly_paths"] == json::array());
     CHECK(lease["isolation"] == json::array({"native: environment cleaned, no sandbox (readonly_paths not kept)"}));
@@ -830,9 +829,10 @@ TEST_CASE("python: readonly_paths keeps an app's own folder in a writable projec
   CHECK(lease["readonly_paths"] == json::array({".malachite"}));
   RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
   // as Malachite runs a cell: in its note's folder, then relative names
-  rt.request("eval", {{"code", "import os; os.chdir(os.path.join(os.environ['PAPERBOAT_PROJECT'], 'notes'))\n"
-                               "open('figure.svg', 'w').write('<svg/>')\nos.makedirs('out', exist_ok=True)\n"
-                               "open('out/data.csv', 'w').write('a,b\\n')"}});
+  rt.request("eval", {{"code",
+                       "import os; os.chdir(os.path.join(os.environ['PAPERBOAT_PROJECT'], 'notes'))\n"
+                       "open('figure.svg', 'w').write('<svg/>')\nos.makedirs('out', exist_ok=True)\n"
+                       "open('out/data.csv', 'w').write('a,b\\n')"}});
   CHECK(fs::exists(hub / "notes" / "figure.svg"));
   CHECK(fs::exists(hub / "notes" / "out" / "data.csv"));
   const json r = rt.request("eval", {{"code", R"py(
@@ -942,7 +942,8 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   CHECK(text(rt.request("eval", {{"code", "using Tiny; Tiny.hello()"}})) == "42");
   // a URL is still only a URL: nothing else goes into the script
   const auto bad = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "package", "add", "julia", "https://x/\"); run(`id`); (\"",
-                                            "--socket", d.socket.string()}, {}, home, 30s);
+                                            "--socket", d.socket.string()},
+                                           {}, home, 30s);
   CHECK(bad.exit_code == 2);
 }
 
@@ -1079,9 +1080,7 @@ TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a f
       }
       return true;
     };
-    lease = control->call("acquire", {{"runtime", "julia"}, {"mode", "exec"}, {"backend", "podman"}, {"project", project.string()},
-                                      {"command", {"julia", "--startup-file=no", "-e", "import Pkg; Pkg.activate(\"/work/project\"); Pkg.add(url=\"file:///work/project/PbDep\")"}},
-                                      {"policy", {{"network", true}, {"writable_project", true}}}})["id"].get<std::string>();
+    lease = control->call("acquire", {{"runtime", "julia"}, {"mode", "exec"}, {"backend", "podman"}, {"project", project.string()}, {"command", {"julia", "--startup-file=no", "-e", "import Pkg; Pkg.activate(\"/work/project\"); Pkg.add(url=\"file:///work/project/PbDep\")"}}, {"policy", {{"network", true}, {"writable_project", true}}}})["id"].get<std::string>();
     control->listen();
     INFO(control->call("logs", {{"lease", lease}})["text"].get<std::string>());
     control->call("release", {{"lease", lease}});
@@ -1142,8 +1141,7 @@ with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
       }
       return true;
     };
-    lease = c->call("acquire", {{"runtime", "python"}, {"mode", "exec"}, {"scope", "user"}, {"backend", backend}, {"command", argv},
-                                {"policy", {{"network", true}}}})["id"].get<std::string>();
+    lease = c->call("acquire", {{"runtime", "python"}, {"mode", "exec"}, {"scope", "user"}, {"backend", backend}, {"command", argv}, {"policy", {{"network", true}}}})["id"].get<std::string>();
     c->listen();
     const std::string out = c->call("logs", {{"lease", lease}})["text"].get<std::string>();
     c->call("release", {{"lease", lease}});
@@ -1259,8 +1257,7 @@ with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
       }
       return true;
     };
-    lease = c->call("acquire", {{"runtime", "python"}, {"mode", "exec"}, {"scope", "user"}, {"backend", backend}, {"command", argv},
-                                {"policy", {{"network", true}}}})["id"].get<std::string>();
+    lease = c->call("acquire", {{"runtime", "python"}, {"mode", "exec"}, {"scope", "user"}, {"backend", backend}, {"command", argv}, {"policy", {{"network", true}}}})["id"].get<std::string>();
     c->listen();
     const std::string out = c->call("logs", {{"lease", lease}})["text"].get<std::string>();
     c->call("release", {{"lease", lease}});
@@ -1324,8 +1321,7 @@ with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
     }
     return true;
   };
-  lease = c->call("acquire", {{"runtime", "python"}, {"mode", "exec"}, {"scope", "user"}, {"backend", backend}, {"command", argv},
-                              {"policy", {{"network", true}}}})["id"].get<std::string>();
+  lease = c->call("acquire", {{"runtime", "python"}, {"mode", "exec"}, {"scope", "user"}, {"backend", backend}, {"command", argv}, {"policy", {{"network", true}}}})["id"].get<std::string>();
   c->listen();
   INFO(c->call("logs", {{"lease", lease}})["text"].get<std::string>());
   c->call("release", {{"lease", lease}});

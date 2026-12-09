@@ -15,9 +15,19 @@ import {closeLauncher, tempHome} from './home.ts';
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
 const home = tempHome('pb-morph-ex-');
-const data = join(home, 'data'), examples = join(home, 'examples'), lab = join(examples, 'hubs', 'lab');
-const env = {...process.env, PAPERBOAT_BIN: bin, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PAPERBOAT_DATA_DIR: data,
-  PAPERBOAT_EXAMPLES_DIR: examples, PAPERBOAT_BACKENDS: 'native', XDG_DATA_HOME: join(home, 'xdg')};
+const data = join(home, 'data'),
+  examples = join(home, 'examples'),
+  lab = join(examples, 'hubs', 'lab');
+const env = {
+  ...process.env,
+  PAPERBOAT_BIN: bin,
+  PAPERBOAT_HOME: home,
+  PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+  PAPERBOAT_DATA_DIR: data,
+  PAPERBOAT_EXAMPLES_DIR: examples,
+  PAPERBOAT_BACKENDS: 'native',
+  XDG_DATA_HOME: join(home, 'xdg'),
+};
 const cli = (...a: string[]) => execFileSync(bin, a, {env, encoding: 'utf8', timeout: 60_000});
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -46,9 +56,16 @@ http.createServer((q, r) => {
 
 test.beforeAll(async () => {
   mkdirSync(data, {recursive: true});
-  writeFileSync(join(data, 'apps.toml'), ['malachite', 'julix'].map((n, i) =>
-    `[[apps]]\nname = "${n}"\nlabel = "${n[0].toUpperCase() + n.slice(1)}"\nlaunch = "bin/serve"\nport = ${47460 + i}\n`).join(''));
-  for (const [name, other] of [['malachite', 'julix'], ['julix', 'malachite']]) {
+  writeFileSync(
+    join(data, 'apps.toml'),
+    ['malachite', 'julix']
+      .map((n, i) => `[[apps]]\nname = "${n}"\nlabel = "${n[0].toUpperCase() + n.slice(1)}"\nlaunch = "bin/serve"\nport = ${47460 + i}\n`)
+      .join(''),
+  );
+  for (const [name, other] of [
+    ['malachite', 'julix'],
+    ['julix', 'malachite'],
+  ]) {
     const from = join(home, `${name}-src`);
     mkdirSync(join(from, 'bin'), {recursive: true});
     writeFileSync(join(from, 'bin/serve'), server(name, other));
@@ -64,7 +81,10 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await closeLauncher(app);
-  for (const a of ['malachite', 'julix']) try { cli('app', 'stop', a); } catch {}
+  for (const a of ['malachite', 'julix'])
+    try {
+      cli('app', 'stop', a);
+    } catch {}
   rmSync(home, {recursive: true, force: true});
 });
 
@@ -72,7 +92,10 @@ test('a morph inside an example hub: the other app opens on the example as the e
   const opened = JSON.parse(cli('example', 'open', 'hubs/lab', '--no-open', '--json'));
   expect(opened.session.app).toBe('malachite');
   expect(opened.session.example).toBe('hubs/lab');
-  app = await electron.launch({args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), '--open', opened.url, '--title', 'Malachite'], env});
+  app = await electron.launch({
+    args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), '--open', opened.url, '--title', 'Malachite'],
+    env,
+  });
   const w = await app.firstWindow();
   await expect(w).toHaveTitle('lab · Malachite');
   await expect(w.locator('#example')).toHaveText('hubs/lab');

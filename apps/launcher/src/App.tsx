@@ -3,7 +3,37 @@
 // @paperboat/client: every key runs a command line, the CLI's own words.
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {About, AppMark, AppSettings, Dialog, DocsScope, HelpScope, GeneralSettings, Key, Notifications, Pill, Rail, Search, Segmented, SettingRow, Settings, SettingsSection, ShortcutList, Toasts, WindowKeys, chordMatches, useShortcuts, readStored, useScale, useTheme, useToasts, writeStored, type RailItem, type Credit, type SearchItem} from '@paperboatlab/ui';
+import {
+  About,
+  AppMark,
+  AppSettings,
+  Dialog,
+  DocsScope,
+  HelpScope,
+  GeneralSettings,
+  Key,
+  Notifications,
+  Pill,
+  Rail,
+  Search,
+  Segmented,
+  SettingRow,
+  Settings,
+  SettingsSection,
+  ShortcutList,
+  Toasts,
+  WindowKeys,
+  chordMatches,
+  useShortcuts,
+  readStored,
+  useScale,
+  useTheme,
+  useToasts,
+  writeStored,
+  type RailItem,
+  type Credit,
+  type SearchItem,
+} from '@paperboatlab/ui';
 import type {Client} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
@@ -31,7 +61,6 @@ const OWN: Credit[] = [
   ['Node.js', 'running the CLI, inside Electron', 'MIT', 'https://nodejs.org'],
 ];
 
-
 type Page = 'apps' | 'stations' | 'packages' | 'runtimes' | 'hubs' | 'console';
 const isPage = (v: unknown): v is Page => ['apps', 'stations', 'packages', 'runtimes', 'hubs', 'console'].includes(v as string);
 // Packages took Toolkits' place (pb#258): an old `--page toolkits` lands there
@@ -50,12 +79,12 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   const auto = shared['launcher.updates'] as AutoUpdate;
   const [wide, setWide] = useState(() => readStored('paperboat.launcher.rail.wide', isBool) ?? false);
   const [page, setPage] = useState<Page>(isPage(first.page) ? first.page : 'apps');
-  const [want, setWant] = useState<Goto>(first);  // the runtime Runtimes opens on, from the same command line
+  const [want, setWant] = useState<Goto>(first); // the runtime Runtimes opens on, from the same command line
   const [search, setSearch] = useState(false);
-  const [line, setLine] = useState<string | null>(null);  // a command for the Console to fill in
+  const [line, setLine] = useState<string | null>(null); // a command for the Console to fill in
   const [about, setAbout] = useState<{paperboat: string; channel: string; daemon: {version: string} | null} | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
-  const [settings, setSettings] = useState<string | null>(null);  // the page Settings is open on
+  const [settings, setSettings] = useState<string | null>(null); // the page Settings is open on
   const notes = useToasts();
   const {toasts, show, dismiss} = notes;
   const act = useMemo(() => makeAct(client, show), [client, show]);
@@ -79,26 +108,33 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
       daemonNote.current = undefined;
     }
   }, [daemon, show]);
-  const loadAbout = useCallback(() => void client.run('about').then(j => j.state === 'done' && setAbout(j.result as typeof about)), [client]);
+  const loadAbout = useCallback(
+    () => void client.run('about').then(j => j.state === 'done' && setAbout(j.result as typeof about)),
+    [client],
+  );
   useEffect(loadAbout, [loadAbout]);
   const updates = useUpdates({client, show, launcher: PAPERBOAT_VERSION, auto, onAbout: loadAbout});
   // packages.changed and packages.failed, from anywhere, to the bell (pb#258)
   const seen = useRef(new WeakSet<object>());
-  const [details, setDetails] = useState<Details | null>(null);  // a refusal's whole words, from its toast's Details
+  const [details, setDetails] = useState<Details | null>(null); // a refusal's whole words, from its toast's Details
   useEffect(() => onDetails(setDetails), []);
   useEffect(() => {
     for (const e of state.events)
-      if (!seen.current.has(e)) (seen.current.add(e), noteEvent(e, show, a => state.apps.find(x => x.name === a)?.label));
+      if (!seen.current.has(e)) seen.current.add(e), noteEvent(e, show, a => state.apps.find(x => x.name === a)?.label);
   }, [state.events, show]);
   // a second `paperboat launcher --page …`: the running Launcher goes there
   useEffect(() => bridge().onSessions(() => void client.refresh()), [client]);
-  useEffect(() => bridge().onGoto(to => {
-    const p = pageOf(to.page);
-    if (isPage(p)) (setPage(p), setWant(to));
-  }), []);
+  useEffect(
+    () =>
+      bridge().onGoto(to => {
+        const p = pageOf(to.page);
+        if (isPage(p)) setPage(p), setWant(to);
+      }),
+    [],
+  );
 
   const stations = state.commands.some(c => c.group === 'Stations');
-  const hubs = state.commands.some(c => c.group === 'Hubs');   // no Malachite, no hub
+  const hubs = state.commands.some(c => c.group === 'Hubs'); // no Malachite, no hub
   const base: RailItem[] = [
     {id: 'apps', label: 'Apps', icon: 'a-apps', count: state.sessions.length ? 'live' : undefined},
     ...(stations ? [{id: 'stations', label: 'Stations', icon: 'a-stations'} as RailItem] : []),
@@ -119,7 +155,14 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   // Ctrl+K: every command of the registry. One with nothing to fill in runs; else the Console gets it.
   const items: SearchItem[] = useMemo(
     () => [
-      ...pages.map(p => ({id: `go:${p.id}`, label: `Go to ${p.label}`, group: 'Pages', shortcut: p.keys, icon: p.icon, run: () => setPage(p.id as Page)})),
+      ...pages.map(p => ({
+        id: `go:${p.id}`,
+        label: `Go to ${p.label}`,
+        group: 'Pages',
+        shortcut: p.keys,
+        icon: p.icon,
+        run: () => setPage(p.id as Page),
+      })),
       ...state.commands
         .filter(c => !c.tui)
         .map(
@@ -136,9 +179,27 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
             },
           }),
         ),
-      {id: 'docs', label: 'Documentation', detail: 'The manual on the site, for this version', group: 'Paperboat', shortcut: 'F1', icon: 'question', run: openDocs},
+      {
+        id: 'docs',
+        label: 'Documentation',
+        detail: 'The manual on the site, for this version',
+        group: 'Paperboat',
+        shortcut: 'F1',
+        icon: 'question',
+        run: openDocs,
+      },
       {id: 'about', label: 'About Paperboat', group: 'Paperboat', icon: 'info', run: openAbout},
-      ...shot.commands.map((c): SearchItem => ({id: c.id, label: c.label, group: 'Paperboat', shortcut: c.shortcut, icon: c.icon, disabled: c.enabled === false, run: () => c.run()})),
+      ...shot.commands.map(
+        (c): SearchItem => ({
+          id: c.id,
+          label: c.label,
+          group: 'Paperboat',
+          shortcut: c.shortcut,
+          icon: c.icon,
+          disabled: c.enabled === false,
+          run: () => c.run(),
+        }),
+      ),
     ],
     [state.commands, pages.length, act, about, shot.commands],
   );
@@ -167,74 +228,169 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   const running = state.instances.filter(l => l.state === 'running' || l.state === 'starting').length;
   return (
     <DocsScope docs={docsAt()}>
-    <div className="win frame">
-      <header className="bar">
-        <span className="lk"><AppMark app="paperboat" size={26} idle label="Paperboat" /><span className="wm">Paperboat</span></span>
-        <span className="wt">Launcher</span>
-        <span className="bend">
+      <div className="win frame">
+        <header className="bar">
+          <span className="lk">
+            <AppMark app="paperboat" size={26} idle label="Paperboat" />
+            <span className="wm">Paperboat</span>
+          </span>
+          <span className="wt">Launcher</span>
+          <span className="bend">
+            {page === 'apps' && (
+              <>
+                {about && (
+                  <span className="tag">
+                    paperboat {about.paperboat} · {about.channel}
+                  </span>
+                )}
+                <Key icon="cloud-download" onClick={checkUpdates}>
+                  Check for updates
+                </Key>
+              </>
+            )}
+            <span id="page-keys" className="page-keys" />
+            {page === 'runtimes' && <Pill state={running ? 'live' : 'idle'} label={running ? `${running} running` : 'nothing running'} />}
+            <Notifications {...notes} />
+            <WindowKeys />
+          </span>
+        </header>
+
+        <Rail
+          help={HELP.rail}
+          label="Launcher pages"
+          pages={pages}
+          page={page}
+          onPage={p => setPage(p as Page)}
+          wide={wide}
+          onWide={setWide}
+          foot={[
+            {id: 'search', label: 'Commands', icon: 'search', keys: 'Ctrl+K'},
+            {id: 'settings', label: 'Settings', icon: 'a-settings', keys: 'Ctrl+,'},
+            {id: 'help', label: 'Help', icon: 'question', keys: 'F1'},
+            {id: 'about', label: 'About', icon: 'info'},
+          ]}
+          onFoot={id =>
+            id === 'about' ? openAbout() : id === 'help' ? openDocs() : id === 'settings' ? setSettings('general') : setSearch(true)
+          }
+        />
+
+        <main className="pages" data-help={HELP[page]}>
           {page === 'apps' && (
-            <>
-              {about && <span className="tag">paperboat {about.paperboat} · {about.channel}</span>}
-              <Key icon="cloud-download" onClick={checkUpdates}>Check for updates</Key>
-            </>
+            <Apps
+              client={client}
+              act={act}
+              show={show}
+              want={want}
+              onPackage={name => (setPage('packages'), setWant({page: 'packages', package: name}))}
+            />
           )}
-          <span id="page-keys" className="page-keys" />
-          {page === 'runtimes' && <Pill state={running ? 'live' : 'idle'} label={running ? `${running} running` : 'nothing running'} />}
-          <Notifications {...notes} />
-          <WindowKeys />
-        </span>
-      </header>
+          {page === 'stations' && <Stations client={client} act={act} />}
+          {page === 'packages' && (
+            <Packages
+              client={client}
+              show={show}
+              act={act}
+              want={want}
+              onApp={name => (setPage('apps'), setWant({page: 'apps', app: name}))}
+            />
+          )}
+          {page === 'runtimes' && <Runtimes client={client} act={act} want={want} />}
+          {page === 'hubs' && hubs && <Hubs client={client} act={act} show={show} />}
+          {page === 'console' && <Console client={client} line={line} onLine={setLine} />}
+        </main>
 
-      <Rail help={HELP.rail} label="Launcher pages" pages={pages} page={page} onPage={p => setPage(p as Page)} wide={wide} onWide={setWide}
-        foot={[{id: 'search', label: 'Commands', icon: 'search', keys: 'Ctrl+K'}, {id: 'settings', label: 'Settings', icon: 'a-settings', keys: 'Ctrl+,'}, {id: 'help', label: 'Help', icon: 'question', keys: 'F1'}, {id: 'about', label: 'About', icon: 'info'}]}
-        onFoot={id => (id === 'about' ? openAbout() : id === 'help' ? openDocs() : id === 'settings' ? setSettings('general') : setSearch(true))} />
-
-      <main className="pages" data-help={HELP[page]}>
-        {page === 'apps' && <Apps client={client} act={act} show={show} want={want} onPackage={name => (setPage('packages'), setWant({page: 'packages', package: name}))} />}
-        {page === 'stations' && <Stations client={client} act={act} />}
-        {page === 'packages' && <Packages client={client} show={show} act={act} want={want} onApp={name => (setPage('apps'), setWant({page: 'apps', app: name}))} />}
-        {page === 'runtimes' && <Runtimes client={client} act={act} want={want} />}
-        {page === 'hubs' && hubs && <Hubs client={client} act={act} show={show} />}
-        {page === 'console' && <Console client={client} line={line} onLine={setLine} />}
-      </main>
-
-      {search && <HelpScope id={HELP.search}><Search items={items} scopes={['All', 'Pages', ...new Set(state.commands.filter(c => !c.tui).map(c => c.group))]} placeholder="Run a command or go to a page" onClose={() => setSearch(false)} /></HelpScope>}
-      {aboutOpen && (
-        <HelpScope id={HELP.about}><About app="paperboat" role="Apps, runtimes and every command, on your computer" version={about?.paperboat ?? '…'}
-          info={about ? `Launcher ${PAPERBOAT_VERSION} · CLI ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}` : `Launcher ${PAPERBOAT_VERSION}`}
-          repo="paperboatlab/paperboat" credits={OWN} onCheckUpdates={checkUpdates} onClose={() => setAboutOpen(false)} /></HelpScope>
-      )}
-      {settings && (
-        <HelpScope id={HELP.settings}><Settings app="Launcher" page={settings} onClose={() => setSettings(null)} pages={[
-          {id: 'general', label: 'General', icon: 'settings-gear', body: <GeneralSettings settings={shared} set={set} />},
-          {id: 'launcher', label: 'Launcher', icon: 'mark-paperboat', body: (
-            <>
-            <AppSettings app="launcher" settings={shared} set={set} />
-            <SettingsSection title="Updates">
-              <SettingRow label="Update channel" hint="Release: tested versions. Beta: the next version early. Dev: every change on main">
-                <Segmented label="Update channel" value={(about?.channel ?? 'release') as 'release' | 'beta' | 'dev'}
-                  options={[{value: 'release', label: 'Release'}, {value: 'beta', label: 'Beta'}, {value: 'dev', label: 'Dev'}]}
-                  onChange={ch => void act(`channel ${ch}`, `Channel ${ch}`, {quiet: true}).then(loadAbout)} />
-              </SettingRow>
-              <SettingRow label="Version" hint={about ? `paperboat ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}` : undefined}>
-                <Key size="sm" icon="cloud-download" onClick={checkUpdates}>Check for updates</Key>
-              </SettingRow>
-            </SettingsSection>
-            </>
-          )},
-          {id: 'shortcuts', label: 'Shortcuts', icon: 'keys', body: <ShortcutList commands={KEYS(pages)} menus={MENUS} />},
-        ]} /></HelpScope>
-      )}
-      {updates.dialog}
-      {details && (
-        <Dialog help={HELP.details} title={details.title} tags={['nothing was changed']} wide onClose={() => setDetails(null)}
-          actions={<Key onClick={() => setDetails(null)}>Close</Key>}>
-          <pre className="screen">{details.text}</pre>
-        </Dialog>
-      )}
-      {shot.element}
-      <Toasts toasts={toasts} onDismiss={dismiss} />
-    </div>
+        {search && (
+          <HelpScope id={HELP.search}>
+            <Search
+              items={items}
+              scopes={['All', 'Pages', ...new Set(state.commands.filter(c => !c.tui).map(c => c.group))]}
+              placeholder="Run a command or go to a page"
+              onClose={() => setSearch(false)}
+            />
+          </HelpScope>
+        )}
+        {aboutOpen && (
+          <HelpScope id={HELP.about}>
+            <About
+              app="paperboat"
+              role="Apps, runtimes and every command, on your computer"
+              version={about?.paperboat ?? '…'}
+              info={
+                about
+                  ? `Launcher ${PAPERBOAT_VERSION} · CLI ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}`
+                  : `Launcher ${PAPERBOAT_VERSION}`
+              }
+              repo="paperboatlab/paperboat"
+              credits={OWN}
+              onCheckUpdates={checkUpdates}
+              onClose={() => setAboutOpen(false)}
+            />
+          </HelpScope>
+        )}
+        {settings && (
+          <HelpScope id={HELP.settings}>
+            <Settings
+              app="Launcher"
+              page={settings}
+              onClose={() => setSettings(null)}
+              pages={[
+                {id: 'general', label: 'General', icon: 'settings-gear', body: <GeneralSettings settings={shared} set={set} />},
+                {
+                  id: 'launcher',
+                  label: 'Launcher',
+                  icon: 'mark-paperboat',
+                  body: (
+                    <>
+                      <AppSettings app="launcher" settings={shared} set={set} />
+                      <SettingsSection title="Updates">
+                        <SettingRow
+                          label="Update channel"
+                          hint="Release: tested versions. Beta: the next version early. Dev: every change on main"
+                        >
+                          <Segmented
+                            label="Update channel"
+                            value={(about?.channel ?? 'release') as 'release' | 'beta' | 'dev'}
+                            options={[
+                              {value: 'release', label: 'Release'},
+                              {value: 'beta', label: 'Beta'},
+                              {value: 'dev', label: 'Dev'},
+                            ]}
+                            onChange={ch => void act(`channel ${ch}`, `Channel ${ch}`, {quiet: true}).then(loadAbout)}
+                          />
+                        </SettingRow>
+                        <SettingRow
+                          label="Version"
+                          hint={about ? `paperboat ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}` : undefined}
+                        >
+                          <Key size="sm" icon="cloud-download" onClick={checkUpdates}>
+                            Check for updates
+                          </Key>
+                        </SettingRow>
+                      </SettingsSection>
+                    </>
+                  ),
+                },
+                {id: 'shortcuts', label: 'Shortcuts', icon: 'keys', body: <ShortcutList commands={KEYS(pages)} menus={MENUS} />},
+              ]}
+            />
+          </HelpScope>
+        )}
+        {updates.dialog}
+        {details && (
+          <Dialog
+            help={HELP.details}
+            title={details.title}
+            tags={['nothing was changed']}
+            wide
+            onClose={() => setDetails(null)}
+            actions={<Key onClick={() => setDetails(null)}>Close</Key>}
+          >
+            <pre className="screen">{details.text}</pre>
+          </Dialog>
+        )}
+        {shot.element}
+        <Toasts toasts={toasts} onDismiss={dismiss} />
+      </div>
     </DocsScope>
   );
 }

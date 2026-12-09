@@ -36,4 +36,15 @@ const keep = (line: string) => {
 
 // biome-ignore lint/correctness/useHookAtTopLevel: useGlyphs isn't a React hook: it asks whether the terminal draws glyphs
 const glyphs = useGlyphs();
-render(<App client={client} about={about} cwd={process.cwd()} glyphs={glyphs} history={history.slice(-KEEP)} onHistory={file ? keep : undefined} from={from} />, {exitOnCtrlC: false});
+render(
+  <App
+    client={client}
+    about={about}
+    cwd={process.cwd()}
+    glyphs={glyphs}
+    history={history.slice(-KEEP)}
+    onHistory={file ? keep : undefined}
+    from={from}
+  />,
+  {exitOnCtrlC: false},
+);

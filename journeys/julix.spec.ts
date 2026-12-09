@@ -9,7 +9,10 @@ test('a folder: the Julia session is ready shortly after it opens, and the first
   const dir = join(root, 'work', 'figure');
   mkdirSync(dir, {recursive: true});
   for (const f of ['Project.toml', 'Manifest.toml']) cpSync(join(examples, 'julix/03-julixplot', f), join(dir, f));
-  writeFileSync(join(dir, 'plot.jl'), 'using JulixPlot\nfig = Figure()\nax = Axis(fig[1, 1]; title = "squares")\nlines!(ax, 1:10, (1:10) .^ 2)\ndisplay(fig)\n');
+  writeFileSync(
+    join(dir, 'plot.jl'),
+    'using JulixPlot\nfig = Figure()\nax = Axis(fig[1, 1]; title = "squares")\nlines!(ax, 1:10, (1:10) .^ 2)\ndisplay(fig)\n',
+  );
   const page = await openFolder(launcher, await open('julix'), dir);
   const t0 = Date.now();
   const console_ = page.getByRole('region', {name: 'Console'});

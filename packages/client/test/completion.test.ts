@@ -3,7 +3,16 @@ import {test} from 'node:test';
 import {complete, edit, findCommand, fuzzy, ghost, quoteWord, splitWords, usage, type Sources} from '../src/completion.ts';
 import type {Command} from '../src/types.ts';
 
-const cmd = (id: string, name: string, args = '', alias: string[] = []): Command => ({id, name, args, desc: id, group: 'G', app: '', alias, tui: false});
+const cmd = (id: string, name: string, args = '', alias: string[] = []): Command => ({
+  id,
+  name,
+  args,
+  desc: id,
+  group: 'G',
+  app: '',
+  alias,
+  tui: false,
+});
 const commands = [
   cmd('app.list', 'app list', '', ['apps']),
   cmd('app.open', 'app open', '<app> [<folder>] [--no-open]'),
@@ -13,8 +22,20 @@ const commands = [
 ];
 const sources: Sources = {
   commands,
-  args: {app: [{value: 'malachite', detail: 'installed'}, {value: 'simplicial', detail: 'available'}], session: [{value: 'malachite-30474', detail: ''}]},
-  listDir: dir => (dir === 'pro/' ? [{value: 'hub/', detail: ''}, {value: 'notes/', detail: ''}] : [{value: 'pro/', detail: ''}]),
+  args: {
+    app: [
+      {value: 'malachite', detail: 'installed'},
+      {value: 'simplicial', detail: 'available'},
+    ],
+    session: [{value: 'malachite-30474', detail: ''}],
+  },
+  listDir: dir =>
+    dir === 'pro/'
+      ? [
+          {value: 'hub/', detail: ''},
+          {value: 'notes/', detail: ''},
+        ]
+      : [{value: 'pro/', detail: ''}],
 };
 
 test('fuzzy: prefix beats substring beats subsequence', () => {
@@ -44,14 +65,23 @@ test('usage: positional names and flags', () => {
 
 test('complete: command names, then argument values, flags and folders', () => {
   assert.equal(complete('app in', sources).candidates[0].value, 'app install');
-  assert.equal(complete('', sources).candidates.length, 6);  // five names and an alias
+  assert.equal(complete('', sources).candidates.length, 6); // five names and an alias
   const a = complete('app open mal', sources);
   assert.deepEqual([a.candidates[0].value, a.from], ['malachite', 9]);
   assert.equal(complete('app open ', sources).candidates.length, 2);
-  assert.deepEqual(complete('app open malachite pro/', sources).candidates.map(c => c.value), ['pro/hub/', 'pro/notes/']);
-  assert.deepEqual(complete('app open malachite --no', sources).candidates.map(c => c.value), ['--no-open']);
-  assert.deepEqual(complete('session stop m', sources).candidates.map(c => c.value), ['malachite-30474']);
-  assert.equal(complete('runtime pull ', sources).candidates.length, 0);  // no values known: nothing offered
+  assert.deepEqual(
+    complete('app open malachite pro/', sources).candidates.map(c => c.value),
+    ['pro/hub/', 'pro/notes/'],
+  );
+  assert.deepEqual(
+    complete('app open malachite --no', sources).candidates.map(c => c.value),
+    ['--no-open'],
+  );
+  assert.deepEqual(
+    complete('session stop m', sources).candidates.map(c => c.value),
+    ['malachite-30474'],
+  );
+  assert.equal(complete('runtime pull ', sources).candidates.length, 0); // no values known: nothing offered
 });
 
 test('ghost: history first, then the top completion', () => {

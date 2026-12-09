@@ -32,7 +32,12 @@ export const FRAME_MS = GLYPH_FRAME_MS;
 export function useGlyphs(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.PAPERBOAT_GLYPHS) return env.PAPERBOAT_GLYPHS !== '0';
   const term = env.KITTY_WINDOW_ID || env.WT_SESSION || /^(WezTerm|ghostty)$/i.test(env.TERM_PROGRAM ?? '');
-  const dirs = [join(homedir(), '.local/share/fonts'), join(homedir(), 'Library/Fonts'), '/usr/share/fonts/paperboat', '/usr/local/share/fonts'];
+  const dirs = [
+    join(homedir(), '.local/share/fonts'),
+    join(homedir(), 'Library/Fonts'),
+    '/usr/share/fonts/paperboat',
+    '/usr/local/share/fonts',
+  ];
   return Boolean(term) && dirs.some(d => existsSync(join(d, 'paperboat-glyphs.ttf')));
 }
 

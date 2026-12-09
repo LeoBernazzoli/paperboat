@@ -15,8 +15,7 @@ std::vector<std::string> Policy::weakened() const {
 }
 
 nlohmann::json to_json(const Policy& p) {
-  return {{"network", p.network}, {"devices", p.devices}, {"gpu", p.gpu}, {"ipc_host", p.ipc_host},
-          {"writable_project", p.writable_project}};
+  return {{"network", p.network}, {"devices", p.devices}, {"gpu", p.gpu}, {"ipc_host", p.ipc_host}, {"writable_project", p.writable_project}};
 }
 
 Policy policy_from_json(const nlohmann::json& j) {

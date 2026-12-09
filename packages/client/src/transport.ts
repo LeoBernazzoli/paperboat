@@ -33,8 +33,13 @@ export function cliTransport(bin = process.env.PAPERBOAT_BIN || 'paperboat', par
           if (!json) {
             if (code === 0) return resolve(out);
             // the CLI says why on stderr as `paperboat: <why>`
-            return reject(new CliError(err.trim().replace(/^paperboat: /, '') || `paperboat ${argv.join(' ')} failed (${code})`, code ?? 1,
-              msg ? {msg} : {}));
+            return reject(
+              new CliError(
+                err.trim().replace(/^paperboat: /, '') || `paperboat ${argv.join(' ')} failed (${code})`,
+                code ?? 1,
+                msg ? {msg} : {},
+              ),
+            );
           }
           let j: unknown;
           try {

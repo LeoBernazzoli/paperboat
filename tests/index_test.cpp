@@ -31,8 +31,10 @@ struct TempIndex {
   void package(const std::string& name, const std::string& version, const std::string& extra = "") {
     put(fs::path("packages") / name / (version + ".toml"),
         "paperboat-package = 1\n[package]\nname = \"" + name + "\"\nversion = \"" + version + "\"\ndescription = \"" + name + " blocks\"\n" + extra +
-            "[[addon]]\nkind = \"toolkit\"\nname = \"" + name + "\"\nprovides = [\"" + name + "_block\"]\n"
-            "source = { git = \"https://example.org/" + name + ".git\", tag = \"v" + version + "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n");
+            "[[addon]]\nkind = \"toolkit\"\nname = \"" + name + "\"\nprovides = [\"" + name +
+            "_block\"]\n"
+            "source = { git = \"https://example.org/" +
+            name + ".git\", tag = \"v" + version + "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n");
   }
 };
 
@@ -78,8 +80,9 @@ TEST_CASE("a bad entry is skipped and said, the rest of the index is kept (revie
   TempIndex t;
   t.package("control", "0.3.0");
   t.put("packages/control/0.4.0.toml", "paperboat-package = 1\n[package]\nname = \"control\"\nversion = \"0.5.0\"\n");  // says another version
-  t.put("packages/x/1.0.0.toml", "paperboat-package = 1\n[package]\nname = \"x\"\nversion = \"1.0.0\"\n"
-                                 "[[addon]]\nkind = \"toolkit\"\nname = \"x\"\nsource = { path = \"x\" }\n");  // a path
+  t.put("packages/x/1.0.0.toml",
+        "paperboat-package = 1\n[package]\nname = \"x\"\nversion = \"1.0.0\"\n"
+        "[[addon]]\nkind = \"toolkit\"\nname = \"x\"\nsource = { path = \"x\" }\n");  // a path
   t.put("packages/y/1.0.0.toml", "not toml at all [");
   const Index i = load_index(t.root);
   REQUIRE(i.entries.size() == 1);

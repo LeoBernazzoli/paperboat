@@ -12,8 +12,10 @@ import {closeLauncher, tempHome} from './home.ts';
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
 const home = tempHome('pb-launcher-');
-const checkout = join(home, 'demo-src'), project = join(home, 'hub'), data = join(home, 'data');
-process.env.XDG_DATA_HOME = join(home, 'xdg');  // an installed app's desktop entry lands here, never in the user's
+const checkout = join(home, 'demo-src'),
+  project = join(home, 'hub'),
+  data = join(home, 'data');
+process.env.XDG_DATA_HOME = join(home, 'xdg'); // an installed app's desktop entry lands here, never in the user's
 // one Launcher through the steps: a failed step skips the rest instead of starting them on a fresh home
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -28,10 +30,18 @@ const answerFolder = (dir: string) =>
 
 test.beforeAll(async () => {
   for (const d of [join(checkout, 'bin'), project, data]) mkdirSync(d, {recursive: true});
-  writeFileSync(join(data, 'apps.toml'), '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47410\n');
-  writeFileSync(join(checkout, 'bin/serve'), '#!/bin/sh\n# no folder (the Start page): serve the demo hub anyway\n[ "$1" = --port ] && set -- "' + project + '" "$@"\n' +
-    // slow to stop, as a real app that saves on SIGTERM: a stop still running when the next Open comes (pb#99)
-    'trap "sleep 2; exit" TERM\npython3 -m http.server "$3" --bind 127.0.0.1 --directory "$1" & wait; wait\n');
+  writeFileSync(
+    join(data, 'apps.toml'),
+    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47410\n',
+  );
+  writeFileSync(
+    join(checkout, 'bin/serve'),
+    '#!/bin/sh\n# no folder (the Start page): serve the demo hub anyway\n[ "$1" = --port ] && set -- "' +
+      project +
+      '" "$@"\n' +
+      // slow to stop, as a real app that saves on SIGTERM: a stop still running when the next Open comes (pb#99)
+      'trap "sleep 2; exit" TERM\npython3 -m http.server "$3" --bind 127.0.0.1 --directory "$1" & wait; wait\n',
+  );
   chmodSync(join(checkout, 'bin/serve'), 0o755);
   writeFileSync(join(project, 'index.html'), '<title>demo hub</title>');
   // an example whose id's group (hubs/) isn't its app, as a hub is malachite's
@@ -39,41 +49,89 @@ test.beforeAll(async () => {
   writeFileSync(join(home, 'examples/hubs/lab/example.toml'), 'kind = "demo"\napp = "demo"\nname = "Lab"\ndescription = "d"\n');
   writeFileSync(join(home, 'examples/hubs/lab/index.html'), '<title>lab example</title>');
   // the demo brings a Stations group, as Simplicial does: `station list` from a fixed list, every other word echoed
-  const stations = [['scratchpad', 'builtin', 'cpp'], ['02-cart-pole', 'installed', 'cpp'], ['01-smart-thermostat', 'installed', 'python'], ['pendulum', 'installed', 'julia']]
-    .map(([name, source, language], i) => ({name, source, language, description: `the ${name} station`, dir: join(home, 'stations', name), port: 8765 + i}));
-  writeFileSync(join(checkout, 'commands.toml'), 'cli = "bin/stations"\n' + [['station.list', 'station list', ''], ['station.check', 'check', '<station>'], ['station.run', 'run', '<station>']]
-    .map(([id, name, args]) => `[[command]]\nid = "${id}"\nname = "${name}"\nargs = "${args}"\ndesc = "${name}"\ngroup = "Stations"\n`).join(''));
-  writeFileSync(join(checkout, 'bin/stations'), `#!/bin/sh\n[ "$1 $2" = "station list" ] && exec echo '${JSON.stringify(stations)}'\necho "stations got: $*"\n`);
+  const stations = [
+    ['scratchpad', 'builtin', 'cpp'],
+    ['02-cart-pole', 'installed', 'cpp'],
+    ['01-smart-thermostat', 'installed', 'python'],
+    ['pendulum', 'installed', 'julia'],
+  ].map(([name, source, language], i) => ({
+    name,
+    source,
+    language,
+    description: `the ${name} station`,
+    dir: join(home, 'stations', name),
+    port: 8765 + i,
+  }));
+  writeFileSync(
+    join(checkout, 'commands.toml'),
+    'cli = "bin/stations"\n' +
+      [
+        ['station.list', 'station list', ''],
+        ['station.check', 'check', '<station>'],
+        ['station.run', 'run', '<station>'],
+      ]
+        .map(([id, name, args]) => `[[command]]\nid = "${id}"\nname = "${name}"\nargs = "${args}"\ndesc = "${name}"\ngroup = "Stations"\n`)
+        .join(''),
+  );
+  writeFileSync(
+    join(checkout, 'bin/stations'),
+    `#!/bin/sh\n[ "$1 $2" = "station list" ] && exec echo '${JSON.stringify(stations)}'\necho "stations got: $*"\n`,
+  );
   chmodSync(join(checkout, 'bin/stations'), 0o755);
   // julia natively is a script that keeps the names Pkg.add and Pkg.rm get, in the user's package volume; the check
   // before an add (on a scratch copy, mktempdir) changes nothing
   mkdirSync(join(home, 'fakebin'));
-  writeFileSync(join(home, 'fakebin/julia'), '#!/bin/sh\ncase "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
-    'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; echo "${n%%\\"*}" >> "$f";; esac\n' +
-    'case "$3" in *\'Pkg.rm("\'*) n=${3#*Pkg.rm(\\"}; grep -vx "${n%%\\"*}" "$f" > "$f.t"; mv "$f.t" "$f";; esac\n' +
-    'sed "s/^/PKG /;s/$/ 1.10.0/" "$f"\n');
+  writeFileSync(
+    join(home, 'fakebin/julia'),
+    '#!/bin/sh\ncase "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
+      'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; echo "${n%%\\"*}" >> "$f";; esac\n' +
+      'case "$3" in *\'Pkg.rm("\'*) n=${3#*Pkg.rm(\\"}; grep -vx "${n%%\\"*}" "$f" > "$f.t"; mv "$f.t" "$f";; esac\n' +
+      'sed "s/^/PKG /;s/$/ 1.10.0/" "$f"\n',
+  );
   chmodSync(join(home, 'fakebin/julia'), 0o755);
   // GitHub is a folder: General's Registry.toml, DataFrames' folder in it, its repository
   const general = join(home, 'github/repos/JuliaRegistries/General/contents');
   mkdirSync(join(general, 'D/DataFrames'), {recursive: true});
   mkdirSync(join(home, 'github/repos/JuliaData'), {recursive: true});
-  writeFileSync(join(general, 'Registry.toml'), '[packages]\na93c6f00-e57d-5684-b7b6-d8193f3e46c0 = { name = "DataFrames", path = "D/DataFrames" }\n' +
-    '864edb3b-99cc-5e75-8d2d-829cb0a9cfe8 = { name = "DataStructures", path = "D/DataStructures" }\n');
-  writeFileSync(join(general, 'D/DataFrames/Package.toml'), 'name = "DataFrames"\nrepo = "https://github.com/JuliaData/DataFrames.jl.git"\n');
+  writeFileSync(
+    join(general, 'Registry.toml'),
+    '[packages]\na93c6f00-e57d-5684-b7b6-d8193f3e46c0 = { name = "DataFrames", path = "D/DataFrames" }\n' +
+      '864edb3b-99cc-5e75-8d2d-829cb0a9cfe8 = { name = "DataStructures", path = "D/DataStructures" }\n',
+  );
+  writeFileSync(
+    join(general, 'D/DataFrames/Package.toml'),
+    'name = "DataFrames"\nrepo = "https://github.com/JuliaData/DataFrames.jl.git"\n',
+  );
   writeFileSync(join(general, 'D/DataFrames/Versions.toml'), '["1.9.0"]\n["1.10.0"]\n');
-  writeFileSync(join(home, 'github/repos/JuliaData/DataFrames.jl'), JSON.stringify({description: 'In-memory tabular data', stargazers_count: 1845, topics: ['data', 'julia']}));
+  writeFileSync(
+    join(home, 'github/repos/JuliaData/DataFrames.jl'),
+    JSON.stringify({description: 'In-memory tabular data', stargazers_count: 1845, topics: ['data', 'julia']}),
+  );
   // GitHub's hourly limit used up (#104): the Apps page says when it asks again
   mkdirSync(join(home, 'cache/releases'), {recursive: true});
   writeFileSync(join(home, 'cache/releases/x_demo.ask'), JSON.stringify({limit: true, retry: Math.floor(Date.now() / 1000) + 1800}));
   app = await electron.launch({
     // CI runners: no setuid sandbox helper, no GPU under Xvfb
     args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])],
-    env: {...process.env, PAPERBOAT_BIN: bin, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PAPERBOAT_DATA_DIR: data, PAPERBOAT_BACKENDS: 'native', PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'),
-      PATH: `${join(home, 'fakebin')}:${process.env.PATH}`, PAPERBOAT_GITHUB_API: `file://${join(home, 'github')}`},
+    env: {
+      ...process.env,
+      PAPERBOAT_BIN: bin,
+      PAPERBOAT_HOME: home,
+      PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+      PAPERBOAT_DATA_DIR: data,
+      PAPERBOAT_BACKENDS: 'native',
+      PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'),
+      PATH: `${join(home, 'fakebin')}:${process.env.PATH}`,
+      PAPERBOAT_GITHUB_API: `file://${join(home, 'github')}`,
+    },
   });
   page = await app.firstWindow();
   // a link out is recorded, never the user's browser, whichever tests run (the last one alone leaves for one)
-  await app.evaluate(({shell}) => void (shell.openExternal = (async (url: string) => void ((globalThis as {opened?: string[]}).opened ??= []).push(url)) as typeof shell.openExternal));
+  await app.evaluate(
+    ({shell}) =>
+      void (shell.openExternal = (async (url: string) =>
+        void ((globalThis as {opened?: string[]}).opened ??= []).push(url)) as typeof shell.openExternal),
+  );
   await page.setViewportSize({width: 1440, height: 900});
 });
 
@@ -81,7 +139,10 @@ test.afterAll(async () => {
   const env = {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run')};
   // the Launcher first: until it is gone it can start paperboatd again (its pages ask), then what it started
   await closeLauncher(app);
-  for (const args of [['session', 'stop', '--all'], ['daemon', 'stop']])
+  for (const args of [
+    ['session', 'stop', '--all'],
+    ['daemon', 'stop'],
+  ])
     try {
       execFileSync(bin, args, {env, timeout: 15_000});
     } catch {}
@@ -102,10 +163,15 @@ test("the kit's faces: the interface in Schibsted Grotesk, code in IBM Plex Mono
 
 test("the wordmark and an app's name are Funnel Display (the logo); the window's title and a card's head the body face (paperboat-ui#239)", async () => {
   await expect(page.locator('.acard .an').first()).toBeVisible();
-  const face = (s: string) => page.evaluate((s) => getComputedStyle(document.querySelector(s)!).fontFamily, s);
+  const face = (s: string) => page.evaluate(s => getComputedStyle(document.querySelector(s)!).fontFamily, s);
   for (const s of ['.win > .bar .wm', '.acard .an']) expect(await face(s)).toMatch(/^"?Funnel Display"?,/);
   for (const s of ['.wt', '.detail-card-head b']) expect(await face(s)).toMatch(/^"?Schibsted Grotesk"?,/);
-  expect(await page.evaluate(async () => [(await document.fonts.load('400 22px "Funnel Display"')).length, (await document.fonts.load('600 22px "Funnel Display"')).length])).toEqual([1, 1]);
+  expect(
+    await page.evaluate(async () => [
+      (await document.fonts.load('400 22px "Funnel Display"')).length,
+      (await document.fonts.load('600 22px "Funnel Display"')).length,
+    ]),
+  ).toEqual([1, 1]);
 });
 
 test('apps: install a checkout, open it in its own window, stop it', async () => {
@@ -126,7 +192,12 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   await expect.poll(() => w.url()).toMatch(/^http:\/\/127\.0\.0\.1:47410\//);
   await expect(w).toHaveTitle('demo hub');
   // an app's window: the system's dialogs (window.paperboatShell), never the CLI (window.paperboat)
-  expect(await w.evaluate(() => [typeof (window as {paperboatShell?: unknown}).paperboatShell, typeof (window as {paperboat?: unknown}).paperboat])).toEqual(['object', 'undefined']);
+  expect(
+    await w.evaluate(() => [
+      typeof (window as {paperboatShell?: unknown}).paperboatShell,
+      typeof (window as {paperboat?: unknown}).paperboat,
+    ]),
+  ).toEqual(['object', 'undefined']);
 
   const row = page.locator('table.table tr', {hasText: 'demo-47410'});
   await expect(row).toContainText('running');
@@ -160,7 +231,8 @@ test('apps: closed and opened again at once, the new window works (pb#99)', asyn
 });
 
 test("the Active sessions row's Open, just after its window closed: a working window too (pb#99)", async () => {
-  const card = page.locator('.acard.app-demo'), row = page.locator('table.table tr', {hasText: 'demo-47410'});
+  const card = page.locator('.acard.app-demo'),
+    row = page.locator('table.table tr', {hasText: 'demo-47410'});
   let opened = app.waitForEvent('window');
   await card.getByRole('button', {name: 'Open'}).click();
   const w = await opened;
@@ -169,7 +241,7 @@ test("the Active sessions row's Open, just after its window closed: a working wi
   // the row is the last poll's: its session is stopping when it is clicked
   opened = app.waitForEvent('window');
   await w.close();
-  await row.getByRole('button', {name: 'Open', exact: true}).press('Enter');  // from the keys: the toasts can cover the row
+  await row.getByRole('button', {name: 'Open', exact: true}).press('Enter'); // from the keys: the toasts can cover the row
   const again = await opened;
   await expect(again).toHaveTitle('demo hub');
   await again.waitForTimeout(1500);
@@ -180,9 +252,19 @@ test("the Active sessions row's Open, just after its window closed: a working wi
 });
 
 test("a hub example's row Open, just after its window closed: waits out the stop of its app, not of its group (pb#99)", async () => {
-  execFileSync(bin, ['example', 'open', 'hubs/lab', '--no-open'], {env: {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
-    PAPERBOAT_DATA_DIR: data, PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'), PAPERBOAT_BACKENDS: 'native'}, timeout: 30_000});
-  const row = page.locator('table.table tr', {hasText: 'demo-47410'}), key = row.getByRole('button', {name: 'Open', exact: true});
+  execFileSync(bin, ['example', 'open', 'hubs/lab', '--no-open'], {
+    env: {
+      ...process.env,
+      PAPERBOAT_HOME: home,
+      PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+      PAPERBOAT_DATA_DIR: data,
+      PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'),
+      PAPERBOAT_BACKENDS: 'native',
+    },
+    timeout: 30_000,
+  });
+  const row = page.locator('table.table tr', {hasText: 'demo-47410'}),
+    key = row.getByRole('button', {name: 'Open', exact: true});
   let opened = app.waitForEvent('window');
   await key.press('Enter');
   const w = await opened;
@@ -212,9 +294,11 @@ test('a page leaves only for the browser or mail, never navigates off itself (pb
   const w = await next;
   await expect(w).toHaveTitle('demo hub');
   // an app's page (notebook output in it): only http(s) and mailto reach the system
-  await w.evaluate(() => ['file:///etc/passwd', 'smb://host/share', 'x-custom:run', 'https://example.org/', 'mailto:a@example.org'].forEach(u => {
-    window.open(u);
-  }));
+  await w.evaluate(() =>
+    ['file:///etc/passwd', 'smb://host/share', 'x-custom:run', 'https://example.org/', 'mailto:a@example.org'].forEach(u => {
+      window.open(u);
+    }),
+  );
   await expect.poll(opened).toEqual(['https://example.org/', 'mailto:a@example.org']);
   // a link elsewhere goes to the browser, the window stays; one within the app is followed
   await w.evaluate(() => void setTimeout(() => (location.href = 'https://example.org/away')));
@@ -230,19 +314,19 @@ test('stations: the list by source, one in detail, its keys run its commands', a
   await expect(page.getByRole('group', {name: 'Built-in'})).toContainText('scratchpad');
   await expect(page.getByRole('group', {name: 'Installed'}).locator('.item-row')).toHaveCount(3);
   await expect(page.getByRole('group', {name: 'Installed'})).toContainText('jl');
-  await expect(page.getByRole('button', {name: 'Fetch examples'})).toHaveCount(0);  // examples open from each app's Ctrl+K
+  await expect(page.getByRole('button', {name: 'Fetch examples'})).toHaveCount(0); // examples open from each app's Ctrl+K
   await page.locator('.item-row', {hasText: '02-cart-pole'}).click();
   await expect(page.locator('.detail-name')).toHaveText('02-cart-pole');
   // the kit's list (paperboat-ui#158): the picked row is the listbox's selected option, raised
   await expect(page.getByRole('listbox', {name: 'Stations'}).getByRole('option', {selected: true})).toContainText('02-cart-pole');
   await expect(page.locator('.detail-tags')).toContainText('ws://127.0.0.1:8766');
-  await expect(page.getByRole('button', {name: 'Build', exact: true})).toBeVisible();  // C++ only
+  await expect(page.getByRole('button', {name: 'Build', exact: true})).toBeVisible(); // C++ only
   await shot('stations');
   await page.getByRole('button', {name: 'Check', exact: true}).click();
   await expect(page.locator('.toast').last()).toContainText('stations got: check 02-cart-pole');
   await page.locator('.item-row', {hasText: '01-smart-thermostat'}).click();
   await expect(page.getByRole('button', {name: 'Build', exact: true})).toHaveCount(0);
-  await expect(page.getByRole('button', {name: 'Uninstall…'})).toBeVisible();  // installed ones only
+  await expect(page.getByRole('button', {name: 'Uninstall…'})).toBeVisible(); // installed ones only
   await page.locator('.item-row', {hasText: 'scratchpad'}).click();
   await expect(page.getByRole('button', {name: /Uninstall/})).toHaveCount(0);
   await page.keyboard.press('Alt+1');
@@ -251,7 +335,9 @@ test('stations: the list by source, one in detail, its keys run its commands', a
 test('a failure says why: no release to install', async () => {
   await page.locator('.acard.app-demo').getByRole('button', {name: 'More'}).click();
   await page.keyboard.press('Escape');
-  execFileSync(bin, ['app', 'uninstall', 'demo'], {env: {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PAPERBOAT_DATA_DIR: data}});
+  execFileSync(bin, ['app', 'uninstall', 'demo'], {
+    env: {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PAPERBOAT_DATA_DIR: data},
+  });
   await page.keyboard.press('Alt+4');
   await page.keyboard.press('Alt+1');
   const card = page.locator('.acard.app-demo');
@@ -259,8 +345,10 @@ test('a failure says why: no release to install', async () => {
   await card.getByRole('button', {name: 'Install'}).click();
   await expect(page.locator('.toast.failed')).toContainText(/Installing Demo: failed/);
   // the CLI said its refusal by id (src/cli/said.hpp): Learn more is that message's page in the platform's docs
-  await expect(page.locator('.toast.failed').getByRole('link', {name: 'Learn more'})).toHaveAttribute('href',
-    /^https:\/\/paperboatlab\.org\/docs\/paperboat\/(next|\d[\w.-]*)\/help\/paperboat\.msg\.[a-z0-9-]+\.html$/);
+  await expect(page.locator('.toast.failed').getByRole('link', {name: 'Learn more'})).toHaveAttribute(
+    'href',
+    /^https:\/\/paperboatlab\.org\/docs\/paperboat\/(next|\d[\w.-]*)\/help\/paperboat\.msg\.[a-z0-9-]+\.html$/,
+  );
   // the bar's bell keeps it, with the start of the session from the first test
   await page.getByRole('button', {name: /^Notifications/}).click();
   const notes = page.getByRole('dialog', {name: 'Notifications'});
@@ -289,7 +377,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(page.locator('.pk')).toContainText('yours, in every folder');
   await expect(page.getByRole('button', {name: /Choose a folder/})).toHaveCount(0);
   await page.getByRole('tab', {name: 'registry'}).click();
-  await expect(page.locator('.pk-results')).toContainText('DifferentialEquations');  // the shelf
+  await expect(page.locator('.pk-results')).toContainText('DifferentialEquations'); // the shelf
   await page.getByRole('textbox', {name: 'Search General'}).fill('data');
   await expect(page.locator('.pk-results')).toContainText('DataStructures');
   await page.locator('.pk-name', {hasText: 'DataFrames'}).click();
@@ -309,17 +397,30 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   mkdirSync(deep);
   const held = connect(join(home, 'run', 'control.sock'));
   // the third with its sandbox weakened every way, as approved: its long Isolation tag shows, and wraps, at every width
-  for (const [id, owner, policy] of [[1, 'julix-e2e-held', {}], [2, 'a-rather-long-owner-name-that-is-not-an-app-at-all-really', {}], [3, 'julix-e2e-open', {network: true, devices: ['/dev/null', '/dev/zero'], gpu: true, ipc_host: true, writable_project: true}]] as const)
+  for (const [id, owner, policy] of [
+    [1, 'julix-e2e-held', {}],
+    [2, 'a-rather-long-owner-name-that-is-not-an-app-at-all-really', {}],
+    [3, 'julix-e2e-open', {network: true, devices: ['/dev/null', '/dev/zero'], gpu: true, ipc_host: true, writable_project: true}],
+  ] as const)
     held.write(JSON.stringify({id, op: 'acquire', args: {runtime: 'demo@1.0', mode: 'session', owner, project: deep, policy}}) + '\n');
   await page.locator('.item-row', {hasText: 'demo'}).click();
   await page.getByRole('tab', {name: /Running/}).click();
   const card = page.locator('.dbody .detail-card').first();
   await expect(card.locator('table.table tbody tr')).toHaveCount(3);
   // the kit's .table (paperboat-ui#169): the head in muted sans over a hairline; the launcher keeps no table style of its own
-  expect(await card.locator('table.table th').first().evaluate(e => [getComputedStyle(e).borderBottomStyle, getComputedStyle(e).fontWeight])).toEqual(['solid', '400']);
+  expect(
+    await card
+      .locator('table.table th')
+      .first()
+      .evaluate(e => [getComputedStyle(e).borderBottomStyle, getComputedStyle(e).fontWeight]),
+  ).toEqual(['solid', '400']);
   // earlier tests' toasts sit over the panel at the least width: dismiss them, for the screenshots
   const dismiss = page.locator('.toast').getByRole('button', {name: 'Dismiss'});
-  while (await dismiss.count()) await dismiss.first().click({timeout: 2000}).catch(() => {});
+  while (await dismiss.count())
+    await dismiss
+      .first()
+      .click({timeout: 2000})
+      .catch(() => {});
   const settings = page.getByRole('dialog', {name: 'Settings'});
   const pick = async (theme: string, scale: string) => {
     await page.keyboard.press('Control+,');
@@ -327,23 +428,34 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
     await settings.getByRole('radio', {name: new RegExp(`^${scale}`)}).click();
     await page.keyboard.press('Escape');
     await expect(settings).toHaveCount(0);
-    await page.waitForTimeout(400);  // the theme's cross-fade (--glide), for the screenshots
+    await page.waitForTimeout(400); // the theme's cross-fade (--glide), for the screenshots
   };
-  const inside = (b: {x: number; width: number} | null, o: {x: number; width: number} | null) => b!.x >= o!.x && b!.x + b!.width <= o!.x + o!.width;
+  const inside = (b: {x: number; width: number} | null, o: {x: number; width: number} | null) =>
+    b!.x >= o!.x && b!.x + b!.width <= o!.x + o!.width;
   for (const theme of ['Light', 'Dark'])
-    for (const [scale, factor] of [['Compact', 0.75], ['Default', 1], ['Large', 1.25]] as const) {
+    for (const [scale, factor] of [
+      ['Compact', 0.75],
+      ['Default', 1],
+      ['Large', 1.25],
+    ] as const) {
       await pick(theme, scale);
       for (const width of [960, 1440]) {
         const at = `${theme} ${factor * 100} % ${width} px`;
         await page.setViewportSize({width: Math.round(width * factor), height: Math.round(900 * factor)});
         await expect.poll(() => page.evaluate(() => innerWidth), at).toBeCloseTo(width, -1);
-        await expect.poll(() => page.locator('.bay .scroll').evaluate(e => e.scrollWidth - e.clientWidth), at).toBe(0);  // nothing scrolls the page sideways
-        expect(await page.locator('.held-wrap').evaluate(e => e.scrollWidth - e.clientWidth), at).toBe(0);  // nor the table in its card
-        const [c, tabs, title] = await Promise.all([card, page.locator('.bay .tabs'), card.locator('.detail-card-head b')].map(l => l.boundingBox()));
+        await expect.poll(() => page.locator('.bay .scroll').evaluate(e => e.scrollWidth - e.clientWidth), at).toBe(0); // nothing scrolls the page sideways
+        expect(await page.locator('.held-wrap').evaluate(e => e.scrollWidth - e.clientWidth), at).toBe(0); // nor the table in its card
+        const [c, tabs, title] = await Promise.all(
+          [card, page.locator('.bay .tabs'), card.locator('.detail-card-head b')].map(l => l.boundingBox()),
+        );
         expect(inside(c, tabs), `${at}: the card within the page`).toBe(true);
         expect(inside(title, c), `${at}: the title`).toBe(true);
         for (const row of await card.locator('tbody tr').all()) {
-          const [cell, name, up, keys] = await Promise.all([row.locator('td').first(), row.locator('.owner b'), row.locator('.owner time'), row.locator('.acts')].map(l => l.boundingBox()));
+          const [cell, name, up, keys] = await Promise.all(
+            [row.locator('td').first(), row.locator('.owner b'), row.locator('.owner time'), row.locator('.acts')].map(l =>
+              l.boundingBox(),
+            ),
+          );
           expect([inside(name, cell), inside(up, cell), inside(keys, c)], `${at}: owner, uptime, keys`).toEqual([true, true, true]);
         }
         const weakened = card.locator('tbody tr', {hasText: 'julix-e2e-open'}).locator('.tag', {hasText: 'network'});
@@ -358,7 +470,9 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
 });
 
 test('Ctrl+K reaches every command; one without arguments runs, one with them fills the Console', async () => {
-  const commands = JSON.parse(execFileSync(bin, ['help', '--json'], {env: {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_DATA_DIR: data}}).toString()) as {name: string; tui: boolean}[];
+  const commands = JSON.parse(
+    execFileSync(bin, ['help', '--json'], {env: {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_DATA_DIR: data}}).toString(),
+  ) as {name: string; tui: boolean}[];
   await page.keyboard.press('Control+k');
   const box = page.getByRole('combobox');
   for (const c of commands.filter(x => !x.tui)) {
@@ -386,11 +500,14 @@ test('console: a command line with completion, the CLI words back', async () => 
 });
 
 test('about: the versions, from the rail foot', async () => {
-  const version = execFileSync(bin, ['--version']).toString().trim().replace(/^paperboat /, '');
+  const version = execFileSync(bin, ['--version'])
+    .toString()
+    .trim()
+    .replace(/^paperboat /, '');
   await page.getByRole('button', {name: 'About', exact: true}).click();
   const about = page.getByRole('dialog', {name: 'About'});
   await expect(about).toContainText(`Version ${version}`);
-  await expect(about).toContainText(`Launcher ${version}`);  // the CLI's (pb#145)
+  await expect(about).toContainText(`Launcher ${version}`); // the CLI's (pb#145)
   await expect(about).toContainText('Electron');
   await shot('about');
   await page.keyboard.press('Escape');
@@ -407,21 +524,25 @@ test('help: the rail foot and F1 with nothing focused open the manual on the sit
   const blur = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.getByRole('button', {name: 'Help', exact: true}).click();
   await expect.poll(opened).toHaveLength(1);
-  await blur();  // the Help button is in the rail, whose own page F1 would open (the next test)
+  await blur(); // the Help button is in the rail, whose own page F1 would open (the next test)
   await page.keyboard.press('F1');
   await expect.poll(opened).toHaveLength(2);
   // this version's manual, or the site's default one (offline, or a version the site didn't build)
   for (const url of (await opened())!) expect(url).toMatch(/^https:\/\/paperboatlab\.org\/paperboat\/((v[\w.-]+|dev)\/)?$/);
 
   // the site's sites.json, as the main process reads it: this version built, then listed without docs, then unreachable
-  const version = execFileSync(bin, ['--version']).toString().trim().replace(/^paperboat /, '');
+  const version = execFileSync(bin, ['--version'])
+    .toString()
+    .trim()
+    .replace(/^paperboat /, '');
   const want = version.endsWith('-dev') ? 'dev' : `v${version}`;
-  const site = (entry: object | null) => app.evaluate(({}, entry) => {
-    globalThis.fetch = (async () => {
-      if (!entry) throw new Error('offline');
-      return {json: async () => [{site: 'paperboat', versions: [entry]}]};
-    }) as unknown as typeof fetch;
-  }, entry);
+  const site = (entry: object | null) =>
+    app.evaluate(({}, entry) => {
+      globalThis.fetch = (async () => {
+        if (!entry) throw new Error('offline');
+        return {json: async () => [{site: 'paperboat', versions: [entry]}]};
+      }) as unknown as typeof fetch;
+    }, entry);
   const help = async () => {
     const n = (await opened())!.length;
     await blur();
@@ -431,7 +552,7 @@ test('help: the rail foot and F1 with nothing focused open the manual on the sit
   };
   await site({version: want, status: 'ok', url: `paperboat/${want}/`});
   expect(await help()).toBe(`https://paperboatlab.org/paperboat/${want}/`);
-  await site({version: want, url: 'https://github.com/paperboatlab/paperboat'});  // a tag without docs/ (site build.py)
+  await site({version: want, url: 'https://github.com/paperboatlab/paperboat'}); // a tag without docs/ (site build.py)
   expect(await help()).toBe('https://paperboatlab.org/paperboat/');
   await site(null);
   expect(await help()).toBe('https://paperboatlab.org/paperboat/');
@@ -445,14 +566,15 @@ test('help: F1 in the rail, a page or a dialog opens its page in the Interface r
   });
   const opened = () => app.evaluate(() => (globalThis as {opened?: string[]}).opened!);
   // a checkout's build opens the next docs; a release's, its own version's (scripts/build.ts)
-  const at = (id: string) => new RegExp(`^https://paperboatlab\\.org/docs/launcher/(next|\\d[\\w.-]*)/help/${id.replace(/\./g, '\\.')}\\.html$`);
+  const at = (id: string) =>
+    new RegExp(`^https://paperboatlab\\.org/docs/launcher/(next|\\d[\\w.-]*)/help/${id.replace(/\./g, '\\.')}\\.html$`);
   const f1 = async (id: string) => {
     const n = (await opened()).length;
     await page.keyboard.press('F1');
     await expect.poll(async () => (await opened()).length).toBe(n + 1);
     expect((await opened()).at(-1)).toMatch(at(id));
   };
-  await page.getByRole('button', {name: 'Apps', exact: true}).click();  // to the Apps page, the focus on its button in the rail
+  await page.getByRole('button', {name: 'Apps', exact: true}).click(); // to the Apps page, the focus on its button in the rail
   await f1('launcher.panel.rail');
   await page.locator('main.pages').locator('button, input, [tabindex]').first().focus();
   await f1('launcher.page.apps');
@@ -487,20 +609,29 @@ test('settings: the interface scale zooms the window, its keys stay in sight', a
   await page.setViewportSize({width: 1366, height: 768});
   // earlier tests' toasts (a failed one stays) sit over the dialog at this size: dismiss them first
   const dismiss = page.locator('.toast').getByRole('button', {name: 'Dismiss'});
-  while (await dismiss.count()) await dismiss.first().click({timeout: 2000}).catch(() => {});  // some leave on their own meanwhile
+  while (await dismiss.count())
+    await dismiss
+      .first()
+      .click({timeout: 2000})
+      .catch(() => {}); // some leave on their own meanwhile
   await expect(page.locator('.toast')).toHaveCount(0);
   await page.keyboard.press('Control+,');
   const settings = page.getByRole('dialog', {name: 'Settings'});
   const zoom = () => app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
-  for (const [name, factor] of [['Large', 1.25], ['Compact', 0.75], ['Default', 1]] as const) {
+  for (const [name, factor] of [
+    ['Large', 1.25],
+    ['Compact', 0.75],
+    ['Default', 1],
+  ] as const) {
     await settings.getByRole('radio', {name: new RegExp(`^${name}`)}).click();
     await expect.poll(zoom).toBeCloseTo(factor);
-    await expect(page.locator('html')).not.toHaveAttribute('style', /zoom/);  // the window zooms, not CSS
+    await expect(page.locator('html')).not.toHaveAttribute('style', /zoom/); // the window zooms, not CSS
     // and its least width with it: the page never lays out narrower than at Default
     expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].getMinimumSize()[0])).toBe(Math.round(960 * factor));
     await page.keyboard.press('Escape');
     if (process.platform !== 'darwin') {
-      const keys = page.locator('.window-keys').boundingBox(), width = await page.evaluate(() => innerWidth);
+      const keys = page.locator('.window-keys').boundingBox(),
+        width = await page.evaluate(() => innerWidth);
       expect((await keys)!.x + (await keys)!.width).toBeLessThanOrEqual(width);
     }
     await shot(`scale-${factor * 100}`);
@@ -535,17 +666,25 @@ test("a redirect off an app's origin goes nowhere (pb#180)", async () => {
   // the app redirects /away to another origin, which counts what reaches it
   let reached = 0;
   const elsewhere = createServer((_q, r) => void (reached++, r.end('elsewhere'))).listen(47414, '127.0.0.1');
-  const appServer = createServer((q, r) => q.url === '/away' ? r.writeHead(302, {location: 'http://127.0.0.1:47414/'}).end() : r.end('<title>redirector</title>'))
-    .listen(47413, '127.0.0.1');
+  const appServer = createServer((q, r) =>
+    q.url === '/away' ? r.writeHead(302, {location: 'http://127.0.0.1:47414/'}).end() : r.end('<title>redirector</title>'),
+  ).listen(47413, '127.0.0.1');
   try {
     const next = app.waitForEvent('window');
-    await page.evaluate(() => (window as unknown as {paperboat: {openWindow: (u: string, t: string) => void}}).paperboat.openWindow('http://127.0.0.1:47413/', 'redirector'));
+    await page.evaluate(() =>
+      (window as unknown as {paperboat: {openWindow: (u: string, t: string) => void}}).paperboat.openWindow(
+        'http://127.0.0.1:47413/',
+        'redirector',
+      ),
+    );
     const w = await next;
     await expect(w).toHaveTitle('redirector');
-    await w.evaluate(() => void setTimeout(() => (location.href = '/away')));  // within the app: followed, its redirect isn't
+    await w.evaluate(() => void setTimeout(() => (location.href = '/away'))); // within the app: followed, its redirect isn't
     await w.waitForTimeout(1500);
     expect(reached).toBe(0);
-    expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().map(x => x.webContents.getURL()))).toContain('http://127.0.0.1:47413/');
+    expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().map(x => x.webContents.getURL()))).toContain(
+      'http://127.0.0.1:47413/',
+    );
     await w.close();
   } finally {
     elsewhere.close();
@@ -557,13 +696,28 @@ test("a redirect off an app's origin goes nowhere (pb#180)", async () => {
 test("the Launcher's window stays on its page; the bridge answers only that page (pb#180)", async () => {
   const launcherUrl = page.url();
   await page.evaluate(() => void setTimeout(() => (location.href = 'http://127.0.0.1:47410/')));
-  await expect.poll(() => app.evaluate(() => (globalThis as {opened?: string[]}).opened?.at(-1))).toBe('http://127.0.0.1:47410/');  // to the browser
+  await expect.poll(() => app.evaluate(() => (globalThis as {opened?: string[]}).opened?.at(-1))).toBe('http://127.0.0.1:47410/'); // to the browser
   expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].webContents.getURL())).toBe(launcherUrl);
   // a page elsewhere in its window (loaded by the main process, so no navigation to deny) keeps the preload's bridge
   await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].loadURL('data:text/html,<title>elsewhere</title>'));
   await expect(page).toHaveTitle('elsewhere');
-  const call = (argv: string[]) => (window as unknown as {paperboat: {call: (a: string[], j: boolean, l: () => void) => Promise<unknown>}}).paperboat.call(argv, true, () => {});
-  expect(await page.evaluate(call, ['app', 'list']).then(() => 'answered', (e: Error) => e.message)).toContain('not for this page');
+  const call = (argv: string[]) =>
+    (window as unknown as {paperboat: {call: (a: string[], j: boolean, l: () => void) => Promise<unknown>}}).paperboat.call(
+      argv,
+      true,
+      () => {},
+    );
+  expect(
+    await page.evaluate(call, ['app', 'list']).then(
+      () => 'answered',
+      (e: Error) => e.message,
+    ),
+  ).toContain('not for this page');
   await app.evaluate(({BrowserWindow}, u) => BrowserWindow.getAllWindows()[0].loadURL(u), launcherUrl);
-  expect(await page.evaluate(call, ['app', 'list']).then(() => 'answered', (e: Error) => e.message)).toBe('answered');
+  expect(
+    await page.evaluate(call, ['app', 'list']).then(
+      () => 'answered',
+      (e: Error) => e.message,
+    ),
+  ).toBe('answered');
 });

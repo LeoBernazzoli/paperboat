@@ -262,8 +262,7 @@ TEST_CASE("every NaN a module records reaches the Records sink canonical, a numb
     for (const auto& s : samples) got.push_back(s.v);
   };
   std::stop_source stop;
-  const std::string status = page->run("r1", page->hello().graph, page->info().station, page->info().variables, json::object(),
-                                       [&](const json& m) { said.push_back(m); }, records, {.paced = false}, stop.get_token());
+  const std::string status = page->run("r1", page->hello().graph, page->info().station, page->info().variables, json::object(), [&](const json& m) { said.push_back(m); }, records, {.paced = false}, stop.get_token());
   INFO(json(said).dump());
   REQUIRE(status == "done");
   const auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
@@ -313,8 +312,7 @@ TEST_CASE("a sample's node and port stay good while the run lasts, and its serie
   };
   std::vector<json> said;
   std::stop_source stop;
-  const std::string status = page->run("r1", page->hello().graph, page->info().station, page->info().variables, json::object(),
-                                       [&](const json& m) { said.push_back(m); }, records, {.paced = false}, stop.get_token());
+  const std::string status = page->run("r1", page->hello().graph, page->info().station, page->info().variables, json::object(), [&](const json& m) { said.push_back(m); }, records, {.paced = false}, stop.get_token());
   INFO(json(said).dump());
   REQUIRE(status == "done");
   REQUIRE(calls > 1);

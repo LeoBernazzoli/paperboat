@@ -444,8 +444,7 @@ class ModulePage final : public core::Page {
 
   core::PageHello hello() override {
     const json h = ui("pb_page_hello", {});
-    return {.station_view = h.value("station_view", json()), .flows = h.value("flows", json()), .catalog = h.value("catalog", json()),
-            .graph = h.value("graph", json())};
+    return {.station_view = h.value("station_view", json()), .flows = h.value("flows", json()), .catalog = h.value("catalog", json()), .graph = h.value("graph", json())};
   }
 
   std::vector<json> show(const json& station, const json& variables, bool report) override {
@@ -481,8 +480,7 @@ class ModulePage final : public core::Page {
   core::FlowStart flow_start(const json& psf) override {
     const json out = ui("pb_page_flow_start", {psf.is_null() ? std::string() : psf.dump()});
     if (out.contains("error")) throw std::invalid_argument(out.value("error", ""));
-    return {.graph = out.value("graph", json()), .station = out.value("station", json()), .variables = out.value("variables", json::array()),
-            .run = out.value("run", json()), .misfits = out.value("misfits", std::vector<std::string>{})};
+    return {.graph = out.value("graph", json()), .station = out.value("station", json()), .variables = out.value("variables", json::array()), .run = out.value("run", json()), .misfits = out.value("misfits", std::vector<std::string>{})};
   }
 
   std::string run(const std::string& id, const json& graph, const json& station, const json& variables, const json& settings,
@@ -545,8 +543,7 @@ class FailedPage final : public core::Page {
   FailedPage(std::string engine, std::string why) : why_(std::move(why)) { info_.engine = std::move(engine); }
   const core::PageInfo& info() const override { return info_; }
   core::PageHello hello() override {
-    return {.station_view = {{"view", "scene"}}, .flows = json::array({"signal"}), .catalog = {{"type", "catalog"}, {"blocks", json::array()}},
-            .graph = {{"nodes", json::array()}, {"edges", json::array()}}};
+    return {.station_view = {{"view", "scene"}}, .flows = json::array({"signal"}), .catalog = {{"type", "catalog"}, {"blocks", json::array()}}, .graph = {{"nodes", json::array()}, {"edges", json::array()}}};
   }
   std::vector<json> show(const json&, const json&, bool) override { throw core::PageError(core::PageError::Kind::station, why_); }
   json values(const json&) override { return json::object(); }

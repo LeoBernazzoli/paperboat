@@ -12,8 +12,15 @@ import {closeLauncher, tempHome} from './home.ts';
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
 const home = tempHome('pb-packages-');
-const data = join(home, 'data'), lab = join(home, 'lab');
-const env = {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PAPERBOAT_DATA_DIR: data, PAPERBOAT_BACKENDS: 'native'};
+const data = join(home, 'data'),
+  lab = join(home, 'lab');
+const env = {
+  ...process.env,
+  PAPERBOAT_HOME: home,
+  PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+  PAPERBOAT_DATA_DIR: data,
+  PAPERBOAT_BACKENDS: 'native',
+};
 const cli = (...args: string[]) => execFileSync(bin, args, {env, timeout: 30_000}).toString();
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -25,9 +32,12 @@ const shot = (name: string) => page.screenshot({path: join(here, '../test-result
 function kit(name: string, version: string, description: string) {
   const commit = `${'0123456789abcdef'.repeat(2)}01234567`;
   mkdirSync(join(lab, 'packages', name), {recursive: true});
-  writeFileSync(join(lab, 'packages', name, `${version}.toml`), `paperboat-package = 1\n[package]\nname = "${name}"\nversion = "${version}"\n` +
-    `description = "${description}"\nlicense = "MIT"\n[[addon]]\nkind = "demo-kit"\nname = "${name}"\nprovides = ["${name}_block"]\n` +
-    `source = { git = "https://example.invalid/${name}.git", tag = "v${version}", commit = "${commit}" }\n`);
+  writeFileSync(
+    join(lab, 'packages', name, `${version}.toml`),
+    `paperboat-package = 1\n[package]\nname = "${name}"\nversion = "${version}"\n` +
+      `description = "${description}"\nlicense = "MIT"\n[[addon]]\nkind = "demo-kit"\nname = "${name}"\nprovides = ["${name}_block"]\n` +
+      `source = { git = "https://example.invalid/${name}.git", tag = "v${version}", commit = "${commit}" }\n`,
+  );
   const kept = join(home, 'packages/src', name, `${version}-addons`, `demo-kit-${name}-${commit}`);
   mkdirSync(kept, {recursive: true});
   writeFileSync(join(kept, 'kit.toml'), `name = "${name}"\n`);
@@ -40,16 +50,25 @@ test.beforeAll(async () => {
   mkdirSync(data, {recursive: true});
   writeFileSync(join(home, 'apps/demo.toml'), 'version = "0.1.6"\nfrom = ""\n');
   writeFileSync(join(demo, 'commands.toml'), 'cli = "bin/demo"\n');
-  writeFileSync(join(demo, 'addons.toml'), '[[handles]]\nkind = "demo-kit"\nlabel = "Demo kits"\nscope = "user"\n' +
-    'install = ["kit", "install", "{name}", "--path", "{dir}"]\nremove = ["kit", "uninstall", "{name}"]\nlist = ["kit", "list", "--json"]\n' +
-    'make = [".kit"]\n');
+  writeFileSync(
+    join(demo, 'addons.toml'),
+    '[[handles]]\nkind = "demo-kit"\nlabel = "Demo kits"\nscope = "user"\n' +
+      'install = ["kit", "install", "{name}", "--path", "{dir}"]\nremove = ["kit", "uninstall", "{name}"]\nlist = ["kit", "list", "--json"]\n' +
+      'make = [".kit"]\n',
+  );
   const kept = join(home, 'demo-kits');
-  writeFileSync(join(demo, 'bin/demo'), `#!/bin/sh\nf='${kept}'; touch "$f"\n` +
-    '[ "$2" = install ] && echo "$3" >> "$f"\n[ "$2" = uninstall ] && { grep -vx "$3" "$f" > "$f.t"; mv "$f.t" "$f"; }\n' +
-    '[ "$2" = list ] && { printf "["; sed \'s/.*/{"name":"&"}/\' "$f" | paste -sd, - | tr -d "\\n"; echo "]"; }\nexit 0\n');
+  writeFileSync(
+    join(demo, 'bin/demo'),
+    `#!/bin/sh\nf='${kept}'; touch "$f"\n` +
+      '[ "$2" = install ] && echo "$3" >> "$f"\n[ "$2" = uninstall ] && { grep -vx "$3" "$f" > "$f.t"; mv "$f.t" "$f"; }\n' +
+      '[ "$2" = list ] && { printf "["; sed \'s/.*/{"name":"&"}/\' "$f" | paste -sd, - | tr -d "\\n"; echo "]"; }\nexit 0\n',
+  );
   chmodSync(join(demo, 'bin/demo'), 0o755);
-  writeFileSync(join(data, 'apps.toml'), '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nlaunch = "bin/demo"\nport = 47411\n' +
-    'uses = ["demo-kit"]\npackages = { plots = "0.4.1" }\n');
+  writeFileSync(
+    join(data, 'apps.toml'),
+    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nlaunch = "bin/demo"\nport = 47411\n' +
+      'uses = ["demo-kit"]\npackages = { plots = "0.4.1" }\n',
+  );
   writeFileSync(join(data, 'indexes.toml'), '');
   mkdirSync(join(lab, 'packages'), {recursive: true});
   writeFileSync(join(lab, 'index.toml'), 'paperboat-index = 1\nname = "lab"\ndescription = "The tests\' index"\n');
@@ -58,9 +77,12 @@ test.beforeAll(async () => {
   kit('optim', '0.2.0', 'Optimizers');
   // an add-on of a kind nothing takes: it waits, so the Waiting tab has a count (pb#327)
   mkdirSync(join(lab, 'packages', 'later'), {recursive: true});
-  writeFileSync(join(lab, 'packages', 'later', '1.0.0.toml'), 'paperboat-package = 1\n[package]\nname = "later"\nversion = "1.0.0"\n' +
-    'description = "Waits for its kind"\nlicense = "MIT"\n[[addon]]\nkind = "nobody-takes"\nname = "later"\n' +
-    `source = { git = "https://example.invalid/later.git", tag = "v1.0.0", commit = "${'0123456789abcdef'.repeat(2)}01234567" }\n`);
+  writeFileSync(
+    join(lab, 'packages', 'later', '1.0.0.toml'),
+    'paperboat-package = 1\n[package]\nname = "later"\nversion = "1.0.0"\n' +
+      'description = "Waits for its kind"\nlicense = "MIT"\n[[addon]]\nkind = "nobody-takes"\nname = "later"\n' +
+      `source = { git = "https://example.invalid/later.git", tag = "v1.0.0", commit = "${'0123456789abcdef'.repeat(2)}01234567" }\n`,
+  );
   cli('index', 'add', 'lab', lab);
 
   app = await electron.launch({
@@ -73,7 +95,10 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await closeLauncher(app);
-  for (const args of [['session', 'stop', '--all'], ['daemon', 'stop']])
+  for (const args of [
+    ['session', 'stop', '--all'],
+    ['daemon', 'stop'],
+  ])
     try {
       cli(...args);
     } catch {}
@@ -106,7 +131,7 @@ test('nothing installed yet; Available lists the index, searched', async () => {
 test('install from the page: one toast, with the words paperboatd sent back', async () => {
   await page.locator('.pp-row', {hasText: 'control'}).getByRole('button', {name: 'Install'}).click();
   await expect(page.locator('.toast', {hasText: 'control 0.3.1 installed'})).toContainText('from the Launcher');
-  await expect(page.locator('.toast', {hasText: 'Installing control'})).toHaveCount(0);  // the working one turned into it
+  await expect(page.locator('.toast', {hasText: 'Installing control'})).toHaveCount(0); // the working one turned into it
   await expect(page.locator('.pp-row', {hasText: 'control'})).toContainText('installed');
   await page.getByRole('tab', {name: /Installed/}).click();
   await expect(page.getByRole('group', {name: 'Installed by you'})).toContainText('control');
@@ -137,7 +162,7 @@ test('a change from the terminal: the bell says so and the list follows', async 
   const refused = page.locator('.toast.failed', {hasText: "plots can't be removed"});
   await expect(refused).toContainText('nothing was changed · from the terminal');
   await expect(refused).not.toContainText('every folder');
-  await refused.getByRole('button', {name: 'Details'}).click();  // the whole of what the CLI said
+  await refused.getByRole('button', {name: 'Details'}).click(); // the whole of what the CLI said
   const details = page.getByRole('dialog', {name: "plots can't be removed"});
   await expect(details).toContainText('plots comes with Demo');
   await details.locator('button.key', {hasText: 'Close'}).click();
@@ -155,19 +180,24 @@ test('with counts on the tabs, Developer is whole inside the list column (pb#327
   const tabs = page.getByRole('tablist', {name: 'Packages'});
   await expect(tabs.getByRole('tab', {name: /Waiting/})).toContainText('1');
   await expect(tabs.getByRole('tab', {name: /Installed/})).toContainText('4');
-  const strip = (await tabs.boundingBox())!, last = (await tabs.getByRole('tab', {name: /Developer/}).boundingBox())!;
+  const strip = (await tabs.boundingBox())!,
+    last = (await tabs.getByRole('tab', {name: /Developer/}).boundingBox())!;
   expect(last.x + last.width).toBeLessThanOrEqual(strip.x + strip.width);
   expect(await tabs.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await shot('tabs');
   // two-digit counts on Installed, Updates and Waiting still fit
-  expect(await tabs.evaluate(el => {
-    for (const b of el.querySelectorAll('button')) if (!/Available|Developer/.test(b.textContent ?? '')) {
-      const n = b.querySelector('small') ?? b.appendChild(document.createElement('small'));
-      n.textContent = '99';
-    }
-    const box = el.getBoundingClientRect(), dev = [...el.querySelectorAll('button')].at(-1)!.getBoundingClientRect();
-    return dev.right <= box.right && el.scrollWidth <= el.clientWidth;
-  })).toBe(true);
+  expect(
+    await tabs.evaluate(el => {
+      for (const b of el.querySelectorAll('button'))
+        if (!/Available|Developer/.test(b.textContent ?? '')) {
+          const n = b.querySelector('small') ?? b.appendChild(document.createElement('small'));
+          n.textContent = '99';
+        }
+      const box = el.getBoundingClientRect(),
+        dev = [...el.querySelectorAll('button')].at(-1)!.getBoundingClientRect();
+      return dev.right <= box.right && el.scrollWidth <= el.clientWidth;
+    }),
+  ).toBe(true);
   await page.getByRole('tab', {name: /Installed/}).click();
 });
 
@@ -179,12 +209,14 @@ test('remove from the page', async () => {
 });
 
 // the system's folder dialog, answered in turn by the paths given (main's dialog: no window to click)
-const answer = (...paths: string[]) => app.evaluate(({dialog}, queue) => {
-  dialog.showOpenDialog = (async () => ({canceled: false, filePaths: [queue.shift()!]})) as typeof dialog.showOpenDialog;
-}, paths);
+const answer = (...paths: string[]) =>
+  app.evaluate(({dialog}, queue) => {
+    dialog.showOpenDialog = (async () => ({canceled: false, filePaths: [queue.shift()!]})) as typeof dialog.showOpenDialog;
+  }, paths);
 
-test('Make a package…: a folder\'s files under their folders, each with what takes it; made, installed, shown', async () => {
-  const work = join(home, 'work'), made = join(home, 'made');
+test("Make a package…: a folder's files under their folders, each with what takes it; made, installed, shown", async () => {
+  const work = join(home, 'work'),
+    made = join(home, 'made');
   mkdirSync(join(work, 'lib'), {recursive: true});
   mkdirSync(join(work, 'data'), {recursive: true});
   writeFileSync(join(work, 'lib/level.kit'), 'one\n');
@@ -208,7 +240,7 @@ test('Make a package…: a folder\'s files under their folders, each with what t
   await expect(d.getByRole('alert')).toHaveCount(0);
   await expect(d.locator('.make-becomes')).toContainText('mytools');
   await expect(d.locator('.make-becomes')).toContainText('2 .kit');
-  await expect(d.getByRole('button', {name: 'Make package'})).toBeDisabled();  // no folder to make it in yet
+  await expect(d.getByRole('button', {name: 'Make package'})).toBeDisabled(); // no folder to make it in yet
   await d.getByRole('button', {name: 'Choose…', exact: true}).click();
   await expect(d.locator('.make-where')).toContainText(`${made}/mytools`);
   await shot('make');
@@ -230,8 +262,12 @@ test('Make a package…: a folder\'s files under their folders, each with what t
   // a key used, its toast leaves; the bell keeps the note and its keys
   await expect(toast).toHaveCount(0);
   await page.getByRole('button', {name: /^Notifications/}).click();
-  await page.getByRole('dialog', {name: 'Notifications'}).locator('li', {hasText: 'mytools 0.1.0 made'}).first()
-    .getByRole('button', {name: 'Show in Packages'}).click();
+  await page
+    .getByRole('dialog', {name: 'Notifications'})
+    .locator('li', {hasText: 'mytools 0.1.0 made'})
+    .first()
+    .getByRole('button', {name: 'Show in Packages'})
+    .click();
   await expect(page.locator('.bay')).toContainText('mytools');
 });
 
@@ -248,7 +284,8 @@ test('Make: a name an installed package from elsewhere has is warned, not refuse
 });
 
 test("From your hubs: a hub's package in its own group, with the hub's name; it updates with the hub", async () => {
-  const hub = join(home, 'pump-study'), mine = join(home, 'hubwork');
+  const hub = join(home, 'pump-study'),
+    mine = join(home, 'hubwork');
   mkdirSync(join(hub, '.malachite'), {recursive: true});
   writeFileSync(join(hub, '.malachite/hub.toml'), 'id = "h1"\nname = "Pump study"\n');
   mkdirSync(mine, {recursive: true});
@@ -271,12 +308,19 @@ test("From your hubs: a hub's package in its own group, with the hub's name; it 
 
 test("Make from a hub: the hub's files, not its packages/; made in the hub and installed from it; back to a folder", async () => {
   // Malachite, as far as the Launcher asks it: `hub list` (its commands.toml's), the one hub of the test before
-  const hub = join(home, 'pump-study'), malachite = join(home, 'apps/malachite');
+  const hub = join(home, 'pump-study'),
+    malachite = join(home, 'apps/malachite');
   mkdirSync(join(malachite, 'bin'), {recursive: true});
   writeFileSync(join(home, 'apps/malachite.toml'), 'version = "0.1.0"\nfrom = ""\n');
-  writeFileSync(join(malachite, 'commands.toml'), 'cli = "bin/malachite"\n\n[[command]]\nid = "hub.list"\nname = "hub list"\nargs = ""\n' +
-    'desc = "The hubs on this computer"\ngroup = "Hubs"\n');
-  writeFileSync(join(malachite, 'bin/malachite'), `#!/bin/sh\n[ "$1 $2" = "hub list" ] && echo '${JSON.stringify([{id: 'h1', name: 'Pump study', path: hub}])}'\nexit 0\n`);
+  writeFileSync(
+    join(malachite, 'commands.toml'),
+    'cli = "bin/malachite"\n\n[[command]]\nid = "hub.list"\nname = "hub list"\nargs = ""\n' +
+      'desc = "The hubs on this computer"\ngroup = "Hubs"\n',
+  );
+  writeFileSync(
+    join(malachite, 'bin/malachite'),
+    `#!/bin/sh\n[ "$1 $2" = "hub list" ] && echo '${JSON.stringify([{id: 'h1', name: 'Pump study', path: hub}])}'\nexit 0\n`,
+  );
   chmodSync(join(malachite, 'bin/malachite'), 0o755);
   mkdirSync(join(hub, 'lib'), {recursive: true});
   writeFileSync(join(hub, 'lib/valve.kit'), 'valve\n');
@@ -285,12 +329,14 @@ test("Make from a hub: the hub's files, not its packages/; made in the hub and i
   await d.getByRole('button', {name: 'Hub'}).click();
   await page.getByRole('menu', {name: 'Hub'}).getByText('Pump study').click();
   await expect(d.getByRole('group', {name: 'lib'})).toContainText('valve.kit');
-  await expect(d.locator('.make-files')).not.toContainText('pump.kit');  // packages/pumpkit: made before, not a file of yours
+  await expect(d.locator('.make-files')).not.toContainText('pump.kit'); // packages/pumpkit: made before, not a file of yours
   await d.getByRole('textbox', {name: 'Name'}).fill('valves');
   await expect(d.locator('.make-where')).toContainText('Pump study');
   await shot('make-hub');
   await d.getByRole('button', {name: 'Make package'}).click();
-  await expect(page.locator('.toast', {hasText: 'valves 0.1.0 made'})).toContainText('in Pump study/packages/valves · installed for you · 1 add-on');
+  await expect(page.locator('.toast', {hasText: 'valves 0.1.0 made'})).toContainText(
+    'in Pump study/packages/valves · installed for you · 1 add-on',
+  );
   expect(existsSync(join(hub, 'packages/valves/demo-kit/valve.kit'))).toBe(true);
   await expect(page.getByRole('group', {name: 'From your hubs'})).toContainText('valves');
   // A folder again: the hub's files go, and Make waits for yours

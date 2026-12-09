@@ -510,7 +510,9 @@ class Tagged {
   Tagged(const Tagged&) = delete;
   Tagged& operator=(const Tagged&) = delete;
   Tagged& operator=(Tagged&&) = delete;
-  ~Tagged() { if (fd_ >= 0) ::close(fd_); }
+  ~Tagged() {
+    if (fd_ >= 0) ::close(fd_);
+  }
 
   int pid() const { return pid_; }
   // Still running, and still that process: with a pidfd, whatever then took its pid doesn't count.
@@ -526,7 +528,10 @@ class Tagged {
   bool tagged() const { return ours(pid_) && started_with_entry(pid_, entry_) && alive(); }
   void signal(int sig) const {
 #if defined(__linux__) && defined(SYS_pidfd_send_signal)
-    if (fd_ >= 0) { ::syscall(SYS_pidfd_send_signal, fd_, sig, nullptr, 0); return; }
+    if (fd_ >= 0) {
+      ::syscall(SYS_pidfd_send_signal, fd_, sig, nullptr, 0);
+      return;
+    }
 #endif
     if (alive()) ::kill(pid_, sig);
   }

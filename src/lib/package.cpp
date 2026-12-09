@@ -256,13 +256,9 @@ nlohmann::json to_json(const PackageManifest& p) {
     put("git", s.git), put("tag", s.tag), put("commit", s.commit), put("url", s.url), put("sha256", s.sha256), put("path", s.path), put("subdir", s.subdir);
     put("registry", s.registry), put("version", s.version), put("store", s.store), put("artifact", s.artifact);
     if (!s.platforms.empty()) src["platforms"] = s.platforms;
-    addons.push_back({{"kind", a.kind}, {"name", a.name}, {"source", src}, {"provides", a.provides}, {"host", a.host},
-                      {"optional", a.optional}, {"edition", a.edition}, {"description", a.description}, {"app", a.app}});
+    addons.push_back({{"kind", a.kind}, {"name", a.name}, {"source", src}, {"provides", a.provides}, {"host", a.host}, {"optional", a.optional}, {"edition", a.edition}, {"description", a.description}, {"app", a.app}});
   }
-  return {{"format", p.format}, {"name", p.name}, {"version", p.version}, {"label", p.label}, {"description", p.description},
-          {"license", p.license}, {"publisher", p.publisher}, {"repo", p.repo}, {"paperboat", p.paperboat}, {"icon", p.icon},
-          {"dependencies", p.dependencies}, {"paid", p.paid()}, {"entitlement", p.entitlement}, {"editions", p.editions},
-          {"addons", addons}};
+  return {{"format", p.format}, {"name", p.name}, {"version", p.version}, {"label", p.label}, {"description", p.description}, {"license", p.license}, {"publisher", p.publisher}, {"repo", p.repo}, {"paperboat", p.paperboat}, {"icon", p.icon}, {"dependencies", p.dependencies}, {"paid", p.paid()}, {"entitlement", p.entitlement}, {"editions", p.editions}, {"addons", addons}};
 }
 
 }  // namespace paperboat

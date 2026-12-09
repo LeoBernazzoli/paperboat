@@ -86,7 +86,7 @@ export function usage(args: string): {positional: string[]; flags: string[]} {
     const t = tokens[i].replace(/^\[|\]$/g, '');
     if (t.startsWith('--')) {
       flags.push(t);
-      if (tokens[i + 1]?.startsWith('<')) i++;  // the flag's value
+      if (tokens[i + 1]?.startsWith('<')) i++; // the flag's value
     } else {
       const m = /^<([\w-]+)>/.exec(t);
       if (m) positional.push(m[1]);
@@ -106,7 +106,7 @@ const rank = (pool: Choice[], word: string): Candidate[] =>
 /** Completions at the line's end: `from` is where the replaced text starts. */
 export function complete(line: string, sources: Sources): {candidates: Candidate[]; from: number; word: string} {
   const words = splitWords(line);
-  const open = line === '' || /\s$/.test(line);  // the cursor starts a new word
+  const open = line === '' || /\s$/.test(line); // the cursor starts a new word
   const done = open ? words : words.slice(0, -1);
   const word = open ? '' : words[words.length - 1];
   const from = line.length - word.length;
@@ -121,7 +121,15 @@ export function complete(line: string, sources: Sources): {candidates: Candidate
     return {candidates: rank(pool, typed), from: line.length - typed.length, word: typed};
   }
   const {positional, flags} = usage(found.cmd.args);
-  if (word.startsWith('-')) return {candidates: rank([...flags, '--json'].map(f => ({value: f, detail: ''})), word), from, word};
+  if (word.startsWith('-'))
+    return {
+      candidates: rank(
+        [...flags, '--json'].map(f => ({value: f, detail: ''})),
+        word,
+      ),
+      from,
+      word,
+    };
   const index = done.slice(found.used).filter(w => !w.startsWith('-')).length;
   const kind = positional[index];
   if (!kind) return {candidates: [], from, word};

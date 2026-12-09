@@ -4,10 +4,27 @@ import {createClient} from '../src/client.ts';
 import {fakeTransport} from '../src/fake.ts';
 import {eventForApp, packageNote, refusalReason} from '../src/packages.ts';
 
-const status = (n: number) => ({packages: Array.from({length: n}, (_, i) => ({name: `p${i}`, version: '1.0.0', addons: []})), loose: [], waiting: [], kinds: []});
-const changed = {event: 'packages.changed', kinds: ['julia-package'], added: [{kind: 'julia-package', name: 'ControlSystems', version: '1.10.2', owners: ['control']}],
-  removed: [], packages: [{name: 'control', version: '0.3.1', was: '0.3.0'}], from: 'launcher'};
-const failed = {event: 'packages.failed', package: 'robotics-lab', why: 'RigidBodyDynamics needs StaticArrays 2; you have 1.9', command: 'package install', from: 'terminal'};
+const status = (n: number) => ({
+  packages: Array.from({length: n}, (_, i) => ({name: `p${i}`, version: '1.0.0', addons: []})),
+  loose: [],
+  waiting: [],
+  kinds: [],
+});
+const changed = {
+  event: 'packages.changed',
+  kinds: ['julia-package'],
+  added: [{kind: 'julia-package', name: 'ControlSystems', version: '1.10.2', owners: ['control']}],
+  removed: [],
+  packages: [{name: 'control', version: '0.3.1', was: '0.3.0'}],
+  from: 'launcher',
+};
+const failed = {
+  event: 'packages.failed',
+  package: 'robotics-lab',
+  why: 'RigidBodyDynamics needs StaticArrays 2; you have 1.9',
+  command: 'package install',
+  from: 'terminal',
+};
 
 test('package status: read when asked, and again on each packages event', async () => {
   let n = 1;
@@ -22,7 +39,7 @@ test('package status: read when asked, and again on each packages event', async 
   await new Promise(r => setTimeout(r, 10));
   assert.equal(c.getState().packages?.packages.length, 2);
   n = 3;
-  t.emit({event: 'runtime.started'});  // not a package event: no read
+  t.emit({event: 'runtime.started'}); // not a package event: no read
   await new Promise(r => setTimeout(r, 10));
   assert.equal(c.getState().packages?.packages.length, 2);
   stop();
@@ -30,20 +47,33 @@ test('package status: read when asked, and again on each packages event', async 
 
 test('an event in words: what changed, how many add-ons, where it started', () => {
   assert.deepEqual(packageNote(changed), {title: 'control 0.3.1 installed', detail: '1 add-on · from the Launcher', failed: false});
-  assert.deepEqual(packageNote({...changed, packages: [{name: 'control', version: '', was: '0.3.0'}], added: [], removed: changed.added}),
-    {title: 'control removed', detail: '1 add-on · from the Launcher', failed: false});
-  assert.deepEqual(packageNote({...changed, packages: [{name: 'control', version: '0.3.0', was: ''}], from: 'terminal'}),
-    {title: 'control 0.3.0 installed', detail: '1 add-on · from the terminal', failed: false});
-  assert.equal(packageNote({...changed, from: 'tui:4242'})!.detail, '1 add-on · from the terminal');  // the TUI is a terminal too
-  assert.deepEqual(packageNote({...changed, packages: [], added: [{kind: 'toolkit', name: 'my-blocks', version: '', owners: []}], from: 'julix'}),
-    {title: 'my-blocks added', detail: 'toolkit · from julix', failed: false});
+  assert.deepEqual(packageNote({...changed, packages: [{name: 'control', version: '', was: '0.3.0'}], added: [], removed: changed.added}), {
+    title: 'control removed',
+    detail: '1 add-on · from the Launcher',
+    failed: false,
+  });
+  assert.deepEqual(packageNote({...changed, packages: [{name: 'control', version: '0.3.0', was: ''}], from: 'terminal'}), {
+    title: 'control 0.3.0 installed',
+    detail: '1 add-on · from the terminal',
+    failed: false,
+  });
+  assert.equal(packageNote({...changed, from: 'tui:4242'})!.detail, '1 add-on · from the terminal'); // the TUI is a terminal too
+  assert.deepEqual(
+    packageNote({...changed, packages: [], added: [{kind: 'toolkit', name: 'my-blocks', version: '', owners: []}], from: 'julix'}),
+    {title: 'my-blocks added', detail: 'toolkit · from julix', failed: false},
+  );
   // an app by its label, when the caller knows it (paperboat starts an app's server with PAPERBOAT_FROM=<app>)
   assert.equal(packageNote({...changed, from: 'julix'}, a => (a === 'julix' ? 'Julix' : undefined))!.detail, '1 add-on · from Julix');
   assert.match(packageNote({...failed, from: 'julix'}, () => 'Julix')!.detail, /· from Julix$/);
-  assert.deepEqual(packageNote(failed), {title: "robotics-lab can't be installed",
-    detail: 'RigidBodyDynamics needs StaticArrays 2; you have 1.9 · nothing was changed · from the terminal', failed: true, why: failed.why});
+  assert.deepEqual(packageNote(failed), {
+    title: "robotics-lab can't be installed",
+    detail: 'RigidBodyDynamics needs StaticArrays 2; you have 1.9 · nothing was changed · from the terminal',
+    failed: true,
+    why: failed.why,
+  });
   // the resolve check's refusal, as the CLI says it: the resolver's words, never the CLI's first line, and the whole for Details
-  const check = "robotics-lab 1.0.0 was not installed: RigidBodyDynamics can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n" +
+  const check =
+    "robotics-lab 1.0.0 was not installed: RigidBodyDynamics can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n" +
     'RigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control)\n';
   const note = packageNote({...failed, why: check, from: 'julix'})!;
   assert.equal(note.detail, 'RigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control) · nothing was changed · from julix');
@@ -51,21 +81,27 @@ test('an event in words: what changed, how many add-ons, where it started', () =
   assert.doesNotMatch(note.detail, /every folder|conflicts with your packages/);
   assert.equal(refusalReason('plots is needed by tools; nothing was changed'), 'plots is needed by tools');
   // a command while another one changes packages (pb#351, NEW-3): the Launcher says the CLI's words whole, the holder named
-  assert.equal(refusalReason('paperboat: paperboat package update qa-crayons is running; try again when it is done\n'),
-    'paperboat package update qa-crayons is running; try again when it is done');
+  assert.equal(
+    refusalReason('paperboat: paperboat package update qa-crayons is running; try again when it is done\n'),
+    'paperboat package update qa-crayons is running; try again when it is done',
+  );
   assert.equal(refusalReason(''), '');
   // a job's whole output (the TUI's): the CLI's progress lines first, its refusal after `paperboat: ` (pb#323)
-  assert.equal(refusalReason('checking six against your packages (python)…\n' +
-    "paperboat: qa-broken 0.1.0 was not installed: six can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n" +
-    'ERROR: Could not find a version that satisfies the requirement six==9 (from versions: none)\n'),
-  'ERROR: Could not find a version that satisfies the requirement six==9 (from versions: none)');
+  assert.equal(
+    refusalReason(
+      'checking six against your packages (python)…\n' +
+        "paperboat: qa-broken 0.1.0 was not installed: six can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n" +
+        'ERROR: Could not find a version that satisfies the requirement six==9 (from versions: none)\n',
+    ),
+    'ERROR: Could not find a version that satisfies the requirement six==9 (from versions: none)',
+  );
   assert.equal(refusalReason('checking plots…\npaperboat: plots is needed by tools; nothing was changed'), 'plots is needed by tools');
   assert.equal(packageNote({...failed, command: 'package update'})!.title, "robotics-lab can't be updated");
   assert.equal(packageNote({...failed, command: 'package remove'})!.title, "robotics-lab can't be removed");
   assert.equal(packageNote({event: 'runtime.started'}), null);
 });
 
-test("an app hears the changes to the kinds it uses, and every refusal", () => {
+test('an app hears the changes to the kinds it uses, and every refusal', () => {
   assert.equal(eventForApp(changed, ['julia-package']), true);
   assert.equal(eventForApp(changed, ['toolkit']), false);
   assert.equal(eventForApp(failed, ['toolkit']), false, 'nothing changed');

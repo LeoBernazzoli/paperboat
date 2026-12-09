@@ -1,7 +1,7 @@
 // Biome formats and lints the TypeScript, JavaScript, JSON and CSS: `npm run format`, `npm run lint`, `npm run check`.
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "vcs": {"enabled": true, "clientKind": "git", "useIgnoreFile": true},
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
     "includes": [
       "**/*.{ts,tsx,js,cjs,mjs,json,jsonc,css}",
@@ -10,12 +10,12 @@
       "!package-lock.json" // npm's
     ]
   },
-  "formatter": {"indentStyle": "space", "indentWidth": 2, "lineWidth": 140},
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 140 },
   // as the code is written: 'single', {a, b}, x => x
-  "javascript": {"formatter": {"quoteStyle": "single", "bracketSpacing": false, "arrowParentheses": "asNeeded"}},
+  "javascript": { "formatter": { "quoteStyle": "single", "bracketSpacing": false, "arrowParentheses": "asNeeded" } },
   // launcher.css keeps a rule to a line, which the formatter would spread one declaration per line; linted still
-  "css": {"formatter": {"enabled": false}},
-  "assist": {"enabled": false}, // no import sorting: not asked for, and it would reorder every file
+  "css": { "formatter": { "enabled": false } },
+  "assist": { "enabled": false }, // no import sorting: not asked for, and it would reorder every file
   "linter": {
     "rules": {
       "preset": "recommended",
@@ -43,7 +43,7 @@
     {
       // Playwright's fixtures and evaluate() take {} for an argument they don't use: its own documented form
       "includes": ["**/e2e/**", "journeys/**"],
-      "linter": {"rules": {"correctness": {"noEmptyPattern": "off"}}}
+      "linter": { "rules": { "correctness": { "noEmptyPattern": "off" } } }
     }
   ]
 }

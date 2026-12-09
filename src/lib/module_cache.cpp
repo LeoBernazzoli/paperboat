@@ -90,7 +90,7 @@ bool trusted(const fs::path& root, const fs::path& f) {
   return true;
 #else
   const auto own = [](const fs::path& p, bool dir) {
-    struct stat st {};
+    struct stat st{};
     if (::lstat(p.c_str(), &st) != 0 || (dir ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode))) return false;
     return st.st_uid == ::geteuid() && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
   };

@@ -12,9 +12,14 @@ export const tempHome = (prefix: string) => {
   const home = realpathSync(mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), prefix)));
   // a runtime of the tests' own in <home>/runtimes, so they hold kernels whatever runtimes ship: a native session that sleeps
   mkdirSync(join(home, 'runtimes'));
-  writeFileSync(join(home, 'runtimes/demo.runtime.toml'), 'name = "demo"\nversion = "1.0"\nprotocol = "paperboat-runtime/0"\nmodes = ["session", "exec"]\n' +
-    '[image]\nref = "example.org/demo:1.0"\ndigest = "sha256:' + '0'.repeat(64) + '"\n[entry]\nsession = ["sleep", "300"]\n' +
-    '[native]\nrequires = "sleep"\nentry.session = ["sleep", "300"]\n');
+  writeFileSync(
+    join(home, 'runtimes/demo.runtime.toml'),
+    'name = "demo"\nversion = "1.0"\nprotocol = "paperboat-runtime/0"\nmodes = ["session", "exec"]\n' +
+      '[image]\nref = "example.org/demo:1.0"\ndigest = "sha256:' +
+      '0'.repeat(64) +
+      '"\n[entry]\nsession = ["sleep", "300"]\n' +
+      '[native]\nrequires = "sleep"\nentry.session = ["sleep", "300"]\n',
+  );
   return home;
 };
 
@@ -29,18 +34,26 @@ export async function closeLauncher(app: ElectronApplication | undefined) {
   try {
     proc = app!.process();
   } catch {
-    return;  // none, or closed already
+    return; // none, or closed already
   }
   const leader = proc.pid!;
-  const closed = app!.close().then(() => true, () => true);
+  const closed = app!.close().then(
+    () => true,
+    () => true,
+  );
   const within = () => Promise.race([closed, new Promise<boolean>(r => setTimeout(() => r(false), 15_000))]);
   if (await within()) return;
-  const left = execFileSync('ps', ['-A', '-o', `pid=,${process.platform === 'linux' ? 'sess' : 'pgid'}=,args=`]).toString().split('\n')
-    .map(l => l.trim().split(/\s+/)).filter(([pid, group]) => Number(group) === leader && Number(pid) !== process.pid);
+  const left = execFileSync('ps', ['-A', '-o', `pid=,${process.platform === 'linux' ? 'sess' : 'pgid'}=,args=`])
+    .toString()
+    .split('\n')
+    .map(l => l.trim().split(/\s+/))
+    .filter(([pid, group]) => Number(group) === leader && Number(pid) !== process.pid);
   for (const [pid, , ...args] of left) {
     console.log(`closeLauncher: ${pid} (${args.join(' ').slice(0, 120)}) outlived the Launcher ${leader}: stopped`);
-    try { process.kill(Number(pid), 'SIGKILL'); } catch {}
+    try {
+      process.kill(Number(pid), 'SIGKILL');
+    } catch {}
   }
-  for (const s of proc.stdio.slice(1)) s?.destroy();  // stdout, stderr and Playwright's pipes: Node closes the app on all
+  for (const s of proc.stdio.slice(1)) s?.destroy(); // stdout, stderr and Playwright's pipes: Node closes the app on all
   if (!(await within())) throw new Error(`the Launcher ${leader} never closed`);
 }

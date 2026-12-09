@@ -18,7 +18,15 @@ const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 /** "2 h ago", "5 min ago", "just now": when an index was read. */
 export const ago = (iso: string, now = Date.now()) => {
   const m = Math.floor((now - Date.parse(iso)) / 60000);
-  return Number.isNaN(m) ? '' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 1440)} days ago`;
+  return Number.isNaN(m)
+    ? ''
+    : m < 1
+      ? 'just now'
+      : m < 60
+        ? `${m} min ago`
+        : m < 48 * 60
+          ? `${Math.floor(m / 60)} h ago`
+          : `${Math.floor(m / 1440)} days ago`;
 };
 
 /** The second part of a card's Package line (M1): what the app brings (its pins), else how many add-ons when its
@@ -40,24 +48,50 @@ const since = (t: number) => {
 /** A session's page in a window, asked of the CLI every time: never the last poll's url, whose server may be stopping
  *  as its window just closed (pb#99). The CLI reuses a live session, else starts one; main waits out a stop first. */
 export async function reopen(client: Client, s: Pick<Session, 'app' | 'project' | 'example'>, title: string) {
-  const job = await client.run(s.example ? `example open ${s.example} --no-open`
-    : s.project ? `app open ${s.app} ${q(s.project)} --no-open` : `app open ${s.app} --start --no-open`);
+  const job = await client.run(
+    s.example
+      ? `example open ${s.example} --no-open`
+      : s.project
+        ? `app open ${s.app} ${q(s.project)} --no-open`
+        : `app open ${s.app} --start --no-open`,
+  );
   if (job.state === 'done') bridge().openWindow((job.result as {url: string}).url, title);
   return job;
 }
 
-export function Apps({client, act, show, want, onPackage}: {client: Client; act: Act; show: Show; want?: Goto; onPackage: (name: string) => void}) {
+export function Apps({
+  client,
+  act,
+  show,
+  want,
+  onPackage,
+}: {
+  client: Client;
+  act: Act;
+  show: Show;
+  want?: Goto;
+  onPackage: (name: string) => void;
+}) {
   const {apps, sessions, jobs, packages} = useStore(client, s => s);
   const [channel, setChannel] = useState('');
-  useEffect(() => void client.run('channel').then(j => j.state === 'done' && setChannel((j.result as {channel: string}).channel)), [client]);
+  useEffect(
+    () => void client.run('channel').then(j => j.state === 'done' && setChannel((j.result as {channel: string}).channel)),
+    [client],
+  );
   // what the cards' Package lines say (M1): an installed package's add-ons, an index's for one not installed; and when
   // each index was read, for the head
   const [index, setIndex] = useState<IndexPackage[]>([]);
   const [read, setRead] = useState<{name: string; fetched?: string | null}[]>([]);
   useEffect(() => {
     void client.refresh({packages: true});
-    void client.query('package search').then(j => setIndex(j as IndexPackage[]), () => {});
-    void client.query('index list').then(j => setRead(j as typeof read), () => {});
+    void client.query('package search').then(
+      j => setIndex(j as IndexPackage[]),
+      () => {},
+    );
+    void client.query('index list').then(
+      j => setRead(j as typeof read),
+      () => {},
+    );
   }, [client]);
   const more = (a: App) => {
     const p: PackageStatusItem | undefined = packages?.packages.find(x => x.name === a.package);
@@ -66,20 +100,24 @@ export function Apps({client, act, show, want, onPackage}: {client: Client; act:
   const [logs, setLogs] = useState<{id: string; text: string} | null>(null);
   const working = (app: string) => jobs.find(j => j.state === 'running' && j.line.split(' ').includes(app));
   const limited = apps.find(a => a.stale?.reason === 'limit')?.stale;
-  const installed = apps.filter(a => a.installed).length, absent = apps.filter(a => !a.installed && a.available === false).length;
-  const inIndex = apps.filter(a => !a.installed && a.source === 'index').length, available = apps.length - installed - absent - inIndex;
+  const installed = apps.filter(a => a.installed).length,
+    absent = apps.filter(a => !a.installed && a.available === false).length;
+  const inIndex = apps.filter(a => !a.installed && a.source === 'index').length,
+    available = apps.length - installed - absent - inIndex;
   const oldest = read.filter(r => r.fetched).sort((x, y) => Date.parse(x.fetched!) - Date.parse(y.fetched!))[0];
 
   async function open(a: App) {
     // as a double click on its icon does: the app on its Start page, which asks for the folder or file
     const id = show({...toast('launcher.msg.app-starting', {app: a.label}), state: 'working'});
     const job = await reopen(client, {app: a.name, project: ''}, a.label);
-    if (job.state === 'failed') return show({id, ...toast('launcher.msg.app-not-started', {app: a.label, error: job.error ?? ''}), ...cliHelp(job)});
+    if (job.state === 'failed')
+      return show({id, ...toast('launcher.msg.app-not-started', {app: a.label, error: job.error ?? ''}), ...cliHelp(job)});
     show({id, ...toast('launcher.msg.app-started', {app: a.label, url: (job.result as Session).url})});
   }
   async function again(s: Session) {
     const job = await reopen(client, s, s.app);
-    if (job.state === 'failed') show({...toast('launcher.msg.session-not-opened', {session: s.id, error: job.error ?? ''}), ...cliHelp(job)});
+    if (job.state === 'failed')
+      show({...toast('launcher.msg.session-not-opened', {session: s.id, error: job.error ?? ''}), ...cliHelp(job)});
   }
   async function from(a: App) {
     const folder = await bridge().pickFolder(`A checkout of ${a.label}`);
@@ -92,100 +130,318 @@ export function Apps({client, act, show, want, onPackage}: {client: Client; act:
   }
 
   return (
-    <div className="bay"><section className="panel page" aria-label="Apps">
-      <div className="phead"><span className="count">{apps.length} apps · {installed} installed{inIndex ? ` · ${inIndex} in the index` : ''}{available ? ` · ${available} available` : ''}{oldest ? ` · ${oldest.name} read ${ago(oldest.fetched!)}` : ''}{absent ? ` · ${absent} not on ${channel}` : ''}{limited ? ` · GitHub limit reached, retrying at ${new Date(limited.retry * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}` : ''}</span></div>
-      <div className="scroll"><div className="dbody">
-        <div className="agrid">
-          {apps.map(a => (
-            <AppCard key={a.name} a={a} more={more(a)} channel={channel} picked={want?.app === a.name} onPackage={onPackage} session={sessions.find(s => s.app === a.name)} job={working(a.name)?.output.at(-1) ?? (working(a.name) ? 'working' : undefined)}
-              onInstall={() => void act(`app install ${a.name}`, `Installing ${a.label}`)} onFrom={() => void from(a)} onOpen={() => void open(a)}
-              onStop={() => void act(`app stop ${a.name}`, `Stopping ${a.label}`)} onUpdate={() => void act(`app update ${a.name}`, `Updating ${a.label}`)}
-              onUninstall={() => void act(`app uninstall ${a.name}`, `Removing ${a.label}`)} />
-          ))}
+    <div className="bay">
+      <section className="panel page" aria-label="Apps">
+        <div className="phead">
+          <span className="count">
+            {apps.length} apps · {installed} installed{inIndex ? ` · ${inIndex} in the index` : ''}
+            {available ? ` · ${available} available` : ''}
+            {oldest ? ` · ${oldest.name} read ${ago(oldest.fetched!)}` : ''}
+            {absent ? ` · ${absent} not on ${channel}` : ''}
+            {limited
+              ? ` · GitHub limit reached, retrying at ${new Date(limited.retry * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
+              : ''}
+          </span>
         </div>
-        <div className="detail-card">
-          <div className="detail-card-head"><b>Active sessions</b><span className="label">apps running now</span>
-            <span className="detail-end">{sessions.length > 0 && <Key size="sm" kind="quiet" onClick={() => void act('session stop --all', 'Stopping every session')}>Stop all</Key>}</span></div>
-          {sessions.length === 0 ? <div className="empty-note">Nothing is running. Open an app to start it.</div> : (
-            <table className="table">
-              <thead><tr><th>Session</th><th>Folder</th><th>Address</th><th>State</th><th></th></tr></thead>
-              <tbody>{sessions.map(s => (
-                <tr key={s.id}>
-                  <td><div className="owner"><AppMark app={s.app} icon={iconUrl(apps.find(a => a.name === s.app)?.icon)} size={20} idle /><span><b>{s.id}</b><small>{since(s.started)}</small></span></div></td>
-                  <td className="mono">{home(s.project)}</td><td className="mono">{s.url}</td>
-                  <td><span className={`app-${s.app}`}><Pill state="live" label="running" /></span></td>
-                  <td><div className="acts">
-                    <Key size="sm" onClick={() => void again(s)}>Open</Key>
-                    <Key size="sm" kind="quiet" round icon="debug-restart" label="Restart" onClick={() => void act(`session restart ${s.id}`, `Restarting ${s.id}`)} />
-                    <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => void showLogs(s.id)} />
-                    <Key size="sm" kind="quiet" round icon="debug-stop" label="Stop" onClick={() => void act(`session stop ${s.id}`, `Stopping ${s.id}`)} />
-                  </div></td>
-                </tr>
-              ))}</tbody>
-            </table>
-          )}
+        <div className="scroll">
+          <div className="dbody">
+            <div className="agrid">
+              {apps.map(a => (
+                <AppCard
+                  key={a.name}
+                  a={a}
+                  more={more(a)}
+                  channel={channel}
+                  picked={want?.app === a.name}
+                  onPackage={onPackage}
+                  session={sessions.find(s => s.app === a.name)}
+                  job={working(a.name)?.output.at(-1) ?? (working(a.name) ? 'working' : undefined)}
+                  onInstall={() => void act(`app install ${a.name}`, `Installing ${a.label}`)}
+                  onFrom={() => void from(a)}
+                  onOpen={() => void open(a)}
+                  onStop={() => void act(`app stop ${a.name}`, `Stopping ${a.label}`)}
+                  onUpdate={() => void act(`app update ${a.name}`, `Updating ${a.label}`)}
+                  onUninstall={() => void act(`app uninstall ${a.name}`, `Removing ${a.label}`)}
+                />
+              ))}
+            </div>
+            <div className="detail-card">
+              <div className="detail-card-head">
+                <b>Active sessions</b>
+                <span className="label">apps running now</span>
+                <span className="detail-end">
+                  {sessions.length > 0 && (
+                    <Key size="sm" kind="quiet" onClick={() => void act('session stop --all', 'Stopping every session')}>
+                      Stop all
+                    </Key>
+                  )}
+                </span>
+              </div>
+              {sessions.length === 0 ? (
+                <div className="empty-note">Nothing is running. Open an app to start it.</div>
+              ) : (
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Session</th>
+                      <th>Folder</th>
+                      <th>Address</th>
+                      <th>State</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sessions.map(s => (
+                      <tr key={s.id}>
+                        <td>
+                          <div className="owner">
+                            <AppMark app={s.app} icon={iconUrl(apps.find(a => a.name === s.app)?.icon)} size={20} idle />
+                            <span>
+                              <b>{s.id}</b>
+                              <small>{since(s.started)}</small>
+                            </span>
+                          </div>
+                        </td>
+                        <td className="mono">{home(s.project)}</td>
+                        <td className="mono">{s.url}</td>
+                        <td>
+                          <span className={`app-${s.app}`}>
+                            <Pill state="live" label="running" />
+                          </span>
+                        </td>
+                        <td>
+                          <div className="acts">
+                            <Key size="sm" onClick={() => void again(s)}>
+                              Open
+                            </Key>
+                            <Key
+                              size="sm"
+                              kind="quiet"
+                              round
+                              icon="debug-restart"
+                              label="Restart"
+                              onClick={() => void act(`session restart ${s.id}`, `Restarting ${s.id}`)}
+                            />
+                            <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => void showLogs(s.id)} />
+                            <Key
+                              size="sm"
+                              kind="quiet"
+                              round
+                              icon="debug-stop"
+                              label="Stop"
+                              onClick={() => void act(`session stop ${s.id}`, `Stopping ${s.id}`)}
+                            />
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
         </div>
-      </div></div>
-      {logs && (
-        <Dialog help={HELP.logs} title={`Logs · ${logs.id}`} tags={['the last 200 lines']} wide onClose={() => setLogs(null)}
-          actions={<><Key kind="quiet" onClick={() => void showLogs(logs.id)}>Refresh</Key><Key onClick={() => setLogs(null)}>Close</Key></>}>
-          <pre className="screen tall">{logs.text || 'No output yet.'}</pre>
-        </Dialog>
-      )}
-    </section></div>
+        {logs && (
+          <Dialog
+            help={HELP.logs}
+            title={`Logs · ${logs.id}`}
+            tags={['the last 200 lines']}
+            wide
+            onClose={() => setLogs(null)}
+            actions={
+              <>
+                <Key kind="quiet" onClick={() => void showLogs(logs.id)}>
+                  Refresh
+                </Key>
+                <Key onClick={() => setLogs(null)}>Close</Key>
+              </>
+            }
+          >
+            <pre className="screen tall">{logs.text || 'No output yet.'}</pre>
+          </Dialog>
+        )}
+      </section>
+    </div>
   );
 }
 
 /** Where an app came from, in M1's words: its index (signed or not), your checkout, a file or folder, a release. */
 function From({a}: {a: App}) {
-  if (a.source === 'index') return <span className="from"><Icon name="shield" />{a.index} · {a.signed ? 'signed' : 'unsigned'}</span>;
-  if (a.source === 'checkout') return <span className="from"><Icon name="folder" />your checkout · {home(a.installed?.from ?? '')}</span>;
-  if (a.source === 'file' || a.source === 'folder') return <span className="from"><Icon name="warning" />from a {a.source} · unverified</span>;
+  if (a.source === 'index')
+    return (
+      <span className="from">
+        <Icon name="shield" />
+        {a.index} · {a.signed ? 'signed' : 'unsigned'}
+      </span>
+    );
+  if (a.source === 'checkout')
+    return (
+      <span className="from">
+        <Icon name="folder" />
+        your checkout · {home(a.installed?.from ?? '')}
+      </span>
+    );
+  if (a.source === 'file' || a.source === 'folder')
+    return (
+      <span className="from">
+        <Icon name="warning" />
+        from a {a.source} · unverified
+      </span>
+    );
   if (a.source === 'release') return <span className="from">its GitHub release, from before 0.6.0</span>;
   return <span className="from">its GitHub releases</span>;
 }
 
-function AppCard({a, more, channel, session, job, picked, onPackage, onInstall, onFrom, onOpen, onStop, onUpdate, onUninstall}: {
-  a: App; more: string; channel: string; session?: Session; job?: string; picked?: boolean; onPackage: (name: string) => void;
-  onInstall: () => void; onFrom: () => void; onOpen: () => void; onStop: () => void; onUpdate: () => void; onUninstall: () => void;
+function AppCard({
+  a,
+  more,
+  channel,
+  session,
+  job,
+  picked,
+  onPackage,
+  onInstall,
+  onFrom,
+  onOpen,
+  onStop,
+  onUpdate,
+  onUninstall,
+}: {
+  a: App;
+  more: string;
+  channel: string;
+  session?: Session;
+  job?: string;
+  picked?: boolean;
+  onPackage: (name: string) => void;
+  onInstall: () => void;
+  onFrom: () => void;
+  onOpen: () => void;
+  onStop: () => void;
+  onUpdate: () => void;
+  onUninstall: () => void;
 }) {
   const card = useRef<HTMLElement>(null);
   useEffect(() => void (picked && card.current?.scrollIntoView({block: 'nearest'})), [picked]);
   const linked = Boolean(a.installed?.from);
   const newer = a.installed && !linked && typeof a.available === 'string' && a.available !== a.installed.version ? a.available : '';
-  const absent = !a.installed && a.available === false;  // no release on this channel yet: greyed, a checkout still installs
-  const items: MenuEntry[] = [{id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom}];
+  const absent = !a.installed && a.available === false; // no release on this channel yet: greyed, a checkout still installs
+  const items: MenuEntry[] = [
+    {id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom},
+  ];
   if (a.installed) items.push('-', {id: 'rm', label: `Uninstall ${a.label} (your projects stay)`, icon: 'trash', run: onUninstall});
   return (
     <article ref={card} className={`acard app-${a.name}${absent ? ' absent' : ''}${picked ? ' picked' : ''}`}>
       <div className="ahead">
         <AppMark app={a.name} icon={iconUrl(a.icon)} size={56} idle={!session} label={a.label} />
-        {job ? <Pill state="working" label={job} /> : session ? <Pill state="live" label={`running · :${session.port}`} /> : <Pill state={a.installed ? 'idle' : 'plain'} label={a.installed ? 'installed' : absent ? `not on ${channel || 'this channel'}` : a.source === 'index' ? 'in the index' : 'available'} />}
+        {job ? (
+          <Pill state="working" label={job} />
+        ) : session ? (
+          <Pill state="live" label={`running · :${session.port}`} />
+        ) : (
+          <Pill
+            state={a.installed ? 'idle' : 'plain'}
+            label={
+              a.installed
+                ? 'installed'
+                : absent
+                  ? `not on ${channel || 'this channel'}`
+                  : a.source === 'index'
+                    ? 'in the index'
+                    : 'available'
+            }
+          />
+        )}
       </div>
-      <div><b className="an">{a.label}</b><p>{a.description}</p></div>
+      <div>
+        <b className="an">{a.label}</b>
+        <p>{a.description}</p>
+      </div>
       <dl className="af">
-        <dt>From</dt><dd><From a={a} /></dd>
-        {a.package ? <>
-          <dt>Package</dt><dd><button type="button" className="plink mono" title={`${a.package} on the Packages page`} onClick={() => onPackage(a.package!)}>{a.package} {a.installed?.version ?? a.available}</button>
-            {newer && <span className="newer mono">→ {newer}</span>}{more && <span className="more">· {more}</span>}</dd>
-        </> : <>
-          <dt>Version</dt><dd>{a.installed ? <span className="mono">{linked ? 'your checkout' : a.installed.version}</span> : absent ? <span className="muted">none on {channel || 'this channel'} yet</span> : <span className="muted">{a.available ? <span className="mono">{a.available}</span> : 'from the newest release'}</span>}</dd>
-        </>}
-        <dt>Runtimes</dt><dd>{a.runtimes.map(r => <Tag key={r}>{r.replace('@', ' ')}</Tag>)}</dd>
+        <dt>From</dt>
+        <dd>
+          <From a={a} />
+        </dd>
+        {a.package ? (
+          <>
+            <dt>Package</dt>
+            <dd>
+              <button
+                type="button"
+                className="plink mono"
+                title={`${a.package} on the Packages page`}
+                onClick={() => onPackage(a.package!)}
+              >
+                {a.package} {a.installed?.version ?? a.available}
+              </button>
+              {newer && <span className="newer mono">→ {newer}</span>}
+              {more && <span className="more">· {more}</span>}
+            </dd>
+          </>
+        ) : (
+          <>
+            <dt>Version</dt>
+            <dd>
+              {a.installed ? (
+                <span className="mono">{linked ? 'your checkout' : a.installed.version}</span>
+              ) : absent ? (
+                <span className="muted">none on {channel || 'this channel'} yet</span>
+              ) : (
+                <span className="muted">{a.available ? <span className="mono">{a.available}</span> : 'from the newest release'}</span>
+              )}
+            </dd>
+          </>
+        )}
+        <dt>Runtimes</dt>
+        <dd>
+          {a.runtimes.map(r => (
+            <Tag key={r}>{r.replace('@', ' ')}</Tag>
+          ))}
+        </dd>
       </dl>
       <div className="afoot">
         {a.installed ? (
           <>
-            <Key size="sm" kind={session ? undefined : 'primary'} onClick={onOpen}>Open</Key>
-            {session && <Key size="sm" kind="quiet" onClick={onStop}>Stop</Key>}
-            {linked ? <span className="muted small">updates with git, not the index</span>
-              : <Key size="sm" kind={newer ? 'primary' : undefined} icon={newer ? 'cloud-download' : undefined} onClick={onUpdate}>{newer ? `Update to ${newer}` : 'Update'}</Key>}
+            <Key size="sm" kind={session ? undefined : 'primary'} onClick={onOpen}>
+              Open
+            </Key>
+            {session && (
+              <Key size="sm" kind="quiet" onClick={onStop}>
+                Stop
+              </Key>
+            )}
+            {linked ? (
+              <span className="muted small">updates with git, not the index</span>
+            ) : (
+              <Key size="sm" kind={newer ? 'primary' : undefined} icon={newer ? 'cloud-download' : undefined} onClick={onUpdate}>
+                {newer ? `Update to ${newer}` : 'Update'}
+              </Key>
+            )}
           </>
         ) : (
-          <Key size="sm" kind="primary" busy={Boolean(job)} disabled={absent} title={absent ? `${a.label} has no release on the ${channel} channel yet` : undefined} onClick={onInstall}>Install</Key>
+          <Key
+            size="sm"
+            kind="primary"
+            busy={Boolean(job)}
+            disabled={absent}
+            title={absent ? `${a.label} has no release on the ${channel} channel yet` : undefined}
+            onClick={onInstall}
+          >
+            Install
+          </Key>
         )}
         <span className="grow" />
-        <MenuKey size="sm" kind="quiet" round icon="kebab-vertical" label="More" menu={`${a.label}: more`} items={items} side="above" align="end" />
+        <MenuKey
+          size="sm"
+          kind="quiet"
+          round
+          icon="kebab-vertical"
+          label="More"
+          menu={`${a.label}: more`}
+          items={items}
+          side="above"
+          align="end"
+        />
       </div>
     </article>
   );

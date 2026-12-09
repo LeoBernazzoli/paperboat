@@ -30,8 +30,15 @@ export const files = docsExport({app: APP, version: pkg.version, commands: KEYS(
 const repo = path.join(root, '../..');
 type Entry = {id: string; level?: string; title: string; params?: Record<string, string>; meaning: string; fix: string};
 const toml = parse(fs.readFileSync(path.join(repo, 'src/cli/messages.toml'), 'utf8')) as {message: Entry[]};
-const messages = toml.message.map(({id, level, title, params, meaning, fix}) => ({id, level: level ?? 'error', from: 'server', title,
-  ...(params ? {params} : {}), meaning, fix}));
+const messages = toml.message.map(({id, level, title, params, meaning, fix}) => ({
+  id,
+  level: level ?? 'error',
+  from: 'server',
+  title,
+  ...(params ? {params} : {}),
+  meaning,
+  fix,
+}));
 const version = fs.readFileSync(path.join(repo, 'CMakeLists.txt'), 'utf8').match(/project\(paperboat VERSION ([\d.]+)/)![1];
 const platform = `
 import {docsExport} from '@paperboatlab/ui/export';
@@ -39,4 +46,4 @@ export const files = docsExport({app: 'paperboat', version: ${JSON.stringify(ver
   messages: ${JSON.stringify(messages)}});
 `;
 const launcher = await runDocsExport({root, entry, dir: path.join(repo, 'docs/export/launcher')});
-process.exit(launcher || await runDocsExport({root, entry: platform, dir: path.join(repo, 'docs/export/paperboat')}));
+process.exit(launcher || (await runDocsExport({root, entry: platform, dir: path.join(repo, 'docs/export/paperboat')})));

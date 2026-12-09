@@ -11,7 +11,7 @@ import {cliHelp, toast} from './docs.ts';
  *  the job's own words when no event came; `failed` when it was refused. */
 export type Word = (end: {title: string; detail: string; failed: boolean; why: string}) => Parameters<Show>[0];
 type Wait = {id: number; word?: Word};
-const pending: Wait[] = [];  // working toasts waiting for their event, oldest first
+const pending: Wait[] = []; // working toasts waiting for their event, oldest first
 
 export const expectEvent = (id: number, word?: Word) => void pending.push({id, word});
 
@@ -32,12 +32,21 @@ export function settle(id: number, job: Job, show: Show, title: string) {
     if (at() < 0) return;
     const [{word}] = pending.splice(at(), 1);
     if (word) {
-      const why = job.state === 'failed' ? job.error ?? '' : '';
-      return void show({...word({title, detail: why ? refusalReason(why) || 'failed' : String(job.result ?? '').trim(), failed: !!why, why}), ...cliHelp(job), id});
+      const why = job.state === 'failed' ? (job.error ?? '') : '';
+      return void show({
+        ...word({title, detail: why ? refusalReason(why) || 'failed' : String(job.result ?? '').trim(), failed: !!why, why}),
+        ...cliHelp(job),
+        id,
+      });
     }
     if (job.state === 'failed') {
       const why = job.error ?? '';
-      show({id, ...toast('launcher.msg.command-failed', {title, error: refusalReason(why) || 'failed'}), ...cliHelp(job), actions: why ? detailsAction({title, text: why}) : undefined});
+      show({
+        id,
+        ...toast('launcher.msg.command-failed', {title, error: refusalReason(why) || 'failed'}),
+        ...cliHelp(job),
+        actions: why ? detailsAction({title, text: why}) : undefined,
+      });
     } else show({id, ...toast('launcher.msg.command-done', {title, said: String(job.result ?? '').trim() || 'done'})});
   }, 3000);
 }
@@ -46,8 +55,13 @@ export function settle(id: number, job: Job, show: Show, title: string) {
 export function noteEvent(e: RuntimeEvent, show: Show, label?: (app: string) => string | undefined) {
   const note = packageNote(e, label);
   if (!note) return;
-  const wait = e.from === 'launcher' ? pending.shift() : undefined, id = wait?.id;
-  if (wait?.word) return void show({...wait.word({title: note.title, detail: note.detail ?? '', failed: !!note.failed, why: note.why ?? ''}), id});
-  show({id, ...toast(note.failed ? 'launcher.msg.packages-refused' : 'launcher.msg.packages-changed', {title: note.title, detail: note.detail}),
-    actions: note.why ? detailsAction({title: note.title, text: note.why}) : undefined});
+  const wait = e.from === 'launcher' ? pending.shift() : undefined,
+    id = wait?.id;
+  if (wait?.word)
+    return void show({...wait.word({title: note.title, detail: note.detail ?? '', failed: !!note.failed, why: note.why ?? ''}), id});
+  show({
+    id,
+    ...toast(note.failed ? 'launcher.msg.packages-refused' : 'launcher.msg.packages-changed', {title: note.title, detail: note.detail}),
+    actions: note.why ? detailsAction({title: note.title, text: note.why}) : undefined,
+  });
 }

@@ -81,12 +81,13 @@ export interface PackagesFailed extends RuntimeEvent {
   from: string;
 }
 
-export const isPackageEvent = (e: RuntimeEvent): e is PackagesChanged | PackagesFailed => e.event === 'packages.changed' || e.event === 'packages.failed';
+export const isPackageEvent = (e: RuntimeEvent): e is PackagesChanged | PackagesFailed =>
+  e.event === 'packages.changed' || e.event === 'packages.failed';
 
 /** Where a change started, in words: "the Launcher", "the terminal" (the CLI, or the TUI as `tui:<pid>`), else the app
  *  (paperboat starts an app's server with PAPERBOAT_FROM=<app>), by its label when `label` knows it. */
 export const fromWords = (from: string, label: (app: string) => string | undefined = () => undefined) =>
-  (from === 'launcher' ? 'the Launcher' : from === 'terminal' || !from || from.startsWith('tui:') ? 'the terminal' : label(from) ?? from);
+  from === 'launcher' ? 'the Launcher' : from === 'terminal' || !from || from.startsWith('tui:') ? 'the terminal' : (label(from) ?? from);
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
@@ -94,24 +95,38 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
  *  check's CONFLICT lines), else its one line, without that ending. Short: the whole of it is the note's Details.
  *  `why` may be a job's whole output (the TUI's): the CLI's progress lines before its refusal are skipped (pb#323). */
 export function refusalReason(why: string): string {
-  let lines = why.split('\n').map(l => l.trim().replace(/^paperboat: /, '')).filter(Boolean);
+  let lines = why
+    .split('\n')
+    .map(l => l.trim().replace(/^paperboat: /, ''))
+    .filter(Boolean);
   const at = lines.findIndex(l => /nothing was changed[:.]?$/.test(l));
   if (at > 0) lines = lines.slice(at);
   if (!lines.length) return '';
   const own = lines[0].endsWith(':') && lines.length > 1 ? lines.slice(1, 3) : [lines[0]];
-  const words = own.join('; ').replace(/[;:,]?\s*nothing was changed[:.]?$/, '').replace(/:$/, '');
+  const words = own
+    .join('; ')
+    .replace(/[;:,]?\s*nothing was changed[:.]?$/, '')
+    .replace(/:$/, '');
   return words.length > 160 ? `${words.slice(0, 159)}…` : words;
 }
 
 /** A packages event as a note: "control 0.3.1 installed" · "4 add-ons · from the Launcher"; a refusal says why (the
  *  resolver's words), that nothing changed and where it started, and keeps the whole of `why` for its Details. null
  *  for any other event. */
-export function packageNote(e: RuntimeEvent, label?: (app: string) => string | undefined): {title: string; detail: string; failed: boolean; why?: string} | null {
+export function packageNote(
+  e: RuntimeEvent,
+  label?: (app: string) => string | undefined,
+): {title: string; detail: string; failed: boolean; why?: string} | null {
   if (!isPackageEvent(e)) return null;
   if (e.event === 'packages.failed') {
     const verb = /update/.test(e.command) ? 'updated' : /remove/.test(e.command) ? 'removed' : 'installed';
     const reason = refusalReason(e.why);
-    return {title: `${e.package} can't be ${verb}`, detail: `${reason ? `${reason} · ` : ''}nothing was changed · from ${fromWords(e.from, label)}`, failed: true, why: e.why};
+    return {
+      title: `${e.package} can't be ${verb}`,
+      detail: `${reason ? `${reason} · ` : ''}nothing was changed · from ${fromWords(e.from, label)}`,
+      failed: true,
+      why: e.why,
+    };
   }
   const from = `from ${fromWords(e.from, label)}`;
   const p = e.packages[0];
@@ -122,7 +137,11 @@ export function packageNote(e: RuntimeEvent, label?: (app: string) => string | u
     return {title, detail: `${plural(n, 'add-on')} · ${from}`, failed: false};
   }
   const a = e.added[0] ?? e.removed[0];
-  return {title: `${a?.name ?? 'add-ons'} ${e.added.length ? 'added' : 'removed'}`, detail: `${a?.kind ?? e.kinds.join(', ')} · ${from}`, failed: false};
+  return {
+    title: `${a?.name ?? 'add-ons'} ${e.added.length ? 'added' : 'removed'}`,
+    detail: `${a?.kind ?? e.kinds.join(', ')} · ${from}`,
+    failed: false,
+  };
 }
 
 /** Whether an app that uses `kinds` (its apps.toml `uses`, and the kinds it declares) acts on an event: a change to one

@@ -28,12 +28,15 @@ fs::path temp_dir() {
 }
 
 // The smallest module that does something: (func (export "answer") (result i32) i32.const 42)
-const std::string kAnswer{"\0asm\1\0\0\0"
-                          "\x01\x05\x01\x60\x00\x01\x7f"           // type: () -> i32
-                          "\x03\x02\x01\x00"                       // func 0 of type 0
-                          "\x07\x0a\x01\x06" "answer" "\x00\x00"  // export "answer" = func 0
-                          "\x0a\x06\x01\x04\x00\x41\x2a\x0b",      // body: i32.const 42
-                          39};
+const std::string kAnswer{
+    "\0asm\1\0\0\0"
+    "\x01\x05\x01\x60\x00\x01\x7f"           // type: () -> i32
+    "\x03\x02\x01\x00"                       // func 0 of type 0
+    "\x07\x0a\x01\x06"
+    "answer"
+    "\x00\x00"  // export "answer" = func 0
+    "\x0a\x06\x01\x04\x00\x41\x2a\x0b",      // body: i32.const 42
+    39};
 
 // The same module answering 7: another module, another sha256
 const std::string kSeven = [] {

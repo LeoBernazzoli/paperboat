@@ -298,12 +298,12 @@ Failure unknown_command(const std::vector<std::string>& pos) {
   const std::string w = pos.empty() ? "" : pos[0];
   try {
     for (const auto& e : app_entries()) {  // apps.toml's and the indexes' (P9), before they are installed
-        if (const auto* cmds = e["commands"].as_array())
-          for (const auto& c : *cmds)
-            if (c.value_or(std::string()) == w) {
-              const std::string app = e["name"].value_or(std::string());
-              return say("paperboat.msg.no-command-install-app", {{"command", w}, {"app", app}}, 2, {{"app", app}});
-            }
+      if (const auto* cmds = e["commands"].as_array())
+        for (const auto& c : *cmds)
+          if (c.value_or(std::string()) == w) {
+            const std::string app = e["name"].value_or(std::string());
+            return say("paperboat.msg.no-command-install-app", {{"command", w}, {"app", app}}, 2, {{"app", app}});
+          }
     }
   } catch (const std::exception&) {  // no registry beside this build: just the plain answer
   }
@@ -725,7 +725,10 @@ const fs::path& github_auth_header() {
     Header() {
       std::string token;
       for (const char* v : {"GITHUB_TOKEN", "GH_TOKEN"})
-        if (const char* t = std::getenv(v); t && *t) { token = t; break; }
+        if (const char* t = std::getenv(v); t && *t) {
+          token = t;
+          break;
+        }
       if (token.empty()) {
         const auto r = ProcessRunner::run_sync({"gh", "auth", "token"}, {}, {{"GH_PROMPT_DISABLED", "1"}, {"GH_NO_UPDATE_NOTIFIER", "1"}}, std::chrono::seconds(5));
         if (r.ok()) token = r.stdout_text.substr(0, r.stdout_text.find_first_of("\r\n"));
@@ -742,7 +745,10 @@ const fs::path& github_auth_header() {
       if (whole) file = f;
       else fs::remove(f, ec);
     }
-    ~Header() { std::error_code ec; if (!file.empty()) fs::remove(file, ec); }
+    ~Header() {
+      std::error_code ec;
+      if (!file.empty()) fs::remove(file, ec);
+    }
   } header;
   return header.file;
 }
@@ -824,7 +830,10 @@ json releases_of(const std::string& repo, std::chrono::seconds max_age, json* st
     etag.clear();
     for (std::string l; std::getline(head, l);) {
       if (!l.empty() && l.back() == '\r') l.pop_back();
-      if (l.starts_with("HTTP/")) { status = std::atoi(l.c_str() + l.find(' ')); continue; }
+      if (l.starts_with("HTTP/")) {
+        status = std::atoi(l.c_str() + l.find(' '));
+        continue;
+      }
       const auto colon = l.find(':');
       if (colon == std::string::npos) continue;
       const auto v = l.find_first_not_of(' ', colon + 1);  // `X-Foo:` has no value
@@ -843,7 +852,9 @@ json releases_of(const std::string& repo, std::chrono::seconds max_age, json* st
   }
   if ((status == 403 || status == 429) && remaining == 0) return failed(true, reset > now ? std::min<std::time_t>(reset, now + 3600) : now + 300);
   json out = nullptr;
-  if (status == 200) try { out = json::parse(body); } catch (...) {}
+  if (status == 200) try {
+      out = json::parse(body);
+    } catch (...) {}
   if (!out.is_array() && status != 404) return failed(false, now + 300);
   put(kept, out);  // a 404 is kept too ("null"): the repo has no releases
   ask = etag.empty() ? json::object() : json{{"etag", etag}};
@@ -867,8 +878,7 @@ json newest_release(const std::string& repo, const std::string& want = "", std::
     json assets = json::object(), files = json::array();
     for (const auto& x : rel.value("assets", json::array())) {
       assets[x.value("name", "")] = x.value("browser_download_url", "");
-      files.push_back({{"name", x.value("name", "")}, {"url", x.value("browser_download_url", "")}, {"digest", x.contains("digest") && x["digest"].is_string() ? x["digest"] : json("")},
-                       {"size", x.contains("size") && x["size"].is_number() ? x["size"] : json(0)}});
+      files.push_back({{"name", x.value("name", "")}, {"url", x.value("browser_download_url", "")}, {"digest", x.contains("digest") && x["digest"].is_string() ? x["digest"] : json("")}, {"size", x.contains("size") && x["size"].is_number() ? x["size"] : json(0)}});
     }
     newest = {{"version", tag}, {"url", rel.value("html_url", std::string())}, {"assets", assets}, {"files", files}};
   }
@@ -965,10 +975,9 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   // the port asked for (a restart's own): the old server may still be letting go of it (macOS: a moment after exit)
   for (int i = 0; port && i < 50 && !free(p); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
   if (!free(p))
-    for (p = kOverflowFirst; !free(p); )
+    for (p = kOverflowFirst; !free(p);)
       if (++p > kOverflowLast)
-        throw say("paperboat.msg.no-free-port", {{"port", std::to_string(home)}, {"first", std::to_string(kOverflowFirst)},
-                                         {"last", std::to_string(kOverflowLast)}});
+        throw say("paperboat.msg.no-free-port", {{"port", std::to_string(home)}, {"first", std::to_string(kOverflowFirst)}, {"last", std::to_string(kOverflowLast)}});
   const std::string id = app + "-" + std::to_string(p);
   const fs::path log = sessions_dir() / (id + ".log");
   std::error_code ec;
@@ -998,8 +1007,7 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
     ProcessRunner::kill_pgid(pid);
     throw say("paperboat.msg.app-not-listening", {{"app", app}, {"port", std::to_string(p)}, {"log", tail(log, 20)}});
   }
-  const json s = {{"id", id},   {"app", app}, {"project", project.string()}, {"example", example}, {"port", p}, {"pid", pid},
-                  {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}};
+  const json s = {{"id", id}, {"app", app}, {"project", project.string()}, {"example", example}, {"port", p}, {"pid", pid}, {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}};
   std::ofstream(sessions_dir() / (id + ".json")) << s.dump(2);
   return s;
 }
@@ -1021,7 +1029,9 @@ struct FileLock {
       throw say("paperboat.msg.cant-lock", {{"file", lock.string()}, {"error", why}});
     }
   }
-  ~FileLock() { if (fd >= 0) ::close(fd); }
+  ~FileLock() {
+    if (fd >= 0) ::close(fd);
+  }
   FileLock(const FileLock&) = delete;
   FileLock& operator=(const FileLock&) = delete;
 };
@@ -1039,7 +1049,9 @@ struct TryLock {
     fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0) ::close(fd), fd = -1;
   }
-  ~TryLock() { if (fd >= 0) ::close(fd); }
+  ~TryLock() {
+    if (fd >= 0) ::close(fd);
+  }
   TryLock(const TryLock&) = delete;
   TryLock& operator=(const TryLock&) = delete;
 };
@@ -1360,12 +1372,7 @@ int app_list(Args& a) {
     for (const auto& ext : opens)
       if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
         throw say("paperboat.msg.apps-toml-opens-twice", {{"ext", ext.get<std::string>()}, {"first", it->second}, {"second", name}});
-    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())},
-                   {"description", e["description"].value_or(std::string())}, {"installed", inst},
-                   {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })},
-                   {"runtimes", rts}, {"opens", opens}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"stale", stale},
-                   {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]},
-                   {"icon", app_icon(name, e, inst)}});
+    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
@@ -1384,8 +1391,11 @@ int app_list(Args& a) {
   std::vector<std::vector<std::string>> rows;
   for (const auto& x : out) {
     const json& i = x["installed"];
-    const std::string state = x["sessions"].get<int>() ? "running" : !i.is_null() ? "installed" : x["available"] == false ? "not on " + channel() : "available";
-    std::string ver = i.is_null() ? (x["available"].is_string() ? x["available"].get<std::string>() : "") : !i["from"].get<std::string>().empty() ? "checkout" : i["version"].get<std::string>();
+    const std::string state = x["sessions"].get<int>() ? "running" : !i.is_null()          ? "installed"
+                                                                 : x["available"] == false ? "not on " + channel()
+                                                                                           : "available";
+    std::string ver = i.is_null() ? (x["available"].is_string() ? x["available"].get<std::string>() : "") : !i["from"].get<std::string>().empty() ? "checkout"
+                                                                                                                                                  : i["version"].get<std::string>();
     if (!i.is_null() && i["from"].get<std::string>().empty() && x["available"].is_string() && compare_versions(x["available"].get<std::string>(), ver) > 0)
       ver += " → " + x["available"].get<std::string>();
     rows.push_back({x["name"], state, ver, from(x)});
@@ -1410,13 +1420,16 @@ void write_desktop_entry(const std::string& app, const toml::table& e, bool chec
   std::vector<fs::path> icons = {app_dir(app) / "icon.png", app_dir(app) / "node_modules/@paperboatlab/ui/src/marks" / app / "icon.png"};
   if (const auto own = e["icon"].value<std::string>()) icons.insert(icons.begin(), app_dir(app) / *own);  // its app.toml's
   for (const fs::path& f : icons)
-    if (fs::exists(f)) { icon = fs::canonical(f).string(); break; }
+    if (fs::exists(f)) {
+      icon = fs::canonical(f).string();
+      break;
+    }
   const std::string label = e["label"].value_or(app);
   std::error_code ec;
   fs::create_directories(desktop_entry(app).parent_path(), ec);
   std::ofstream(desktop_entry(app)) << "[Desktop Entry]\nType=Application\nName=" << label << (checkout ? " (checkout)" : "")
-      << "\nComment=" << e["description"].value_or(std::string()) << "\nExec=\"" << (paths::exe_dir() / "paperboat").string()
-      << "\" app open " << app << " --start\nIcon=" << icon << "\nTerminal=false\nCategories=Development;\nStartupWMClass=paperboat-" << app << "\n";
+                                    << "\nComment=" << e["description"].value_or(std::string()) << "\nExec=\"" << (paths::exe_dir() / "paperboat").string()
+                                    << "\" app open " << app << " --start\nIcon=" << icon << "\nTerminal=false\nCategories=Development;\nStartupWMClass=paperboat-" << app << "\n";
 #else
   (void)app, (void)e, (void)checkout;
 #endif
@@ -1893,8 +1906,7 @@ int toolkit_list(Args& a) {
     json commits = json::object();
     if (const auto* c = e["commits"].as_table())
       for (const auto& [tag, sha] : *c) commits[std::string(tag.str())] = sha.value_or(std::string());
-    add({{"name", name}, {"kind", e["kind"].value_or(std::string())}, {"repo", e["repo"].value_or(std::string())},
-         {"description", e["description"].value_or(std::string())}, {"needs", strings(e["needs"])}, {"blocks", strings(e["blocks"])}, {"commits", commits}});
+    add({{"name", name}, {"kind", e["kind"].value_or(std::string())}, {"repo", e["repo"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"needs", strings(e["needs"])}, {"blocks", strings(e["blocks"])}, {"commits", commits}});
   }
   for (auto& [name, t] : from_index.items()) add(t);
   if (a.json_out) return print_json(out), 0;
@@ -1939,11 +1951,7 @@ json fetch_toolkit(const toml::table& e) {
   std::string version = release.is_null() ? "" : release["version"].get<std::string>();
   if (kind != "base") version = toml::parse(github_get(slug + "/contents/" + dir + "/toolkit.toml", "application/vnd.github.raw"))["version"].value_or(version);
   const std::string url = "https://github.com/" + slug;
-  return {{"name", name}, {"kind", kind}, {"repo", repo}, {"url", url}, {"version", version},
-          {"licence", json::parse(github_get(slug + "/license"))["license"].value("spdx_id", "")},
-          {"release", release.is_null() ? json(nullptr) : json{{"version", release["version"]}, {"url", release["url"]}}},
-          {"blocks", blocks}, {"readme", github_get(slug + "/readme" + (kind == "base" ? "/engine/toolkit" : ""), "application/vnd.github.html")},
-          {"readme_url", url + "/blob/HEAD/" + readme_path}, {"channel", channel()}, {"fetched", std::time(nullptr)}, {"stale", false}};
+  return {{"name", name}, {"kind", kind}, {"repo", repo}, {"url", url}, {"version", version}, {"licence", json::parse(github_get(slug + "/license"))["license"].value("spdx_id", "")}, {"release", release.is_null() ? json(nullptr) : json{{"version", release["version"]}, {"url", release["url"]}}}, {"blocks", blocks}, {"readme", github_get(slug + "/readme" + (kind == "base" ? "/engine/toolkit" : ""), "application/vnd.github.html")}, {"readme_url", url + "/blob/HEAD/" + readme_path}, {"channel", channel()}, {"fetched", std::time(nullptr)}, {"stale", false}};
 }
 
 int toolkit_info(Args& a) {
@@ -1973,7 +1981,9 @@ int toolkit_info(Args& a) {
   const std::string version = t["version"];
   std::cout << name << (version.empty() ? "" : " " + version) << " · " << t["licence"].get<std::string>() << " · "
             << (rel.is_null() ? "no release on " + t["channel"].get<std::string>() : "newest on " + t["channel"].get<std::string>() + ": " + rel["version"].get<std::string>())
-            << (t["stale"].get<bool>() ? " (offline: the last copy)" : "") << "\n" << t["url"].get<std::string>() << "\n\n" << t["blocks"].size() << " blocks:";
+            << (t["stale"].get<bool>() ? " (offline: the last copy)" : "") << "\n"
+            << t["url"].get<std::string>() << "\n\n"
+            << t["blocks"].size() << " blocks:";
   for (const auto& b : t["blocks"]) std::cout << " " << b.get<std::string>();
   std::cout << "\n\nREADME: " << t["readme_url"].get<std::string>() << "\n";
   return 0;
@@ -2041,8 +2051,11 @@ std::vector<json> examples(const fs::path& root, bool pending) {
         if (!pending && t.contains("pending")) continue;
         const std::string kind = t["kind"].value_or(std::string());
         out.push_back({{"id", g.path().filename().string() + "/" + x.path().filename().string()},
-                       {"app", kind == "hub" ? "malachite" : t["app"].value_or(std::string())}, {"kind", kind},
-                       {"name", t["name"].value_or(std::string())}, {"description", t["description"].value_or(std::string())}, {"path", x.path().string()}});
+                       {"app", kind == "hub" ? "malachite" : t["app"].value_or(std::string())},
+                       {"kind", kind},
+                       {"name", t["name"].value_or(std::string())},
+                       {"description", t["description"].value_or(std::string())},
+                       {"path", x.path().string()}});
       } catch (const std::exception& e) {
         std::cerr << "paperboat: skipping " << m.string() << ": " << e.what() << "\n";
       }
@@ -2271,7 +2284,8 @@ std::vector<std::string> fill_words(const toml::array& words, const fs::path& cw
         for (auto& c : env) c = c == '-' ? '_' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         const char* d = std::getenv((env + "_DIR").c_str());
         std::error_code ec;
-        place = d && *d ? d : fs::is_directory(app_dir(name), ec) ? fs::canonical(app_dir(name), ec).string() : "";
+        place = d && *d ? d : fs::is_directory(app_dir(name), ec) ? fs::canonical(app_dir(name), ec).string()
+                                                                  : "";
         if (place.empty() || !fs::is_directory(place, ec)) throw CheckSkip("no " + name + " here (install it, or set $" + env + "_DIR to a checkout)");
       }
       done += m.prefix().str() + place;
@@ -2626,8 +2640,7 @@ int example_check(Args& a) {
       continue;
     }
     if (listing) {
-      if (a.json_out) rows.push_back({{"example", name}, {"app", m["app"].value_or(std::string())}, {"name", m["name"].value_or(std::string())},
-                                      {"description", m["description"].value_or(std::string())}, {"pending", m.contains("pending")}});
+      if (a.json_out) rows.push_back({{"example", name}, {"app", m["app"].value_or(std::string())}, {"name", m["name"].value_or(std::string())}, {"description", m["description"].value_or(std::string())}, {"pending", m.contains("pending")}});
       else std::cout << std::left << std::setw(10) << m["app"].value_or(std::string()) << " " << name << ": " << m["name"].value_or(std::string()) << " · "
                      << m["description"].value_or(std::string()) << (m.contains("pending") ? " (pending)" : "") << "\n";
       continue;
@@ -2838,8 +2851,7 @@ StationToolkits station_toolkits(const fs::path& station) {
 Failure missing_toolkits(const fs::path& station, const StationToolkits& kits) {
   std::string names;
   for (const auto& n : kits.missing) names += (names.empty() ? "the " : ", ") + n;
-  return say("paperboat.msg.toolkits-missing", {{"station", station.filename().string()}, {"toolkits", names + (kits.missing.size() == 1 ? " toolkit" : " toolkits")},
-                                       {"carried", kits.carried.empty() ? "" : " (it carries " + kits.carried + ")"}}, 2);
+  return say("paperboat.msg.toolkits-missing", {{"station", station.filename().string()}, {"toolkits", names + (kits.missing.size() == 1 ? " toolkit" : " toolkits")}, {"carried", kits.carried.empty() ? "" : " (it carries " + kits.carried + ")"}}, 2);
 }
 
 json toolkits_json(const std::vector<StationToolkit>& kits) {
@@ -2946,7 +2958,10 @@ int module_build(Args& a) {
   if (ec) throw say("paperboat.msg.cant-make", {{"path", work.string()}, {"error", ec.message()}});
   struct Gone {
     fs::path p;
-    ~Gone() { std::error_code e; fs::remove_all(p, e); }
+    ~Gone() {
+      std::error_code e;
+      fs::remove_all(p, e);
+    }
   } gone{root};
   fs::create_directories(sources, ec);
   if (!ec) fs::copy_file(station / "main.cpp", sources / "main.cpp", ec);
@@ -2968,8 +2983,7 @@ int module_build(Args& a) {
     }
     command = json::array({"env", "STATION_TOOLKITS=" + names, "CXXFLAGS=" + defines, "sh", "/opt/pb/build-module.sh"});
   }
-  json args = {{"runtime", kBuildRuntime}, {"command", command}, {"project", sources.string()},
-               {"readonly", true}, {"work", work.string()}};
+  json args = {{"runtime", kBuildRuntime}, {"command", command}, {"project", sources.string()}, {"readonly", true}, {"work", work.string()}};
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   int code = -1;
   std::string log;
@@ -3014,9 +3028,7 @@ int module_build(Args& a) {
   const fs::path module = out / "station.wasm";
   const std::string sha = update::sha256_file(module);
   if (a.json_out)
-    return print_json({{"module", module.string()}, {"sha256", sha}, {"abi", about.value("abi", 0)},
-                       {"build_image", about.value("build_image", "")}, {"build_digest", digest}, {"sources", about.value("sources", "")},
-                       {"toolkits", toolkits_json(kits)}, {"web_parts", parts}}),
+    return print_json({{"module", module.string()}, {"sha256", sha}, {"abi", about.value("abi", 0)}, {"build_image", about.value("build_image", "")}, {"build_digest", digest}, {"sources", about.value("sources", "")}, {"toolkits", toolkits_json(kits)}, {"web_parts", parts}}),
            0;
   std::cout << module.string() << "\n";
   std::cerr << "sha256 " << sha << " · ABI " << about.value("abi", 0) << " · " << about.value("build_image", "") << "\n";
@@ -3306,7 +3318,6 @@ std::map<std::string, std::pair<std::string, std::string>> general(bool refresh,
   return out;
 }
 
-
 // search and info: the runtimes whose [packages] search is Julia's General (the only registry client here)
 void julia_only(const std::string& runtime) {
   const Manifest m = with_packages(runtime);
@@ -3342,9 +3353,7 @@ json fetch_julia_package(const std::string& name, const std::string& uuid, const
   std::ranges::sort(versions, [](const std::string& x, const std::string& y) { return compare_versions(x, y) > 0; });
   const std::string repo = pkg["repo"].value_or(std::string());
   std::string url = repo.ends_with(".git") ? repo.substr(0, repo.size() - 4) : repo;
-  json out = {{"runtime", "julia"}, {"name", name}, {"uuid", uuid}, {"repo", repo}, {"url", url}, {"latest", versions.empty() ? "" : versions[0]},
-              {"versions", std::vector(versions.begin(), versions.begin() + static_cast<long>(std::min<std::size_t>(versions.size(), 10)))},
-              {"version_count", versions.size()}, {"description", ""}, {"stars", nullptr}, {"topics", json::array()}, {"fetched", std::time(nullptr)}};
+  json out = {{"runtime", "julia"}, {"name", name}, {"uuid", uuid}, {"repo", repo}, {"url", url}, {"latest", versions.empty() ? "" : versions[0]}, {"versions", std::vector(versions.begin(), versions.begin() + static_cast<long>(std::min<std::size_t>(versions.size(), 10)))}, {"version_count", versions.size()}, {"description", ""}, {"stars", nullptr}, {"topics", json::array()}, {"fetched", std::time(nullptr)}};
   if (repo.find("github.com/") != std::string::npos) try {
       const json gh = json::parse(github_get(github_slug(url)));
       if (gh["description"].is_string()) out["description"] = gh["description"];
@@ -3484,7 +3493,7 @@ PackageManifest package_from(const std::string& from) {
   PackageManifest p;
   try {
     p = load_package(file);
-    } catch (const PackageError& e) {
+  } catch (const PackageError& e) {
     throw say("paperboat.msg.package-invalid", {{"error", e.what()}}, 2);
   }
   const auto examples = example_kinds();
@@ -3526,7 +3535,8 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
     else if (!by[0]->runtime.empty() && a.source.type == "git" && a.source.subdir.empty() && !runtime_takes_git(by[0]->runtime))
       state = "skipped", why = by[0]->runtime + " doesn't install a repository at a commit (no [packages] add_url_rev)";
     else if (!by[0]->runtime.empty() && (a.source.type == "path" || a.source.type == "url" || a.source.type == "git") && by[0]->make.empty())
-      state = "skipped", why = "a runtime's " + a.kind + " from " + (a.source.type == "path" ? "a folder" : a.source.type == "url" ? "an archive" : "a repository's subdir") +
+      state = "skipped", why = "a runtime's " + a.kind + " from " + (a.source.type == "path" ? "a folder" : a.source.type == "url" ? "an archive"
+                                                                                                                                   : "a repository's subdir") +
                                " isn't installed: " + by[0]->runtime + " takes no folder (no [packages] add_path); add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
     else state = "install", why = "→ " + by[0]->label;
@@ -3590,8 +3600,10 @@ int package_manifest_info(Args& a) {
   for (const Addon& x : p.addons) kind_w = std::max(kind_w, x.kind.size()), name_w = std::max(name_w, x.name.size());
   for (const Addon& x : p.addons) {
     const auto& s = x.source;
-    const std::string where = s.type == "git" ? "git " + (s.tag.empty() ? s.commit.substr(0, 7) : s.tag) : s.type == "url" ? "archive" : s.type == "path" ? s.path
-                              : s.type == "registry" ? s.registry + " " + s.version : "store";
+    const std::string where = s.type == "git" ? "git " + (s.tag.empty() ? s.commit.substr(0, 7) : s.tag) : s.type == "url"    ? "archive"
+                                                                                                       : s.type == "path"     ? s.path
+                                                                                                       : s.type == "registry" ? s.registry + " " + s.version
+                                                                                                                              : "store";
     std::cout << "  " << std::left << std::setw(int(kind_w + 2)) << x.kind << std::setw(int(name_w + 2)) << x.name << where << (x.optional ? " · optional" : "")
               << (x.edition.empty() ? "" : " · " + x.edition + " edition") << "\n";
   }
@@ -3929,7 +3941,8 @@ int addon_add(Args& a) {
     }
     // a URL or a folder given as a path (./Foo) by its last part, as packages() names it; else name[@version]
     const bool named = !name.empty();
-    if (name.empty()) name = git ? base(url) : source.find('/') != std::string::npos ? base(source) : spec(source).first;
+    if (name.empty()) name = git ? base(url) : source.find('/') != std::string::npos ? base(source)
+                                                                                     : spec(source).first;
     // The versions there before: natively omc's user scope is the host's ~/.openmodelica, shared with OMEdit, so the
     // version recorded (what remove takes out again, and only that) is the one the add put in, never one it found.
     Args before = a;
@@ -4268,7 +4281,7 @@ int package_doctor(Args& a) {
   std::vector<std::pair<std::string, std::string>> skipped;
   const auto kinds = declared_kinds(&skipped);
   const bool fix = a.has("--fix");
-  json heal_updates(Args& a, bool fix);
+  json heal_updates(Args & a, bool fix);
   const json cut_short = heal_updates(a, fix);
   json problems = json::array(), fixed = json::array();
   const auto problem = [&](const std::string& what, const std::string& how) { problems.push_back({{"what", what}, {"fix", how}}); };
@@ -4278,8 +4291,7 @@ int package_doctor(Args& a) {
       std::error_code hec;
       const std::string hub_path = r["hub_path"].value_or(std::string()), pkg = r["name"].value_or(std::string()), hub_name = r["hub_name"].value_or(std::string());
       const bool gone = hub_path.empty() || !fs::is_regular_file(fs::path(hub_path) / ".malachite" / "hub.toml", hec);
-      from_hubs.push_back({{"name", pkg}, {"version", r["version"].value_or(std::string())}, {"hub", hub_name}, {"hub_id", r["hub"].value_or(std::string())},
-                           {"path", hub_path}, {"gone", gone}});
+      from_hubs.push_back({{"name", pkg}, {"version", r["version"].value_or(std::string())}, {"hub", hub_name}, {"hub_id", r["hub"].value_or(std::string())}, {"path", hub_path}, {"gone", gone}});
       if (gone) problem(pkg + " came from hub " + hub_name + ", whose folder isn't at " + hub_path + " any more",
                         "it keeps working as installed; open the hub where it is now to follow it, or remove " + pkg);
     }
@@ -4386,7 +4398,8 @@ int package_doctor(Args& a) {
       Args sub = a;
       // from where it came: a URL again (add_url; by its name, a Julia one would come from General), else by name
       const std::string source = r["source"].value_or(std::string());
-      sub.pos = {kind, source.find("://") != std::string::npos ? source : version.empty() ? name : name + "@" + version};
+      sub.pos = {kind, source.find("://") != std::string::npos ? source : version.empty() ? name
+                                                                                          : name + "@" + version};
       sub.opt = {{"--name", name}};
       if (a.has("--backend")) sub.opt["--backend"] = a.get("--backend");
       sub.json_out = false;
@@ -4705,12 +4718,18 @@ fs::path out_folder(Args& a) {
 int package_new(Args& a) {
   const std::string name = need_arg(a, "package name");
   const fs::path dir = out_folder(a) / name;
-  const std::string text = "# A Paperboat package (the technical manual's Packages page). Add one [[addon]] per piece; try it with\n"
-                           "# `paperboat package install --from " + dir.string() + "`, share it with `paperboat package pack`.\n"
-                           "paperboat-package = 1\n\n[package]\nname        = \"" + name + "\"\nversion     = \"0.1.0\"\ndescription = \"\"\n"
-                           "# license   = \"MIT\"\n\n"
-                           "# [[addon]]\n# kind   = \"toolkit\"                   # `paperboat addon kinds` lists the kinds\n"
-                           "# name   = \"" + name + "\"\n# source = { path = \"toolkit\" }        # a folder in this one; or { git = …, commit = … }\n";
+  const std::string text =
+      "# A Paperboat package (the technical manual's Packages page). Add one [[addon]] per piece; try it with\n"
+      "# `paperboat package install --from " +
+      dir.string() +
+      "`, share it with `paperboat package pack`.\n"
+      "paperboat-package = 1\n\n[package]\nname        = \"" +
+      name +
+      "\"\nversion     = \"0.1.0\"\ndescription = \"\"\n"
+      "# license   = \"MIT\"\n\n"
+      "# [[addon]]\n# kind   = \"toolkit\"                   # `paperboat addon kinds` lists the kinds\n"
+      "# name   = \"" +
+      name + "\"\n# source = { path = \"toolkit\" }        # a folder in this one; or { git = …, commit = … }\n";
   try {
     parse_package(text);
   } catch (const PackageError& e) {
@@ -4777,7 +4796,7 @@ std::string hub_toml_with(const HubInfo& h, const std::string& name) {
   std::smatch m;
   if (std::regex_search(text, m, header)) text.insert(static_cast<std::size_t>(m.position(0) + m.length(0)), line);
   else text += std::string(text.empty() || text.ends_with('\n') ? "" : "\n") + "\n[packages]\n" + line;
-  
+
   try {
     const toml::table back = toml::parse(text);
     if (back["packages"][name]["path"].value_or(std::string()) != "packages/" + name) throw say("paperboat.msg.hub-unwritten", {{"package", name}, {"file", file.string()}}, 2);
@@ -4811,9 +4830,7 @@ json package_row(const State& s, const toml::table& r) {
   int installed = 0, pending = 0;
   for (const auto& x : s.addons)
     if (owned_by(x, name)) ++(x["state"].value_or(std::string("installed")) == "pending" ? pending : installed);
-  return {{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())},
-          {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())},
-          {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}};
+  return {{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}, {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}};
 }
 
 int package_make(Args& a) {
@@ -4883,9 +4900,13 @@ int package_make(Args& a) {
   const fs::path dir = (hub ? hub->root / "packages" : out_folder(a)) / name;
   const std::string hub_text = hub ? hub_toml_with(*hub, name) : "";  // read back first: a refusal writes nothing
   const std::string version = "0.1.0";  // a made package starts here; the --json answer says it, so no app assumes it
-  std::string text = "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
-                     "# page). Try it with `paperboat package install --from " + dir.string() + "`; share it with `paperboat package pack`.\n"
-                     "paperboat-package = 1\n\n[package]\nname        = \"" + name + "\"\nversion     = \"" + version + "\"\n";
+  std::string text =
+      "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
+      "# page). Try it with `paperboat package install --from " +
+      dir.string() +
+      "`; share it with `paperboat package pack`.\n"
+      "paperboat-package = 1\n\n[package]\nname        = \"" +
+      name + "\"\nversion     = \"" + version + "\"\n";
   text += a.has("--license") ? "license     = \"" + a.get("--license") + "\"\n" : "# license   = \"MIT\"\n";
   std::vector<std::pair<fs::path, fs::path>> copies;  // from, to (inside the package)
   for (const auto& [kind, paths] : by_kind) {
@@ -4919,7 +4940,9 @@ int package_make(Args& a) {
       json fl = json::array();
       for (const auto& f : paths) fl.push_back(f.string());
       const KindHandler& h = the_handler(kinds, kind);
-      addons.push_back({{"kind", kind}, {"name", h.via == "runtime" ? "" : h.runtime.empty() ? name : module_name(name)}, {"files", fl}});
+      addons.push_back({{"kind", kind}, {"name", h.via == "runtime" ? "" : h.runtime.empty() ? name
+                                                                                             : module_name(name)},
+                        {"files", fl}});
     }
     json installed = nullptr;  // the installed package of that name, if one is: the app can say the name is taken
     const State s = load_all();
@@ -5074,7 +5097,9 @@ struct TimedLock {
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
   }
-  ~TimedLock() { if (fd >= 0) ::close(fd); }
+  ~TimedLock() {
+    if (fd >= 0) ::close(fd);
+  }
   TimedLock(const TimedLock&) = delete;
   TimedLock& operator=(const TimedLock&) = delete;
 };
@@ -5195,7 +5220,8 @@ void set_serial(const std::string& index, std::optional<std::int64_t> serial) {
   if (serial) t.insert_or_assign(index, std::max(*serial, t[index].value_or(std::int64_t{0})));
   else t.erase(index);
   const fs::path tmp = serials_file().string() + ".new-" + std::to_string(::getpid());
-  std::ofstream(tmp) << "# The highest serial each signed index has shown here: an older one is refused (pb#256)\n" << t << "\n";
+  std::ofstream(tmp) << "# The highest serial each signed index has shown here: an older one is refused (pb#256)\n"
+                     << t << "\n";
   test_hold("serial-written");
   fs::rename(tmp, serials_file());
 }
@@ -5651,8 +5677,7 @@ int package_install(Args& a) {
         throw say("paperboat.msg.installed-elsewhere", {{"package", p.name}, {"source", r["source"].value_or(std::string())}, {"hub", hub->name}}, 2);
   }
   // from the indexes (install_from_index) it says its own words; else this folder, file or repository
-  const json plan = package_plan(p, project, a.has("again") ? a.get("again")
-                                                            : "paperboat package install --from " + shell_word(from) + (hub ? " --hub " + shell_word(a.get("--hub")) : ""),
+  const json plan = package_plan(p, project, a.has("again") ? a.get("again") : "paperboat package install --from " + shell_word(from) + (hub ? " --hub " + shell_word(a.get("--hub")) : ""),
                                  a.has("--replace"));
   const int plan_code = plan["ok"].get<bool>() ? 0 : 1;
   if (a.has("--dry-run")) {
@@ -5728,8 +5753,7 @@ int package_install(Args& a) {
           json item = {{"kind", x.kind}, {"name", x.name}, {"state", state}, {"why", step["why"]}};
           if (state == "pending") {  // what installing it later needs: the add-on's own source, and where the package was
             const auto& src = x.source;
-            item["from"] = {{"type", src.type}, {"path", src.path}, {"git", src.git}, {"tag", src.tag}, {"commit", src.commit}, {"subdir", src.subdir},
-                            {"registry", src.registry}, {"version", src.version}, {"url", src.url}, {"sha256", src.sha256}};
+            item["from"] = {{"type", src.type}, {"path", src.path}, {"git", src.git}, {"tag", src.tag}, {"commit", src.commit}, {"subdir", src.subdir}, {"registry", src.registry}, {"version", src.version}, {"url", src.url}, {"sha256", src.sha256}};
             item["addon_version"] = addon_version(x, p);  // the version it has in its package, for when it installs
           }
           (state == "pending" ? pending : skipped).push_back(std::move(item));
@@ -5855,8 +5879,7 @@ int package_install(Args& a) {
     toml::table addon_source;
     for (const auto& [k, v] : x["from"].items())
       if (!v.get<std::string>().empty()) addon_source.insert(k, v.get<std::string>());
-    toml::table row{{"kind", x["kind"].get<std::string>()}, {"name", x["name"].get<std::string>()}, {"state", "pending"},
-                    {"why", x["why"].get<std::string>()}, {"source", source}, {"from", addon_source}, {"added", now_utc()}};
+    toml::table row{{"kind", x["kind"].get<std::string>()}, {"name", x["name"].get<std::string>()}, {"state", "pending"}, {"why", x["why"].get<std::string>()}, {"source", source}, {"from", addon_source}, {"added", now_utc()}};
     if (const std::string v = x.value("addon_version", ""); !v.empty()) row.insert("addon_version", v);  // for when it installs (QA's N2)
     set_owners(row, {p.name});
     if (!commit.empty()) row.insert("package_commit", commit);
@@ -6019,9 +6042,7 @@ std::vector<json> index_examples() {
       if (!m) continue;
       for (const auto& x : m->addons)
         if (kinds.contains(x.kind))
-          out.push_back({{"id", example_id(n, x.name)}, {"app", x.app}, {"kind", ""}, {"name", x.name}, {"description", x.description},
-                         {"path", nullptr}, {"root", nullptr}, {"cache", false}, {"source", "index"}, {"package", n}, {"version", m->version},
-                         {"index", li.source.name}, {"install", "paperboat package install " + n}});
+          out.push_back({{"id", example_id(n, x.name)}, {"app", x.app}, {"kind", ""}, {"name", x.name}, {"description", x.description}, {"path", nullptr}, {"root", nullptr}, {"cache", false}, {"source", "index"}, {"package", n}, {"version", m->version}, {"index", li.source.name}, {"install", "paperboat package install " + n}});
     }
   }
   return out;
@@ -6046,8 +6067,7 @@ json index_toolkits(bool fetch) {
       for (const auto& x : m->addons)
         if (x.kind == "toolkit") {
           if (!x.source.tag.empty()) t["commits"][x.source.tag] = x.source.commit;
-          t.update({{"name", m->name}, {"kind", "optional"}, {"repo", m->repo.empty() ? x.source.git : m->repo}, {"description", m->description},
-                    {"needs", needs}, {"blocks", x.provides}});
+          t.update({{"name", m->name}, {"kind", "optional"}, {"repo", m->repo.empty() ? x.source.git : m->repo}, {"description", m->description}, {"needs", needs}, {"blocks", x.provides}});
         }
     }
   }
@@ -6101,7 +6121,8 @@ void remember_seen(const std::string& index, const std::string& name, const std:
     }
   t.insert_or_assign(index + " " + name + "@" + version, hash);
   fs::create_directories(seen_file().parent_path());
-  std::ofstream(seen_file()) << "# What each index entry was when it was installed here: the pins it keeps (pb#256).\n" << t << "\n";
+  std::ofstream(seen_file()) << "# What each index entry was when it was installed here: the pins it keeps (pb#256).\n"
+                             << t << "\n";
 }
 
 // The entry of an installed version as its index has it now, if that index still says it: "" else.
@@ -6140,7 +6161,7 @@ void plan_from_index(const std::vector<LoadedIndex>& indexes, const std::string&
   if (!found) {
     const bool any = owner_of(indexes, name, chosen) != nullptr;
     throw any ? say("paperboat.msg.no-version", {{"package", name}, {"range", range}, {"index", chosen.empty() ? "" : " in index " + chosen}}, 2)
-                : say("paperboat.msg.no-package-in", {{"package", name}, {"where", chosen.empty() ? "the indexes" : "index " + chosen}}, 2);
+              : say("paperboat.msg.no-package-in", {{"package", name}, {"where", chosen.empty() ? "the indexes" : "index " + chosen}}, 2);
   }
   chain.push_back(name);
   for (const auto& [dep, dep_range] : found->manifest.dependencies) plan_from_index(indexes, dep, dep_range, pre, s, order, chain);
@@ -6199,7 +6220,8 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
         // its JSON is what it printed last, from the last line that starts with { (anything before goes to stderr)
         const std::string text = said.str();
         std::size_t at = text.rfind("\n{");
-        at = text.starts_with("{") && at == std::string::npos ? 0 : at == std::string::npos ? text.size() : at + 1;
+        at = text.starts_with("{") && at == std::string::npos ? 0 : at == std::string::npos ? text.size()
+                                                                                            : at + 1;
         json plan = json::parse(text.substr(at), nullptr, false);
         const bool own = f.manifest.name == name;
         if (plan.is_discarded()) {  // none: what it said, as it said it
@@ -6232,7 +6254,7 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
       }
       const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
       throw undone.empty() ? Failure(e.what(), code == 0 ? 1 : code, dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->extra : json::object())
-                        : say("paperboat.msg.install-undone", {{"error", e.what()}, {"undone", undone}}, code == 0 ? 1 : code);
+                           : say("paperboat.msg.install-undone", {{"error", e.what()}, {"undone", undone}}, code == 0 ? 1 : code);
     }
     if (dry) {  // the plan only: nothing installed, so nothing recorded, and no write lock to record it under (#380)
       plan_code = std::max(plan_code, got);
@@ -6708,8 +6730,7 @@ int package_update(Args& a) {
     fs::create_directories(update_journal(name).parent_path());
     const auto journal = [&](const char* step) {  // written whole before each step, so a cut-short update says where it stopped
       const fs::path tmp = update_journal(name).string() + ".tmp";
-      std::ofstream(tmp) << toml::table{{"name", name}, {"from", version}, {"to", next->version}, {"source", source}, {"commit", commit},
-                                        {"project", project}, {"step", step}}
+      std::ofstream(tmp) << toml::table{{"name", name}, {"from", version}, {"to", next->version}, {"source", source}, {"commit", commit}, {"project", project}, {"step", step}}
                          << "\n";
       fs::rename(tmp, update_journal(name));
     };
@@ -6891,8 +6912,7 @@ void install_waiting(Args& a) { try_waiting(a); }
 int index_list(Args& a) {
   json out = json::array();
   for (const auto& s : index_sources()) {
-    json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}, {"signed", !s.key.empty()},
-                {"fetched", nullptr}};
+    json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}, {"signed", !s.key.empty()}, {"fetched", nullptr}};
     try {
       std::shared_ptr<IndexRead> reading;
       refresh_index(s, false, reading);
@@ -7014,9 +7034,7 @@ int package_index_search(Args& a) {
       json addons = json::array();
       for (const auto& x : m->addons)
         addons.push_back({{"kind", x.kind}, {"name", x.name}, {"provides", x.provides}, {"description", x.description}, {"app", x.app}});
-      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"index", li.source.name}, {"paid", m->paid()},
-                     {"shadowed", owner != &li}, {"label", m->label}, {"license", m->license}, {"publisher", m->publisher},
-                     {"dependencies", m->dependencies}, {"addons", addons}, {"signed", !li.source.key.empty()}});
+      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"index", li.source.name}, {"paid", m->paid()}, {"shadowed", owner != &li}, {"label", m->label}, {"license", m->license}, {"publisher", m->publisher}, {"dependencies", m->dependencies}, {"addons", addons}, {"signed", !li.source.key.empty()}});
     }
   }
   if (a.json_out) return print_json(out), 0;
@@ -7167,7 +7185,9 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
     return row;
   }
   if (known && paid_only && row["have"].is_null()) return row["state"] = "unlicensed", row;
-  return row["state"] = !row["have"].is_null() ? "old" : known ? "missing" : "unknown", row;
+  return row["state"] = !row["have"].is_null() ? "old" : known ? "missing"
+                                                               : "unknown",
+         row;
 }
 
 // A hub's needs: `.malachite/hub.toml [packages]`, an index package's range, or `{ path = "packages/<name>" }`, one that
@@ -7222,10 +7242,10 @@ std::string need_words(const json& r) {
   const std::string what = r["name"].get<std::string>() + (r["range"].get<std::string>().empty() ? "" : " " + r["range"].get<std::string>());
   const std::string have = r["have"].is_string() ? r["have"].get<std::string>() : "";
   const std::string st = r["state"];
-  std::string words = st == "ok" ? "you have " + have
-                      : st == "missing" ? "isn't installed"
-                      : st == "old" ? "you have " + have + ", older"
-                      : st == "newer" ? newer_words(have, r["range"].get<std::string>())
+  std::string words = st == "ok"           ? "you have " + have
+                      : st == "missing"    ? "isn't installed"
+                      : st == "old"        ? "you have " + have + ", older"
+                      : st == "newer"      ? newer_words(have, r["range"].get<std::string>())
                       : st == "unlicensed" ? "isn't available to you"
                       : st == "unreadable" ? r["why"].get<std::string>()
                                            : "isn't in any index you have";
@@ -7286,8 +7306,7 @@ int package_check(Args& a) {
   for (const auto& n : needs) {
     const std::string range = n.value("range", "");
     if (!valid_range(range)) {  // that need's row says so; the others are checked (QA's N3: one refused the whole list)
-      out.push_back({{"kind", n["kind"]}, {"name", n["name"]}, {"range", range}, {"state", "unreadable"}, {"have", nullptr}, {"from", nullptr},
-                     {"install", nullptr}, {"why", "'" + range + "' isn't a range Paperboat reads"}});
+      out.push_back({{"kind", n["kind"]}, {"name", n["name"]}, {"range", range}, {"state", "unreadable"}, {"have", nullptr}, {"from", nullptr}, {"install", nullptr}, {"why", "'" + range + "' isn't a range Paperboat reads"}});
       continue;
     }
     const auto p = paths_of.find(n["name"].get<std::string>());
@@ -7312,14 +7331,18 @@ int package_info(Args& a) {
   const auto& [name, e] = *it;
   const fs::path file = registry_cache() / "packages" / (name + ".json");
   json p;
-  try { p = json::parse(read_file(file)); } catch (...) {}
+  try {
+    p = json::parse(read_file(file));
+  } catch (...) {}
   const auto [text, old] = kept_a_day(file, a.has("--refresh") || p.contains("github_error"), [&] { return fetch_julia_package(name, e.first, e.second).dump(); });
   p = json::parse(text);
   p["stale"] = old || stale;
   if (a.json_out) return print_json(p), 0;
   std::cout << name << " " << p["latest"].get<std::string>() << (p["stars"].is_number() ? " · " + std::to_string(p["stars"].get<long>()) + " stars" : "")
-            << (p["stale"].get<bool>() ? " (offline: the last copy)" : "") << "\n" << p["url"].get<std::string>() << "\n";
-  if (!p["description"].get<std::string>().empty()) std::cout << "\n" << p["description"].get<std::string>() << "\n";
+            << (p["stale"].get<bool>() ? " (offline: the last copy)" : "") << "\n"
+            << p["url"].get<std::string>() << "\n";
+  if (!p["description"].get<std::string>().empty()) std::cout << "\n"
+                                                              << p["description"].get<std::string>() << "\n";
   if (!p["topics"].empty()) {
     std::cout << "\ntopics:";
     for (const auto& t : p["topics"]) std::cout << " " << t.get<std::string>();
@@ -7345,8 +7368,7 @@ json parse_settings_json(const std::string& text, bool* deep = nullptr) {
   try {
     return json::parse(text, [](int depth, json::parse_event_t, json&) {
       if (depth > 64) throw TooDeep{};
-      return true;
-    }, false);
+      return true; }, false);
   } catch (const TooDeep&) {
     if (deep) *deep = true;
     return json::value_t::discarded;
@@ -7596,8 +7618,7 @@ json update_install(Args& a, const json& newest, const std::string& ch) {
     case update::Outcome::cancelled:
       throw say("paperboat.msg.update-cancelled", {{"version", PAPERBOAT_VERSION}}, 1, {{"cancelled", true}});
     case update::Outcome::failed:
-      throw say("paperboat.msg.update-install-failed", {{"installer", argv[0]}, {"code", std::to_string(code)}, {"version", PAPERBOAT_VERSION},
-                                              {"said", said.empty() ? "" : ":\n" + said}});
+      throw say("paperboat.msg.update-install-failed", {{"installer", argv[0]}, {"code", std::to_string(code)}, {"version", PAPERBOAT_VERSION}, {"said", said.empty() ? "" : ":\n" + said}});
     case update::Outcome::launcher_failed:
       throw say("paperboat.msg.launcher-not-updated", {{"version", version}, {"said", said}}, 1, {{"installed", version}});
     case update::Outcome::installed:
@@ -7750,15 +7771,15 @@ int paperboat_help(Args& a) {
   if (a.json_out) {
     json out = json::array();
     for (const auto& c : reg)
-      out.push_back({{"id", c.id}, {"name", c.name}, {"args", c.args}, {"desc", c.desc}, {"group", c.group}, {"app", app_of(c)},
-                     {"alias", c.alias}, {"tui", c.tui}});
+      out.push_back({{"id", c.id}, {"name", c.name}, {"args", c.args}, {"desc", c.desc}, {"group", c.group}, {"app", app_of(c)}, {"alias", c.alias}, {"tui", c.tui}});
     return print_json(out), 0;
   }
   std::cout << "usage: paperboat <command> [--json]\n";
   std::string group;
   for (const auto& c : reg) {
     if (c.tui) continue;
-    if (c.group != group) std::cout << "\n" << (group = c.group) << "\n";
+    if (c.group != group) std::cout << "\n"
+                                    << (group = c.group) << "\n";
     const std::string usage = c.name + (c.args.empty() ? "" : " " + c.args);
     if (usage.size() < 56) std::cout << "  " << usage << std::string(56 - usage.size(), ' ') << c.desc << "\n";
     else std::cout << "  " << usage << "\n  " << std::string(56, ' ') << c.desc << "\n";
@@ -7826,9 +7847,7 @@ int package_status(Args& a) {
   json packages = json::array(), loose = json::array(), waiting = json::array(), kind_list = json::array();
   for (const auto& r : s.packages) {
     const std::string name = r["name"].value_or(std::string());
-    json p = {{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())},
-              {"commit", r["commit"].value_or(std::string())}, {"installed", r["installed"].value_or(std::string())},
-              {"dependencies", json::object()}, {"addons", json::array()}};
+    json p = {{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"installed", r["installed"].value_or(std::string())}, {"dependencies", json::object()}, {"addons", json::array()}};
     if (const auto* d = r["dependencies"].as_table())
       for (const auto& [dep, range] : *d) p["dependencies"][std::string(dep.str())] = range.value_or(std::string());
     // what its kept copy's manifest says of it, and its own icon there (RFC §4): a file in the package, at most 64 KB,
@@ -7852,9 +7871,8 @@ int package_status(Args& a) {
     p["pinned_by"] = app.empty() ? json(nullptr)
                                  : json{{"app", app}, {"label", app_label(app)}, {"version", app_installed.is_null() ? "" : app_installed["version"].get<std::string>()}};
     p["yours"] = r["yours"].value_or(false);
-    p["hub"] = r["hub"].is_string() ? json{{"id", r["hub"].value_or(std::string())}, {"name", r["hub_name"].value_or(std::string())},
-                                           {"path", r["hub_path"].value_or(std::string())}}
-                                     : json(nullptr);
+    p["hub"] = r["hub"].is_string() ? json{{"id", r["hub"].value_or(std::string())}, {"name", r["hub_name"].value_or(std::string())}, {"path", r["hub_path"].value_or(std::string())}}
+                                    : json(nullptr);
     p["used_by"] = json::array();
     for (const auto& [user, label, used] : users)
       if (std::ranges::any_of(its, [&](const std::string& k) { return used.contains(k); })) p["used_by"].push_back({{"app", user}, {"label", label}});
@@ -7988,18 +8006,7 @@ int with_report(Args& a, const Handler& run) {
 
 const std::map<std::string, Handler>& handlers() {
   static const std::map<std::string, Handler> h = {
-      {"app.list", app_list}, {"app.open", app_open}, {"app.install", app_install}, {"app.update", app_update},
-      {"app.uninstall", app_uninstall}, {"app.check", app_check}, {"app.stop", app_stop}, {"session.list", session_list}, {"session.logs", session_logs},
-      {"session.restart", session_restart}, {"session.stop", session_stop}, {"toolkit.list", toolkit_list}, {"toolkit.info", toolkit_info},
-      {"example.list", example_list}, {"example.search", example_search}, {"example.check", example_check}, {"example.open", example_open}, {"example.copy", example_copy},
-      {"runtime.list", runtime_list}, {"module.build", module_build}, {"module.toolkits", module_toolkits}, {"runtime.pull", runtime_pull}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats},
-      {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune},
-      {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
-      {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},
-      {"package.doctor", package_doctor}, {"package.status", package_status}, {"package.new", package_new}, {"package.make", package_make}, {"package.update", package_update}, {"package.pack", package_pack},
-      {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }}, {"package.provides", package_provides}, {"package.check", package_check}, {"index.list", index_list}, {"index.add", index_add}, {"index.remove", index_remove}, {"index.update", index_update}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},
-      {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon},
-      {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};
+      {"app.list", app_list}, {"app.open", app_open}, {"app.install", app_install}, {"app.update", app_update}, {"app.uninstall", app_uninstall}, {"app.check", app_check}, {"app.stop", app_stop}, {"session.list", session_list}, {"session.logs", session_logs}, {"session.restart", session_restart}, {"session.stop", session_stop}, {"toolkit.list", toolkit_list}, {"toolkit.info", toolkit_info}, {"example.list", example_list}, {"example.search", example_search}, {"example.check", example_check}, {"example.open", example_open}, {"example.copy", example_copy}, {"runtime.list", runtime_list}, {"module.build", module_build}, {"module.toolkits", module_toolkits}, {"runtime.pull", runtime_pull}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats}, {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune}, {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }}, {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }}, {"package.doctor", package_doctor}, {"package.status", package_status}, {"package.new", package_new}, {"package.make", package_make}, {"package.update", package_update}, {"package.pack", package_pack}, {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }}, {"package.provides", package_provides}, {"package.check", package_check}, {"index.list", index_list}, {"index.add", index_add}, {"index.remove", index_remove}, {"index.update", index_update}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list}, {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon}, {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};
   return h;
 }
 

@@ -14,7 +14,10 @@ import {closeLauncher, tempHome} from './home.ts';
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
 const home = tempHome('pb-update-');
-const rel = join(home, 'release'), said = join(home, 'stub-said'), exitFile = join(home, 'stub-exit'), project = join(home, 'lab');
+const rel = join(home, 'release'),
+  said = join(home, 'stub-said'),
+  exitFile = join(home, 'stub-exit'),
+  project = join(home, 'lab');
 const env = {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), XDG_DATA_HOME: join(home, 'xdg')};
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -22,7 +25,10 @@ let page: Page;
 let holder: Socket | undefined;
 
 const shot = (name: string) => page.screenshot({path: join(here, '../test-results', `update-${name}.png`)}).catch(() => {});
-const version = execFileSync(bin, ['--version']).toString().trim().replace(/^paperboat /, '');
+const version = execFileSync(bin, ['--version'])
+  .toString()
+  .trim()
+  .replace(/^paperboat /, '');
 const toast = () => page.locator('.toast').last();
 const daemonPid = () => {
   try {
@@ -34,7 +40,8 @@ const daemonPid = () => {
 
 // what the toast shows stays inside the window (pb#63)
 async function inWindow() {
-  const box = (await toast().boundingBox())!, size = page.viewportSize()!;
+  const box = (await toast().boundingBox())!,
+    size = page.viewportSize()!;
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(size.width);
 }
@@ -42,21 +49,39 @@ async function inWindow() {
 test.beforeAll(async () => {
   mkdirSync(rel, {recursive: true});
   mkdirSync(project);
-  const files = {'paperboat-cli-99.0.0-1.x86_64.rpm': 'cli', 'paperboat-devel-99.0.0-1.x86_64.rpm': 'devel', 'paperboat-launcher-99.0.0.x86_64.rpm': 'x'.repeat(4_000_000)};
+  const files = {
+    'paperboat-cli-99.0.0-1.x86_64.rpm': 'cli',
+    'paperboat-devel-99.0.0-1.x86_64.rpm': 'devel',
+    'paperboat-launcher-99.0.0.x86_64.rpm': 'x'.repeat(4_000_000),
+  };
   const assets = Object.entries(files).map(([name, body]) => {
     writeFileSync(join(rel, name), body);
-    return {name, browser_download_url: `file://${join(rel, name)}`, size: body.length, digest: `sha256:${createHash('sha256').update(body).digest('hex')}`};
+    return {
+      name,
+      browser_download_url: `file://${join(rel, name)}`,
+      size: body.length,
+      digest: `sha256:${createHash('sha256').update(body).digest('hex')}`,
+    };
   });
   mkdirSync(join(home, 'github/repos/paperboatlab/paperboat'), {recursive: true});
-  writeFileSync(join(home, 'github/repos/paperboatlab/paperboat/releases'), JSON.stringify([{tag_name: 'v99.0.0', html_url: 'https://example.org/v99', assets}]));
+  writeFileSync(
+    join(home, 'github/repos/paperboatlab/paperboat/releases'),
+    JSON.stringify([{tag_name: 'v99.0.0', html_url: 'https://example.org/v99', assets}]),
+  );
   // the stand-in for pkexec: records the package manager and the packages (pkexec /bin/sh -c <script> sh dnf <file> <sha>…),
   // exits with what stub-exit says (126: the password dialog dismissed)
   writeFileSync(join(home, 'stub'), `#!/bin/sh\necho "$1 $6 $7 $9 \${11}" >> ${said}\nexit $(cat ${exitFile} 2>/dev/null || echo 0)\n`);
   chmodSync(join(home, 'stub'), 0o755);
   app = await electron.launch({
     args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])],
-    env: {...env, PAPERBOAT_BIN: bin, PAPERBOAT_BACKENDS: 'native', PAPERBOAT_GITHUB_API: `file://${join(home, 'github')}`,
-      PAPERBOAT_UPDATE_SYSTEM: 'rpm x86_64 cli devel launcher', PAPERBOAT_UPDATE_RUNNER: join(home, 'stub')},
+    env: {
+      ...env,
+      PAPERBOAT_BIN: bin,
+      PAPERBOAT_BACKENDS: 'native',
+      PAPERBOAT_GITHUB_API: `file://${join(home, 'github')}`,
+      PAPERBOAT_UPDATE_SYSTEM: 'rpm x86_64 cli devel launcher',
+      PAPERBOAT_UPDATE_RUNNER: join(home, 'stub'),
+    },
   });
   page = await app.firstWindow();
   await page.setViewportSize({width: 1100, height: 700});
@@ -65,7 +90,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   holder?.destroy();
   // the Launcher first: it starts a new paperboatd after the restart's stop (its next ask), and could again
-  app?.process().kill();  // its quit is the test's stand-in by now
+  app?.process().kill(); // its quit is the test's stand-in by now
   await closeLauncher(app);
   try {
     execFileSync(bin, ['daemon', 'stop'], {env, timeout: 15_000});
@@ -106,7 +131,9 @@ test('update now, the password refused: nothing changed, and it says so', async 
   await inWindow();
   await shot('cancelled');
   const cache = join(home, 'cache/updates/99.0.0');
-  expect(readFileSync(said, 'utf8').trim()).toBe(`pkexec dnf ${['paperboat-cli-99.0.0-1.x86_64.rpm', 'paperboat-devel-99.0.0-1.x86_64.rpm', 'paperboat-launcher-99.0.0.x86_64.rpm'].map(f => join(cache, f)).join(' ')}`);
+  expect(readFileSync(said, 'utf8').trim()).toBe(
+    `pkexec dnf ${['paperboat-cli-99.0.0-1.x86_64.rpm', 'paperboat-devel-99.0.0-1.x86_64.rpm', 'paperboat-launcher-99.0.0.x86_64.rpm'].map(f => join(cache, f)).join(' ')}`,
+  );
   rmSync(said);
   await toast().getByRole('button', {name: 'Dismiss'}).click();
 });
@@ -115,8 +142,12 @@ test('update now, installed: the restart says what it ends, then restarts paperb
   writeFileSync(exitFile, '0');
   // a runtime at work in paperboatd (an app's kernel): restarting the old paperboatd ends it
   execFileSync(bin, ['runtime', 'list'], {env: {...env, PAPERBOAT_BACKENDS: 'native'}});
-  holder = connect(join(home, 'run', 'control.sock')).on('data', () => {}).on('error', () => {});
-  holder.write(JSON.stringify({id: 1, op: 'acquire', args: {runtime: 'demo@1.0', mode: 'session', backend: 'native', owner: 'demo', project}}) + '\n');
+  holder = connect(join(home, 'run', 'control.sock'))
+    .on('data', () => {})
+    .on('error', () => {});
+  holder.write(
+    JSON.stringify({id: 1, op: 'acquire', args: {runtime: 'demo@1.0', mode: 'session', backend: 'native', owner: 'demo', project}}) + '\n',
+  );
   await page.keyboard.press('Alt+3');
   await expect(page.getByRole('banner').locator('.pill.live')).toContainText('1 running');
   await page.keyboard.press('Alt+1');
@@ -129,7 +160,7 @@ test('update now, installed: the restart says what it ends, then restarts paperb
   await expect(toast()).toContainText('restart to use it');
   await inWindow();
   await shot('installed');
-  expect(existsSync(join(home, 'cache/updates/99.0.0'))).toBe(false);  // the packages go once installed
+  expect(existsSync(join(home, 'cache/updates/99.0.0'))).toBe(false); // the packages go once installed
 
   await app.evaluate(({app: a}) => {
     const g = globalThis as {relaunched?: boolean};
@@ -151,5 +182,7 @@ test('update now, installed: the restart says what it ends, then restarts paperb
   await expect.poll(() => app.evaluate(() => (globalThis as {relaunched?: boolean}).relaunched ?? false)).toBe(true);
   // the old paperboatd stopped (the Launcher's next ask starts a new one), and with it the runtime it ran
   await expect.poll(() => daemonPid()).not.toBe(pid);
-  await expect.poll(() => JSON.parse(execFileSync(bin, ['runtime', 'ps', '--json'], {env: {...env, PAPERBOAT_BACKENDS: 'native'}}).toString()).length).toBe(0);
+  await expect
+    .poll(() => JSON.parse(execFileSync(bin, ['runtime', 'ps', '--json'], {env: {...env, PAPERBOAT_BACKENDS: 'native'}}).toString()).length)
+    .toBe(0);
 });

@@ -13,8 +13,11 @@ const release = process.env.PAPERBOAT_RELEASE || '1';
 const cli = `${require('./package.json').version}-${release}`;
 
 const {Exec, Comment, ...entry} = Object.fromEntries(
-  fs.readFileSync(path.join(__dirname, 'linux/paperboat-launcher.desktop'), 'utf8')
-    .split('\n').filter(l => /^[A-Za-z]+=/.test(l)).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
+  fs
+    .readFileSync(path.join(__dirname, 'linux/paperboat-launcher.desktop'), 'utf8')
+    .split('\n')
+    .filter(l => /^[A-Za-z]+=/.test(l))
+    .map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
 );
 
 module.exports = {
@@ -22,13 +25,16 @@ module.exports = {
   // the folder in /opt: no space, or Chromium's setuid sandbox (no user namespaces) can't start its zygote
   // ("failed to execvp: /opt/Paperboat"). The name people see is the desktop entry's and app.setName's.
   productName: 'paperboat-launcher',
-  electronVersion: require('electron/package.json').version,  // the installed one (package.json has a range)
+  electronVersion: require('electron/package.json').version, // the installed one (package.json has a range)
   copyright: 'Copyright © Paperboat Lab (GPL-3.0-only)',
   directories: {output: 'release'},
   files: ['dist/**/*', '!**/*.map', 'package.json'],
   extraResources: [{from: '../../LICENSE', to: 'LICENSE'}],
   linux: {
-    target: [{target: 'rpm', arch: 'x64'}, {target: 'deb', arch: 'x64'}],
+    target: [
+      {target: 'rpm', arch: 'x64'},
+      {target: 'deb', arch: 'x64'},
+    ],
     executableName: 'paperboat-launcher',
     syncDesktopName: true,
     category: entry.Categories.replace(/;$/, ''),
@@ -42,19 +48,44 @@ module.exports = {
     target: [{target: 'dmg', arch: 'arm64'}],
     category: 'public.app-category.developer-tools',
     icon: 'dist/renderer/marks/paperboat/icon.png',
-    identity: '-', hardenedRuntime: false,  // ad hoc: Apple silicon runs signed code only; no Developer ID yet
+    identity: '-',
+    hardenedRuntime: false, // ad hoc: Apple silicon runs signed code only; no Developer ID yet
     artifactName: 'paperboat-launcher-${version}-${arch}.${ext}',
   },
   // electron-builder's own list (Electron's libraries), and the CLI the Launcher runs (PAPERBOAT_BIN overrides)
   rpm: {
-    packageName: 'paperboat-launcher', vendor: 'Paperboat Lab',
-    depends: ['gtk3', 'libnotify', 'nss', 'libXScrnSaver', '(libXtst or libXtst6)', 'xdg-utils', 'at-spi2-core', '(libuuid or libuuid1)', `paperboat-cli = ${cli}`],
+    packageName: 'paperboat-launcher',
+    vendor: 'Paperboat Lab',
+    depends: [
+      'gtk3',
+      'libnotify',
+      'nss',
+      'libXScrnSaver',
+      '(libXtst or libXtst6)',
+      'xdg-utils',
+      'at-spi2-core',
+      '(libuuid or libuuid1)',
+      `paperboat-cli = ${cli}`,
+    ],
     // the /usr/bin link again once an update's old %postun has removed it (linux/posttrans.sh)
     fpm: ['--rpm-posttrans', path.join(__dirname, 'linux/posttrans.sh'), '--iteration', release],
   },
   deb: {
-    packageName: 'paperboat-launcher', vendor: 'Paperboat Lab',
-    depends: ['libgtk-3-0', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils', 'libatspi2.0-0', 'libuuid1', 'libsecret-1-0', 'libasound2t64 | libasound2', `paperboat-cli (= ${cli})`],
+    packageName: 'paperboat-launcher',
+    vendor: 'Paperboat Lab',
+    depends: [
+      'libgtk-3-0',
+      'libnotify4',
+      'libnss3',
+      'libxss1',
+      'libxtst6',
+      'xdg-utils',
+      'libatspi2.0-0',
+      'libuuid1',
+      'libsecret-1-0',
+      'libasound2t64 | libasound2',
+      `paperboat-cli (= ${cli})`,
+    ],
     fpm: ['--iteration', release],
     artifactName: `paperboat-launcher_\${version}-${release}_\${arch}.\${ext}`,
   },

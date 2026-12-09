@@ -25,7 +25,7 @@ const bin = process.env.PAPERBOAT_BIN || (!onPath && existsSync('/usr/local/bin/
 const t = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher'});
 const streams = new Map<number, () => void>();
 const launcherPage = join(__dirname, 'renderer', 'index.html');
-const appPages = new Set<number>();  // webContents ids of the apps' windows
+const appPages = new Set<number>(); // webContents ids of the apps' windows
 const isLocal = (url: string) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url);
 // what leaves for the browser or mail client: never file:, smb: or a custom handler a page (or sites.json) names
 const external = (url: string) => /^(https?|mailto):/i.test(url) && void shell.openExternal(url);
@@ -33,11 +33,12 @@ const fileOf = (url: string) => {
   try {
     return url.startsWith('file:') ? fileURLToPath(url) : '';
   } catch {
-    return '';  // file://<host>/…
+    return ''; // file://<host>/…
   }
 };
 // still the page a window was made for (an app's URL, the Launcher's file): an app's origin, the Launcher's file
-const samePage = (home: string, url: string) => home.startsWith('http') ? new URL(url).origin === new URL(home).origin : fileOf(url) === home;
+const samePage = (home: string, url: string) =>
+  home.startsWith('http') ? new URL(url).origin === new URL(home).origin : fileOf(url) === home;
 
 const appOf = (title: string) => title.split(/[\s·]/)[0].toLowerCase();
 // a window's icon: its app's mark (the kit's marks/<app>/icon.png, copied with the page), else Paperboat's
@@ -50,7 +51,10 @@ const iconFor = (title: string) => {
 // reads CHROME_DESKTOP as each window is made: an app with its entry (`paperboat app install` writes
 // paperboat-<app>.desktop) is its own app in the dock, in this one process; one without stays Paperboat's.
 const entryOf = (app: string) => {
-  const dirs = [process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), ...(process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':')];
+  const dirs = [
+    process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'),
+    ...(process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':'),
+  ];
   const name = `paperboat-${app}.desktop`;
   return process.platform === 'linux' && dirs.some(d => existsSync(join(d, 'applications', name))) ? name : null;
 };
@@ -59,8 +63,8 @@ const entryOf = (app: string) => {
 // it outlives this process when that window was the last of all. A server that isn't a session (a dev one) stays.
 // Until it exits, an `app open` (or `example open`) of that app waits for it (pb#99): else it hands back the stopping server's URL, or
 // the stop lands on the new server of the same <app>-<port>.
-const origins = new Map<number, string>();  // app windows: webContents id → the page's origin
-const stopping = new Map<string, Promise<unknown>>();  // app → its session stop, until that exits
+const origins = new Map<number, string>(); // app windows: webContents id → the page's origin
+const stopping = new Map<string, Promise<unknown>>(); // app → its session stop, until that exits
 // the session each origin is (its server's): a window opened on one is `<app>-<port>` by the name it was opened with;
 // one a window navigated to (a morph, a link, Back) is the session `paperboat session list` has on that port, or
 // none (a server that isn't a session stays). Never a page's title: apps title themselves "<workspace> · App".
@@ -69,10 +73,18 @@ const sessionAt = new Map<string, Promise<Session>>();
 const openedAs = (origin: string, app: string) => sessionAt.set(origin, Promise.resolve({id: `${app}-${new URL(origin).port}`, app}));
 function sessionOf(origin: string) {
   if (!sessionAt.has(origin))
-    sessionAt.set(origin, t.call(['session', 'list'], () => {}, true).then(list => {
-      const s = (Array.isArray(list) ? list : []).find((x: {port?: unknown}) => String(x.port) === new URL(origin).port);
-      return s ? {id: String(s.id), app: String(s.app)} : null;
-    }, () => null));
+    sessionAt.set(
+      origin,
+      t
+        .call(['session', 'list'], () => {}, true)
+        .then(
+          list => {
+            const s = (Array.isArray(list) ? list : []).find((x: {port?: unknown}) => String(x.port) === new URL(origin).port);
+            return s ? {id: String(s.id), app: String(s.app)} : null;
+          },
+          () => null,
+        ),
+    );
   return sessionAt.get(origin)!;
 }
 function lastClosed(origin: string) {
@@ -85,28 +97,30 @@ function stopSession({id, app}: {id: string; app: string}) {
   const p = spawn(bin, ['session', 'stop', id], {detached: true, stdio: 'ignore'});
   p.unref();
   // after any stop of the app still running too: two of its sessions may end together
-  const done: Promise<unknown> = Promise.all([stopping.get(app), new Promise(r => p.on('exit', r).on('error', r))])
-    .then(() => {
-      if (stopping.get(app) === done) stopping.delete(app);
-      // the Launcher's page reads its lists again: a session ending is no event of paperboatd's (pb#172)
-      for (const w of BrowserWindow.getAllWindows()) if (!appPages.has(w.webContents.id)) w.webContents.send('launcher:sessions');
-    });
+  const done: Promise<unknown> = Promise.all([stopping.get(app), new Promise(r => p.on('exit', r).on('error', r))]).then(() => {
+    if (stopping.get(app) === done) stopping.delete(app);
+    // the Launcher's page reads its lists again: a session ending is no event of paperboatd's (pb#172)
+    for (const w of BrowserWindow.getAllWindows()) if (!appPages.has(w.webContents.id)) w.webContents.send('launcher:sessions');
+  });
   stopping.set(app, done);
 }
 
 // Morph mode (paperboat-ui#116): an app's window that turns into another app leaves its server running for the
 // settings' keepMinutes, so coming back is quick (`app open` hands back the running session); then, if no window
 // has come back to it, it stops as on close. Quitting stops what is left at once.
-const PAPERBOAT_HOME = process.env.PAPERBOAT_HOME || (process.platform === 'win32' && process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'paperboat')
-  : join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'paperboat'));
+const PAPERBOAT_HOME =
+  process.env.PAPERBOAT_HOME ||
+  (process.platform === 'win32' && process.env.LOCALAPPDATA
+    ? join(process.env.LOCALAPPDATA, 'paperboat')
+    : join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'paperboat'));
 const keepMinutes = () => {
   try {
     return keepMinutesOf(JSON.parse(readFileSync(join(PAPERBOAT_HOME, 'settings.json'), 'utf8')));
   } catch {
-    return keepMinutesOf(null);  // no settings.json yet, or a broken one
+    return keepMinutesOf(null); // no settings.json yet, or a broken one
   }
 };
-const leftBehind = new Map<string, NodeJS.Timeout>();  // origin → its delayed stop
+const leftBehind = new Map<string, NodeJS.Timeout>(); // origin → its delayed stop
 function morphedAway(origin: string) {
   clearTimeout(leftBehind.get(origin));
   const stop = () => (leftBehind.delete(origin), lastClosed(origin));
@@ -119,7 +133,11 @@ function morphedAway(origin: string) {
 let settingsSoon: NodeJS.Timeout | undefined;
 const sendSettings = () => {
   let raw: unknown = {};
-  try { raw = JSON.parse(readFileSync(join(PAPERBOAT_HOME, 'settings.json'), 'utf8')); } catch { /* none yet, or mid-write: the next change sends it */ }
+  try {
+    raw = JSON.parse(readFileSync(join(PAPERBOAT_HOME, 'settings.json'), 'utf8'));
+  } catch {
+    /* none yet, or mid-write: the next change sends it */
+  }
   for (const w of BrowserWindow.getAllWindows()) if (!appPages.has(w.webContents.id)) w.webContents.send('launcher:settings', raw);
 };
 try {
@@ -127,17 +145,21 @@ try {
   watch(PAPERBOAT_HOME, (_e, f) => {
     if (f === 'settings.json') clearTimeout(settingsSoon), (settingsSoon = setTimeout(sendSettings, 100));
   }).on('error', () => {});
-} catch { /* no home to watch: settings show as read at start */ }
+} catch {
+  /* no home to watch: settings show as read at start */
+}
 
 app.on('before-quit', () => {
   for (const [origin, timer] of leftBehind) clearTimeout(timer), leftBehind.delete(origin), lastClosed(origin);
 });
 
 // a window's least size at Default; the scale widens it (win:zoom)
-const MIN_WIDTH = 960, MIN_HEIGHT = 600;
+const MIN_WIDTH = 960,
+  MIN_HEIGHT = 600;
 
 function window(url: string, opts: {title: string; app?: boolean; query?: Record<string, string>}) {
-  const desktop = process.env.CHROME_DESKTOP, entry = opts.app ? entryOf(appOf(opts.title)) : null;
+  const desktop = process.env.CHROME_DESKTOP,
+    entry = opts.app ? entryOf(appOf(opts.title)) : null;
   if (entry) process.env.CHROME_DESKTOP = entry;
   const w = new BrowserWindow({
     title: opts.title,
@@ -151,15 +173,18 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 16, y: 22}} : {}),
     webPreferences: {
-      preload: join(__dirname, opts.app ? 'app-preload.cjs' : 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false,
-      backgroundThrottling: !opts.app,  // an app's live views (scopes, plots, runs) keep going behind other windows
+      preload: join(__dirname, opts.app ? 'app-preload.cjs' : 'preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      backgroundThrottling: !opts.app, // an app's live views (scopes, plots, runs) keep going behind other windows
     },
   });
   if (entry) desktop === undefined ? delete process.env.CHROME_DESKTOP : (process.env.CHROME_DESKTOP = desktop);
   const tell = () => !w.webContents.isDestroyed() && w.webContents.send('win:maximized', w.isMaximized());
   w.on('maximize', tell);
   w.on('unmaximize', tell);
-  let home = url;  // the page the window is on: a morph moves an app's window to another app's (below)
+  let home = url; // the page the window is on: a morph moves an app's window to another app's (below)
   if (opts.app) {
     const id = w.webContents.id;
     appPages.add(id);
@@ -173,18 +198,26 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
     // while (morphedAway). The title follows the page (Electron's own) and the window's icon the app; the dock group
     // stays the app the window was opened as (Chromium fixes the app id when it makes the window)
     w.webContents.on('did-navigate', (_e, to) => {
-      const was = origins.get(id)!, origin = new URL(to).origin;
+      const was = origins.get(id)!,
+        origin = new URL(to).origin;
       if (origin === was) return;
       home = to;
       origins.set(id, origin);
-      clearTimeout(leftBehind.get(origin)), leftBehind.delete(origin);  // back before its time: it stays
+      clearTimeout(leftBehind.get(origin)), leftBehind.delete(origin); // back before its time: it stays
       morphedAway(was);
       void sessionOf(origin).then(s => s && !w.isDestroyed() && w.setIcon(iconFor(s.app)));
     });
     // a page that is busy or holds unsaved work says so (beforeunload): ask before closing it
     w.webContents.on('will-prevent-unload', e => {
-      const close = dialog.showMessageBoxSync(w, {type: 'question', buttons: ['Keep open', 'Close anyway'], defaultId: 0, cancelId: 0,
-        message: `${opts.title} is still working`, detail: 'Closing now stops it; what it is doing or hasn\'t saved is lost.'}) === 1;
+      const close =
+        dialog.showMessageBoxSync(w, {
+          type: 'question',
+          buttons: ['Keep open', 'Close anyway'],
+          defaultId: 0,
+          cancelId: 0,
+          message: `${opts.title} is still working`,
+          detail: "Closing now stops it; what it is doing or hasn't saved is lost.",
+        }) === 1;
       if (close) e.preventDefault();
     });
   }
@@ -197,7 +230,7 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
   });
   // and never navigates off it: a link to elsewhere goes to the browser, a redirect off it goes nowhere. An app's
   // window may go to another app's local page (a morph, paperboat-ui#116), as it may open one (above)
-  let going = home;  // where a navigation is going: a redirect may stay on its page, never go off it (pb#180)
+  let going = home; // where a navigation is going: a redirect may stay on its page, never go off it (pb#180)
   w.webContents.on('will-navigate', e => {
     if (!samePage(home, e.url) && !(opts.app && isLocal(e.url))) e.preventDefault(), external(e.url);
     else going = e.url;
@@ -211,17 +244,20 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
 
 /** `--open <url> [--title <t>]` from a command line: an app's local page, or null. */
 function opened(argv: string[]) {
-  const at = argv.indexOf('--open'), url = at < 0 ? '' : argv[at + 1] ?? '';
+  const at = argv.indexOf('--open'),
+    url = at < 0 ? '' : (argv[at + 1] ?? '');
   if (!isLocal(url)) return null;
   const ti = argv.indexOf('--title');
-  return {url, title: ti < 0 ? 'Paperboat' : argv[ti + 1] ?? 'Paperboat'};
+  return {url, title: ti < 0 ? 'Paperboat' : (argv[ti + 1] ?? 'Paperboat')};
 }
 
 /** `--page <page> [--runtime <name>]` from a command line: where the Launcher's page goes, or null. */
 function goto(argv: string[]) {
-  const at = argv.indexOf('--page'), page = at < 0 ? '' : argv[at + 1] ?? '';
+  const at = argv.indexOf('--page'),
+    page = at < 0 ? '' : (argv[at + 1] ?? '');
   if (!/^[a-z]+$/.test(page)) return null;
-  const ri = argv.indexOf('--runtime'), runtime = ri < 0 ? '' : argv[ri + 1] ?? '';
+  const ri = argv.indexOf('--runtime'),
+    runtime = ri < 0 ? '' : (argv[ri + 1] ?? '');
   return {page, ...(/^[\w.@-]+$/.test(runtime) ? {runtime} : {})};
 }
 // The CLI's way in (an app's server runs `paperboat example open`, a terminal `app open`): `{"id", "op": "open",
@@ -240,9 +276,10 @@ function listenForOpen() {
       return {ok: false, error: 'not JSON'};
     }
     const r = (m && typeof m === 'object' ? m : {}) as {id?: unknown; op?: unknown; args?: {url?: unknown; title?: unknown} | null};
-    const id = typeof r.id === 'number' ? r.id : null, args = r.args && typeof r.args === 'object' ? r.args : {};
+    const id = typeof r.id === 'number' ? r.id : null,
+      args = r.args && typeof r.args === 'object' ? r.args : {};
     const o = r.op === 'open' ? opened(['--open', String(args.url ?? ''), '--title', String(args.title || 'Paperboat')]) : null;
-    if (!o) return {id, ok: false, error: 'not an app\'s local page'};
+    if (!o) return {id, ok: false, error: "not an app's local page"};
     window(o.url, {title: o.title, app: true});
     return {id, ok: true, result: {}};
   };
@@ -251,27 +288,30 @@ function listenForOpen() {
     process.env.PAPERBOAT_LAUNCHER_SOCKET = sock;
     createServer(c => {
       let buf = '';
-      c.setEncoding('utf8').on('error', () => {}).on('data', (d: string) => {
-        buf += d;
-        for (let nl = buf.indexOf('\n'); nl >= 0; buf = buf.slice(nl + 1), nl = buf.indexOf('\n')) {
-          let reply: unknown;
-          try {
-            reply = answer(buf.slice(0, nl));
-          } catch (e) {
-            reply = {ok: false, error: (e as Error).message};
+      c.setEncoding('utf8')
+        .on('error', () => {})
+        .on('data', (d: string) => {
+          buf += d;
+          for (let nl = buf.indexOf('\n'); nl >= 0; buf = buf.slice(nl + 1), nl = buf.indexOf('\n')) {
+            let reply: unknown;
+            try {
+              reply = answer(buf.slice(0, nl));
+            } catch (e) {
+              reply = {ok: false, error: (e as Error).message};
+            }
+            c.write(JSON.stringify(reply) + '\n');
           }
-          c.write(JSON.stringify(reply) + '\n');
-        }
-        if (buf.length > 65536) c.destroy();  // a line that never ends
-      });
-    }).on('error', () => delete process.env.PAPERBOAT_LAUNCHER_SOCKET)
+          if (buf.length > 65536) c.destroy(); // a line that never ends
+        });
+    })
+      .on('error', () => delete process.env.PAPERBOAT_LAUNCHER_SOCKET)
       .listen(sock, () => {
         try {
           chmodSync(sock, 0o600);
         } catch {}
       });
   } catch {
-    delete process.env.PAPERBOAT_LAUNCHER_SOCKET;  // no socket: the CLI starts the Launcher again, as before
+    delete process.env.PAPERBOAT_LAUNCHER_SOCKET; // no socket: the CLI starts the Launcher again, as before
   }
 }
 
@@ -305,7 +345,11 @@ function settingsCli(argv: string[], input?: string): Promise<unknown> {
     p.on('close', code => {
       clearTimeout(late);
       let j: unknown;
-      try { j = JSON.parse(out); } catch { /* not JSON */ }
+      try {
+        j = JSON.parse(out);
+      } catch {
+        /* not JSON */
+      }
       if (code === 0 && j !== undefined) resolve(j);
       else reject(new Error((j as {error?: string} | undefined)?.error ?? `paperboat ${argv.join(' ')} failed (${code})`));
     });
@@ -314,7 +358,10 @@ function settingsCli(argv: string[], input?: string): Promise<unknown> {
 }
 ipcMain.handle('settings:get', e => (launcherOnly(e), settingsCli(['settings'])));
 ipcMain.handle('settings:set', (e, patch: unknown) => (launcherOnly(e), settingsCli(['settings', 'set'], JSON.stringify(patch))));
-ipcMain.on('settings:flush', (e, patch: unknown) => (launcherOnly(e), void settingsCli(['settings', 'set'], JSON.stringify(patch)).catch(() => {})));
+ipcMain.on(
+  'settings:flush',
+  (e, patch: unknown) => (launcherOnly(e), void settingsCli(['settings', 'set'], JSON.stringify(patch)).catch(() => {})),
+);
 
 ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): Promise<CallResult> => {
   launcherOnly(e);
@@ -356,8 +403,13 @@ const SITE = 'https://paperboatlab.org/';
 async function docsUrl(version: string) {
   const want = version.endsWith('-dev') ? 'dev' : `v${version}`;
   try {
-    const sites = await (await fetch(`${SITE}sites.json`, {signal: AbortSignal.timeout(5000)})).json() as {site: string; versions?: {version: string; url: string; status?: string}[]}[];
-    const v = sites.find(s => s.site === 'paperboat')?.versions?.find(v => v.version === want && (v.status === 'ok' || v.status === 'stale'));  // stale: the last good build, still served
+    const sites = (await (await fetch(`${SITE}sites.json`, {signal: AbortSignal.timeout(5000)})).json()) as {
+      site: string;
+      versions?: {version: string; url: string; status?: string}[];
+    }[];
+    const v = sites
+      .find(s => s.site === 'paperboat')
+      ?.versions?.find(v => v.version === want && (v.status === 'ok' || v.status === 'stale')); // stale: the last good build, still served
     if (v) return new URL(v.url, SITE).href;
   } catch {}
   return `${SITE}paperboat/`;
@@ -369,7 +421,9 @@ ipcMain.on('launcher:docs', (e, version: unknown) => {
 ipcMain.handle('pb:folder', async (e, title: string) => {
   launcherOnly(e);
   const w = BrowserWindow.fromWebContents(e.sender);
-  const r = await (w ? dialog.showOpenDialog(w, {title, properties: ['openDirectory', 'createDirectory']}) : dialog.showOpenDialog({title, properties: ['openDirectory']}));
+  const r = await (w
+    ? dialog.showOpenDialog(w, {title, properties: ['openDirectory', 'createDirectory']})
+    : dialog.showOpenDialog({title, properties: ['openDirectory']}));
   return r.canceled ? null : r.filePaths[0];
 });
 
@@ -386,7 +440,8 @@ ipcMain.on('win:close', e => own(e)?.close());
 ipcMain.on('win:zoom', (e, factor: unknown) => {
   if (factor !== 0.75 && factor !== 1 && factor !== 1.25) return;
   e.sender.setZoomFactor(factor);
-  const w = own(e), least = Math.round(MIN_WIDTH * factor);
+  const w = own(e),
+    least = Math.round(MIN_WIDTH * factor);
   if (!w) return;
   w.setMinimumSize(least, MIN_HEIGHT);
   const [width, height] = w.getSize();
@@ -395,7 +450,13 @@ ipcMain.on('win:zoom', (e, factor: unknown) => {
 ipcMain.handle('win:is-maximized', e => own(e)?.isMaximized() ?? false);
 
 // an app's window: the system's dialogs, parented to it, and real paths
-const filters = (types: string[]) => (types.length ? [{name: types.map(x => `.${x}`).join(', '), extensions: types}, {name: 'All files', extensions: ['*']}] : []);
+const filters = (types: string[]) =>
+  types.length
+    ? [
+        {name: types.map(x => `.${x}`).join(', '), extensions: types},
+        {name: 'All files', extensions: ['*']},
+      ]
+    : [];
 const parent = (e: IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender)!;
 ipcMain.handle('app:file', async (e, types: string[], title: string) => {
   const r = await dialog.showOpenDialog(parent(e), {title: title || undefined, properties: ['openFile'], filters: filters(types)});
@@ -407,8 +468,12 @@ ipcMain.handle('app:folder', async (e, title: string) => {
 });
 ipcMain.handle('app:save', async (e, name: string, types: string[], title: string) => {
   // a taken name asks before replacing: macOS and Windows always do, GTK only when told
-  const r = await dialog.showSaveDialog(parent(e), {title: title || undefined, defaultPath: name || undefined, filters: filters(types),
-    properties: ['showOverwriteConfirmation', 'createDirectory']});
+  const r = await dialog.showSaveDialog(parent(e), {
+    title: title || undefined,
+    defaultPath: name || undefined,
+    filters: filters(types),
+    properties: ['showOverwriteConfirmation', 'createDirectory'],
+  });
   return r.canceled || !r.filePath ? null : r.filePath;
 });
 ipcMain.on('app:reveal', (_e, path: unknown) => {
@@ -421,7 +486,7 @@ if (process.env.PAPERBOAT_HOME) app.setPath('userData', join(process.env.PAPERBO
 // `--version`: the version and out, before any window or lock (the packages' start check).
 // A second start hands over its own command line as it was typed: the `argv` Chromium gives the first
 // instance has the switches moved before the arguments, so `--open <url>` no longer has its url after it
-if (process.argv.includes('--version')) (console.log(PAPERBOAT_VERSION), app.exit(0));
+if (process.argv.includes('--version')) console.log(PAPERBOAT_VERSION), app.exit(0);
 else if (!app.requestSingleInstanceLock({argv: process.argv})) app.quit();
 else {
   // a second start hands its command line here: an app's window, or the Launcher's
