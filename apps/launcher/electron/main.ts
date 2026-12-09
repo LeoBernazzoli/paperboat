@@ -5,7 +5,7 @@
 // [--runtime <name>]` (`paperboat launcher`: an app's Manage runtimes…) opens or focuses the Launcher's window on
 // that page. No logic of its own.
 
-import {app, BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents} from 'electron';
+import {app, BrowserWindow, dialog, ipcMain, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents} from 'electron';
 import {spawn} from 'node:child_process';
 import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, watch} from 'node:fs';
 import {createServer} from 'node:net';
@@ -15,6 +15,7 @@ import {fileURLToPath} from 'node:url';
 import {CliError, cliTransport} from '@paperboat/client';
 import {keepMinutesOf} from '@paperboatlab/ui/morph';
 import type {CallResult} from './bridge.ts';
+import {displayMediaGrant} from './displayMedia.ts';
 
 // The CLI: $PAPERBOAT_BIN, else on PATH, else where the macOS pkg puts it: an app opened from Finder or the Dock has
 // launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which hasn't /usr/local/bin.
@@ -436,6 +437,12 @@ else {
     w.focus();
   });
   app.whenReady().then(() => {
+    // Screenshot and annotate (the kit's, Alt S): a page's getDisplayMedia shares its own window, without a picker;
+    // never another window, the screen, or an iframe's embedder (displayMedia.ts). null refuses
+    session.defaultSession.setDisplayMediaRequestHandler((request, grant) => {
+      const frame = displayMediaGrant(request.frame);
+      grant(frame ? {video: frame} : null);
+    });
     listenForOpen();
     const o = opened(process.argv);
     if (o) window(o.url, {title: o.title, app: true});
