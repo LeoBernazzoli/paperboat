@@ -1498,6 +1498,24 @@ fs::path put_aside(const std::string& app) { return paths::home() / "apps" / (".
 
 // An app from an archive (P9): copied, never linked, from `from` (the archive's folder in the cache) to <home>/apps/<app>.
 // As `app install --from` it needs an app.toml naming it (or an apps.toml entry), and no clash with an installed app.
+void refuse_links_out(const fs::path& dir, const std::string& what);
+
+// The copy takes only the app's folder (review of #489): a link in it is kept as a link, so one that leaves that folder
+// would lead into <home>/apps, and one by its full path to the folder unpacked or fetched for the install, which goes.
+// The folder itself must not be a link either: its link, not the app, would be copied.
+void refuse_app_links_out(const std::string& app, const fs::path& from) {
+  const auto refuse = [&](const std::string& what) {
+    throw say("paperboat.msg.app-folder-links-out", {{"app", app}, {"why", what}}, 2);
+  };
+  std::error_code ec;
+  if (fs::is_symlink(from, ec)) refuse("is a link (" + fs::read_symlink(from, ec).string() + ")");
+  refuse_links_out(from, "app's folder");
+  for (auto it = fs::recursive_directory_iterator(from, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+    if (it->is_symlink(ec))
+      if (const fs::path to = fs::read_symlink(it->path(), ec); to.is_absolute())
+        refuse("has a link by its full path (" + it->path().lexically_relative(from).string() + " → " + to.string() + ")");
+}
+
 void install_app_copy(Args& a, const std::string& app, const fs::path& from, const std::string& version) {
   const auto own = app_manifest(from);
   if (own && (*own)["name"].value_or(std::string()) != app)
@@ -1509,6 +1527,7 @@ void install_app_copy(Args& a, const std::string& app, const fs::path& from, con
     throw say("paperboat.msg.app-addon-no-launch", {{"app", app}, {"launch", e["launch"].value_or(std::string())}}, 2);
   if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
   refuse_clashes(app, e);
+  refuse_app_links_out(app, from);
   const fs::path apps = paths::home() / "apps", fresh = apps / ("." + app + ".new");
   std::error_code ec;
   fs::create_directories(apps);
@@ -4337,6 +4356,22 @@ int package_doctor(Args& a) {
     if (d.done) fixed.push_back(d.what);
     else problem(d.what, d.fix);
   for (const auto& d : apps_off_their_index()) problem(d.what, d.fix);
+  {  // an installed app whose folder isn't there (QA of 0.6.0, N1): a checkout moved or deleted, a link to nothing
+    std::error_code aec;
+    std::vector<std::string> apps;
+    for (const auto& f : fs::directory_iterator(paths::home() / "apps", aec))
+      if (f.path().extension() == ".toml") apps.push_back(f.path().stem().string());
+    std::ranges::sort(apps);
+    for (const auto& app : apps) {
+      if (std::error_code dec; fs::is_directory(app_dir(app), dec)) continue;
+      const json inst = installed(app);
+      const std::string from = inst.is_null() ? "" : inst["from"].get<std::string>(), package = app_package(app);
+      const std::string again = !from.empty()     ? "put it back there, or paperboat app install " + app + " --from <its folder>"
+                                : package.empty() ? "paperboat app install " + app + " again"
+                                                  : "paperboat package remove " + shell_word(package) + ", then install it again";
+      problem("app " + app + "'s folder isn't there" + (from.empty() ? "" : " (" + from + ")"), again + ", or paperboat app uninstall " + app);
+    }
+  }
   {  // a package recorded twice (pb#342: an update rolled back while it ran)
     std::map<std::string, std::vector<std::string>> versions;
     for (const auto& r : load_all().packages) versions[r["name"].value_or(std::string())].push_back(r["version"].value_or(std::string()));
@@ -5832,7 +5867,9 @@ int package_install(Args& a) {
         if (x.source.type == "git" && runtime_kind && x.source.subdir.empty()) sub.opt["rev"] = x.source.commit, sub.opt["checked"] = "1";  // checked above
         sub.opt["made-version"] = p.version;  // a made one's folder: installed at its package's version (paperboat#259)
         sub.opt["from-package"] = p.name;  // an example: named by its id already (pb#296)
-        if (x.source.type == "url") sub.opt["copy"] = "1";  // an app from an archive: a copy, never a link to the cache
+        // an app from an archive, or from a .pbpkg or a repository unpacked or fetched for this install (QA of 0.6.0, N1:
+        // that folder goes when the install ends): a copy, never a link; one from a package's folder is linked
+        if (x.source.type == "url" || (x.source.type == "path" && !package_stage.p.empty())) sub.opt["copy"] = "1";
         sub.opt["addon-version"] = addon_version(x, p);  // an app's kind: recorded at it, and told the app (QA's N2)
         if (!x.plugin.url.empty()) sub.opt["addon-plugin"] = fetch_plugin(x.plugin.url, x.plugin.sha256).string();  // simplicial#412
         sub.json_out = false;
