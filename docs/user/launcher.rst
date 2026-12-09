@@ -27,8 +27,29 @@ Read from ``apps/launcher/src/App.tsx``:
 Apps
 ----
 
-The apps of the registry as cards, and the sessions running now. **Open** starts an app if needed and
-shows its page in a window of its own.
+The apps as cards, and the sessions running now. **Open** starts an app if needed and shows its page
+in a window of its own.
+
+An app is a package (:doc:`/technical/packages`): the cards are the apps of your indexes, those you
+have installed and those of the built-in list (``paperboat app list``). Each card says where its app
+came from:
+
+- **its index**, *signed* when the index has a key: every app in an index is paperboatlab's. The card
+  shows its **Package**; click it to open the package on the Packages page. Beside it, what the package
+  brings: the packages the app pins (*brings julixplot*), else its add-ons when it has more than the app
+  and its examples (*7 add-ons*), else its examples (*10 examples*). **Install** installs that
+  package, and **Update to** a newer version when its index has one.
+- **your checkout** (Install from a folder…, ``paperboat app install <app> --from <folder>``): yours,
+  with no package; its Version is *your checkout*. It updates with your git, not the index, so it has
+  no Update.
+- **from a file** or **from a folder**, *unverified*: a ``.pbpkg`` or a folder you installed by hand,
+  the file's name beside its package. An app from another publisher comes only this way.
+
+The page's head counts the apps, those installed and those in an index you haven't installed, and says
+when your indexes were last read (*paperboatlab read 2 h ago*).
+
+An app has its own mark. An app Paperboat has no mark for shows its own icon (``icon`` in its
+``app.toml``), and an app with none the Paperboat mark.
 
 .. note:: TODO: installing, updating and removing an app from its card; what a session row shows.
 
@@ -51,7 +72,8 @@ folder: there is no install for one folder only (:ref:`yours-in-every-folder`). 
 with its count, fit the list column whole:
 
 **Installed**
-   In groups: **Installed by you**; **From your hubs**, a hub's own packages, marked with the hub's
+   In groups: **Your apps**, the packages that bring an app, with the app's mark and **Open on the
+   Apps page**; **Installed by you**; **From your hubs**, a hub's own packages, marked with the hub's
    name, *unverified* and *updates with the hub* (their source is the hub's folder, ``hub:Pump study
    packages/pumpkit``); and **Comes with your apps**, the packages an app brings at the version it
    needs. One that comes with an app is marked *with* the app, says so in its detail, and has no Remove
