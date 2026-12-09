@@ -71,11 +71,28 @@ simplicial/  articula/  julix/  malachite/
 paperboat_design_documents/   the design hub: designs, plans and the agent guidelines
 ```
 
+## Checks
+
+In `paperboat`, run `npm run check` before every commit: it checks the formatting (Biome for the
+TypeScript, JavaScript, JSON and CSS; clang-format for the C++), lints (Biome) and type-checks, in
+seconds and offline once `npm ci` has run. CI's `check` job runs the same command.
+
+```sh
+npm run check          # before every commit: format check, lint, type check
+npm run format         # rewrite the files the format check would fail
+npm run lint:fix       # apply Biome's safe lint fixes
+```
+
+Lint warnings are a baseline to work down and don't fail the check; errors do. `biome.jsonc` and
+`.clang-format` hold the settings, and `scripts/check.sh` is the C++ half. To have `git blame` skip
+the commit that formatted everything: `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+
 ## Build and check
 
 **`paperboat`**
 
 ```sh
+npm ci && npm run check                       # format, lint, type check: before every commit
 scripts/build.sh && scripts/test.sh           # scripts/README.md: what CI runs
 scripts/sandbox.sh ../pb-sandbox scripts/container-test.sh   # needs podman; its own store, never yours
 npm ci

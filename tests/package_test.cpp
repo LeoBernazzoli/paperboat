@@ -107,7 +107,8 @@ TEST_CASE("package: what it refuses, and says why", "[package]") {
                           // review of pb#268: a user before an option-like host, an option as the port (defence in depth)
                           "ssh://a@-oProxyCommand=x/r", "ssh://host:-oX/r", "https://u@-h/r", "ssh://a@b@-h/r"})
     fails(with_addon(std::string("kind = \"toolkit\"\nname = \"x\"\nsource = { git = \"") + url +
-                     "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }"), "addon[0].source.git");
+                     "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }"),
+          "addon[0].source.git");
   // a foreign registry's own version scheme is a pin (PyPI 2024.2, 1.0rc1, 1!2.0; OpenModelica 4.0.0+maint.om); a word
   // or a range is not
   for (const char* v : {"latest", "*", ">=1.0", "1.0, <2", "1.0 2.0", "", "~1.0", "^1.0"})

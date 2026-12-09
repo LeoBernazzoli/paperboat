@@ -27,15 +27,24 @@ test.beforeAll(async () => {
   chmodSync(join(home, 'bin/xdg-open'), 0o755);
   app = await electron.launch({
     args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])],
-    env: {...process.env, PAPERBOAT_BIN: bin, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PATH: `${join(home, 'bin')}:${process.env.PATH}`},
+    env: {
+      ...process.env,
+      PAPERBOAT_BIN: bin,
+      PAPERBOAT_HOME: home,
+      PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+      PATH: `${join(home, 'bin')}:${process.env.PATH}`,
+    },
   });
   await app.firstWindow();
 });
 
 test.afterAll(async () => {
-  await closeLauncher(app);  // again if the test didn't get there: closing twice is a no-op
+  await closeLauncher(app); // again if the test didn't get there: closing twice is a no-op
   try {
-    execFileSync(bin, ['daemon', 'stop'], {env: {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run')}, timeout: 15_000});
+    execFileSync(bin, ['daemon', 'stop'], {
+      env: {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run')},
+      timeout: 15_000,
+    });
   } catch {}
   rmSync(home, {recursive: true, force: true});
 });

@@ -7,7 +7,8 @@ import {displayMediaGrant} from '../electron/displayMedia.ts';
 const frame = (url: string, parent: unknown = null, destroyed = false) => ({url, parent, isDestroyed: () => destroyed});
 
 test("an app's or the Launcher's own page gets its own frame", () => {
-  const app = frame('http://127.0.0.1:5173/'), launcher = frame('file:///opt/Paperboat/resources/app/dist/index.html');
+  const app = frame('http://127.0.0.1:5173/'),
+    launcher = frame('file:///opt/Paperboat/resources/app/dist/index.html');
   assert.equal(displayMediaGrant(app), app);
   assert.equal(displayMediaGrant(launcher), launcher);
   const local = frame('http://localhost:8080/flow');

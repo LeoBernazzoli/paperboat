@@ -12,7 +12,13 @@ const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
 const home = tempHome('pb-settings-');
 const file = join(home, 'settings.json');
-const env = {...process.env, PAPERBOAT_BIN: bin, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PAPERBOAT_BACKENDS: 'native'};
+const env = {
+  ...process.env,
+  PAPERBOAT_BIN: bin,
+  PAPERBOAT_HOME: home,
+  PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+  PAPERBOAT_BACKENDS: 'native',
+};
 const args = [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])];
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -28,7 +34,10 @@ test.afterAll(async () => {
   // ended outright, as update.spec does, and first: until it is gone it can start paperboatd again (its pages ask)
   app?.process().kill();
   await closeLauncher(app);
-  for (const argv of [['session', 'stop', '--all'], ['daemon', 'stop']])
+  for (const argv of [
+    ['session', 'stop', '--all'],
+    ['daemon', 'stop'],
+  ])
     try {
       execFileSync(bin, argv, {env, timeout: 15_000});
     } catch {}
@@ -46,7 +55,8 @@ test('an old localStorage theme moves into settings.json once', async () => {
 test('Settings › General is the kit pane: theme, size, other apps; a change lands in settings.json', async () => {
   await page.keyboard.press('Control+Comma');
   const settings = page.getByRole('dialog', {name: 'Settings'});
-  for (const label of ['Interface scale', "Open other apps' files", 'Keep the previous app running']) await expect(settings).toContainText(label);
+  for (const label of ['Interface scale', "Open other apps' files", 'Keep the previous app running'])
+    await expect(settings).toContainText(label);
   await settings.getByRole('radio', {name: 'New window'}).click();
   await expect.poll(() => read().open).toBe('window');
   await page.keyboard.press('Escape');
@@ -66,11 +76,11 @@ test('a write that gets no answer in 10 s (its lock held) is killed: the page sh
   await new Promise(r => setTimeout(r, 300));
   await page.keyboard.press('Control+Comma');
   const settings = page.getByRole('dialog', {name: 'Settings'});
-  await settings.getByRole('radio', {name: 'Morph in this window'}).click();   // the file says window
+  await settings.getByRole('radio', {name: 'Morph in this window'}).click(); // the file says window
   await expect(settings.getByRole('radio', {name: 'Morph in this window'})).toBeChecked();
   // past 10 s and the kit's 15 s: failed, back to what the file holds
   await expect(settings.getByRole('radio', {name: 'New window'})).toBeChecked({timeout: 20_000});
-  await new Promise(r => holder.on('exit', r));   // the lock let go: the killed write never comes after
+  await new Promise(r => holder.on('exit', r)); // the lock let go: the killed write never comes after
   await new Promise(r => setTimeout(r, 1500));
   expect(read().open).toBe('window');
   await page.keyboard.press('Escape');

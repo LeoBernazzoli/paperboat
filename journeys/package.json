@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "description": "User journeys against the release builds (README.md)",
-  "scripts": {"test": "playwright test"},
-  "devDependencies": {"@playwright/test": "1.65.1"}
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
 }

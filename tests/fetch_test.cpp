@@ -18,7 +18,10 @@ namespace {
 struct Repo {
   fs::path root = fs::temp_directory_path() / ("pb-fetch-test-" + std::to_string(std::random_device{}()));
   fs::path dir = root / "repo";
-  Repo() { fs::create_directories(dir); git({"init", "-q", "-b", "main"}); }
+  Repo() {
+    fs::create_directories(dir);
+    git({"init", "-q", "-b", "main"});
+  }
   ~Repo() {
     std::error_code ec;
     fs::remove_all(root, ec);

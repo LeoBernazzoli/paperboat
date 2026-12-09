@@ -8,14 +8,20 @@ const help = [{id: 'app.install', name: 'app install', args: '<app>', desc: '', 
 const apps = [{name: 'malachite', label: 'Malachite', description: '', installed: null, sessions: 0, runtimes: [], repo: ''}];
 
 test('refresh fills the lists; a failing one keeps its error', async () => {
-  const t = fakeTransport({help, 'app list': apps, 'session list': () => { throw new CliError('boom', 1); }});
+  const t = fakeTransport({
+    help,
+    'app list': apps,
+    'session list': () => {
+      throw new CliError('boom', 1);
+    },
+  });
   const c = createClient(t);
   await c.refresh();
   const s = c.getState();
   assert.equal(s.commands[0].id, 'app.install');
   assert.equal(s.apps[0].name, 'malachite');
   assert.equal(s.errors.sessions, 'boom');
-  assert.equal(s.runtimes, null);  // not asked: it would start paperboatd
+  assert.equal(s.runtimes, null); // not asked: it would start paperboatd
   assert.ok(!t.calls.includes('runtime list'));
 });
 
@@ -46,7 +52,14 @@ test('run: the CLI words, progress lines, the result, then a refresh', async () 
 });
 
 test('a failed run resolves with the reason and the app to install', async () => {
-  const t = fakeTransport({help, 'app list': apps, 'session list': [], run: () => { throw new CliError("no command 'run'", 2, {app: 'simplicial'}); }});
+  const t = fakeTransport({
+    help,
+    'app list': apps,
+    'session list': [],
+    run: () => {
+      throw new CliError("no command 'run'", 2, {app: 'simplicial'});
+    },
+  });
   const c = createClient(t);
   const job = await c.run('run pendulum');
   assert.equal(job.state, 'failed');
@@ -66,7 +79,12 @@ test('watch: events are kept and instances refresh', async () => {
 });
 
 test('run as text: the CLI words without --json', async () => {
-  const t = fakeTransport({help, 'app list': apps, 'session list': [], about: (_a: string[], _l: unknown, json?: boolean) => (json ? {} : 'paperboat 0.2.0\n')});
+  const t = fakeTransport({
+    help,
+    'app list': apps,
+    'session list': [],
+    about: (_a: string[], _l: unknown, json?: boolean) => (json ? {} : 'paperboat 0.2.0\n'),
+  });
   const c = createClient(t);
   assert.equal((await c.run('about', {text: true})).result, 'paperboat 0.2.0\n');
 });
@@ -88,7 +106,7 @@ test('jobs are capped: the oldest finished go, a running one stays', async () =>
   for (let i = 0; i < MAX_JOBS + 10; i++) await c.run('about');
   const jobs = c.getState().jobs;
   assert.equal(jobs.length, MAX_JOBS);
-  assert.equal(jobs[0].line, 'slow');  // still running: kept
+  assert.equal(jobs[0].line, 'slow'); // still running: kept
   release();
   assert.equal((await slow).state, 'done');
 });
@@ -99,7 +117,8 @@ test('watch: a stream that ends is followed again, later each time it ends with 
   const c = createClient(f);
   const stop = c.watch();
   const settle = () => new Promise(r => setImmediate(r));
-  const followedAfter = async (ms: number) => {  // ends the stream; is it followed again ms later, not before?
+  const followedAfter = async (ms: number) => {
+    // ends the stream; is it followed again ms later, not before?
     const before = f.streams();
     f.endStreams();
     await settle();
@@ -109,9 +128,9 @@ test('watch: a stream that ends is followed again, later each time it ends with 
     return !early && f.streams() === before;
   };
   assert.ok(await followedAfter(WATCH_RETRY_MS));
-  assert.ok(await followedAfter(2 * WATCH_RETRY_MS));  // nothing came: twice as long
+  assert.ok(await followedAfter(2 * WATCH_RETRY_MS)); // nothing came: twice as long
   assert.ok(await followedAfter(4 * WATCH_RETRY_MS));
-  f.emit({event: 'lease.acquired', lease: 'l1'});        // it works again
+  f.emit({event: 'lease.acquired', lease: 'l1'}); // it works again
   assert.equal(c.getState().events.length, 1);
   assert.ok(await followedAfter(WATCH_RETRY_MS));
   stop();

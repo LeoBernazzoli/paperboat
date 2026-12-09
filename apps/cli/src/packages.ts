@@ -2,7 +2,14 @@
 // action. It reads the same client state (`package status`) and the indexes (`package search`); what it does is a CLI
 // line run as a job, so a refusal comes back in the CLI's words and shows on the line above the keys.
 
-import {fits, refusalReason, type IndexPackage, type PackageAddonStatus, type PackageStatus, type PackageStatusItem} from '@paperboat/client';
+import {
+  fits,
+  refusalReason,
+  type IndexPackage,
+  type PackageAddonStatus,
+  type PackageStatus,
+  type PackageStatusItem,
+} from '@paperboat/client';
 import {fit, seg, table, width, type Line} from './grid.ts';
 import {C} from './theme.ts';
 
@@ -26,8 +33,17 @@ export interface PackagesView {
   doctor: {problems: {what: string; fix: string}[]; fixed: string[]} | null;
 }
 
-export const openView = (): PackagesView =>
-  ({tab: 'installed', pick: 0, query: '', searching: false, refusal: null, details: false, working: null, index: [], doctor: null});
+export const openView = (): PackagesView => ({
+  tab: 'installed',
+  pick: 0,
+  query: '',
+  searching: false,
+  refusal: null,
+  details: false,
+  working: null,
+  index: [],
+  doctor: null,
+});
 
 /** A row of the list: an installed package, or one of the indexes. */
 export interface Row {
@@ -48,8 +64,15 @@ const fromIndex = (p: PackageStatusItem) => (p.source.startsWith('index:') ? p.s
 export function installedRows(s: PackageStatus | null, index: IndexPackage[]): Row[] {
   const rows = (s?.packages ?? []).map((p): Row => {
     const top = index.find(e => e.name === p.name && e.index === fromIndex(p) && !e.shadowed);
-    return {name: p.name, version: p.version, description: p.description ?? '', status: p, entry: top,
-      update: top && newer(top.version, p.version) ? top.version : undefined, with: p.pinned_by?.label};
+    return {
+      name: p.name,
+      version: p.version,
+      description: p.description ?? '',
+      status: p,
+      entry: top,
+      update: top && newer(top.version, p.version) ? top.version : undefined,
+      with: p.pinned_by?.label,
+    };
   });
   // installed by you, then comes with your apps
   return [...rows.filter(r => !r.with), ...rows.filter(r => r.with)];
@@ -59,9 +82,19 @@ export function availableRows(index: IndexPackage[], query: string): Row[] {
   const q = query.trim().toLowerCase();
   const all = index.filter(e => !e.shadowed).map((e): Row => ({name: e.name, version: e.version, description: e.description, entry: e}));
   if (!q) return all;
-  const rank = (r: Row) => r.name.toLowerCase().includes(q) ? 0 : r.description.toLowerCase().includes(q) ? 1
-    : (r.entry?.addons ?? []).some(a => a.name.toLowerCase().includes(q) || a.provides.some(p => p.toLowerCase().includes(q))) ? 2 : -1;
-  return all.map((r, i) => ({r, i, k: rank(r)})).filter(x => x.k >= 0).sort((a, b) => a.k - b.k || a.i - b.i).map(x => x.r);
+  const rank = (r: Row) =>
+    r.name.toLowerCase().includes(q)
+      ? 0
+      : r.description.toLowerCase().includes(q)
+        ? 1
+        : (r.entry?.addons ?? []).some(a => a.name.toLowerCase().includes(q) || a.provides.some(p => p.toLowerCase().includes(q)))
+          ? 2
+          : -1;
+  return all
+    .map((r, i) => ({r, i, k: rank(r)}))
+    .filter(x => x.k >= 0)
+    .sort((a, b) => a.k - b.k || a.i - b.i)
+    .map(x => x.r);
 }
 
 /** The rows the tab lists. */
@@ -84,9 +117,13 @@ const goesTo = (a: PackageAddonStatus) => (a.goes_to ? `${kindWords(a.kind)} · 
 /** The keys line: what the chosen row takes on this tab. */
 export function keysOf(v: PackagesView, r: Row | undefined, installed: boolean): string {
   if (v.searching) return 'type to search  Enter done  Esc clear';
-  const pkg = !r ? '' : !installed ? 'i install  o install and open example  '
-    : r.with ? 'u, r: not for a package that comes with an app  '
-    : `${r.update ? 'u update  ' : ''}r remove  o open example  c copy example  `;
+  const pkg = !r
+    ? ''
+    : !installed
+      ? 'i install  o install and open example  '
+      : r.with
+        ? 'u, r: not for a package that comes with an app  '
+        : `${r.update ? 'u update  ' : ''}r remove  o open example  c copy example  `;
   const tab = v.tab === 'developer' ? 'f repair  ' : '';
   return `↑↓ choose  Tab next tab  / search  ${pkg}${tab}${v.refusal ? 'd details  ' : ''}? keys  Esc back to the prompt`;
 }
@@ -95,13 +132,29 @@ function listLines(v: PackagesView, s: PackageStatus | null, rows: Row[], pick: 
   const nameW = Math.max(8, ...rows.map(r => r.name.length));
   const row = (r: Row, i: number): Line => {
     const bg = i === pick ? C.selbg : undefined;
-    const end = v.tab === 'available' ? (installedRows(s, []).some(x => x.name === r.name) ? 'installed' : '')
-      : r.with ? `with ${r.with}` : r.update ? `→ ${r.update}` : (() => {
-        const n = (s?.waiting ?? []).filter(a => a.owner === r.name || a.owners?.includes(r.name)).length;
-        return n ? `${n} waiting` : '';
-      })();
-    return fit([{text: v.tab === 'installed' ? '  ' : ' ', bg}, {text: r.name.padEnd(nameW + 2), color: C.fg, bold: i === pick, bg}, {text: r.version.padEnd(8), color: C.mu, bg},
-      {text: end, color: r.update && !r.with ? C.p : C.mu, bg}], w, bg);
+    const end =
+      v.tab === 'available'
+        ? installedRows(s, []).some(x => x.name === r.name)
+          ? 'installed'
+          : ''
+        : r.with
+          ? `with ${r.with}`
+          : r.update
+            ? `→ ${r.update}`
+            : (() => {
+                const n = (s?.waiting ?? []).filter(a => a.owner === r.name || a.owners?.includes(r.name)).length;
+                return n ? `${n} waiting` : '';
+              })();
+    return fit(
+      [
+        {text: v.tab === 'installed' ? '  ' : ' ', bg},
+        {text: r.name.padEnd(nameW + 2), color: C.fg, bold: i === pick, bg},
+        {text: r.version.padEnd(8), color: C.mu, bg},
+        {text: end, color: r.update && !r.with ? C.p : C.mu, bg},
+      ],
+      w,
+      bg,
+    );
   };
   const out: Line[] = [];
   if (v.tab === 'available') out.push([seg(' / ', C.mu), seg(v.query, C.fg, true), ...(v.searching ? [{text: ' ', bg: C.fg}] : [])], []);
@@ -112,24 +165,49 @@ function listLines(v: PackagesView, s: PackageStatus | null, rows: Row[], pick: 
       if (g !== group) out.push(...(group ? [[]] : []), [seg(` ${g}`, C.mu)]), (group = g);
       out.push(row(r, i));
     });
-  } else rows.forEach((r, i) => out.push(row(r, i)));
+  } else
+    rows.forEach((r, i) => {
+      out.push(row(r, i));
+    });
   if (!rows.length && v.tab !== 'waiting' && v.tab !== 'developer')
-    out.push([seg(' ' + (v.tab === 'installed' ? 'No packages yet: Available lists what the indexes have.' : v.tab === 'updates' ? 'Everything is the newest its index has.'
-      : v.query ? `No package has "${v.query}".` : 'The indexes have no packages.'), C.mu)]);
+    out.push([
+      seg(
+        ' ' +
+          (v.tab === 'installed'
+            ? 'No packages yet: Available lists what the indexes have.'
+            : v.tab === 'updates'
+              ? 'Everything is the newest its index has.'
+              : v.query
+                ? `No package has "${v.query}".`
+                : 'The indexes have no packages.'),
+        C.mu,
+      ),
+    ]);
   return out;
 }
 
 function detailLines(v: PackagesView, s: PackageStatus | null, r: Row | undefined): Line[] {
   if (v.tab === 'waiting') {
     const w = s?.waiting ?? [];
-    return w.length ? [[seg('Waiting', C.fg, true)], ...w.map(a => [seg(`${a.name}  `, C.fg), seg(`${kindWords(a.kind)} · from ${a.owner || 'loose'}: waits for an app or runtime that takes ${a.kind}`, C.mu)])]
+    return w.length
+      ? [
+          [seg('Waiting', C.fg, true)],
+          ...w.map(a => [
+            seg(`${a.name}  `, C.fg),
+            seg(`${kindWords(a.kind)} · from ${a.owner || 'loose'}: waits for an app or runtime that takes ${a.kind}`, C.mu),
+          ]),
+        ]
       : [[seg('Nothing is waiting: every add-on went where its kind goes.', C.mu)]];
   }
   if (v.tab === 'developer') {
     const d = v.doctor;
     return [
       [seg('Doctor', C.fg, true), seg('  paperboat package doctor', C.mu)],
-      ...(!d ? [[seg('checking…', C.mu)]] : d.problems.length ? d.problems.map(p => [seg('✗ ', C.bad), seg(p.what), seg(p.fix ? `  ${p.fix}` : '', C.mu)]) : [[seg('✓ ', C.fg), seg('everything recorded is where it should be', C.mu)]]),
+      ...(!d
+        ? [[seg('checking…', C.mu)]]
+        : d.problems.length
+          ? d.problems.map(p => [seg('✗ ', C.bad), seg(p.what), seg(p.fix ? `  ${p.fix}` : '', C.mu)])
+          : [[seg('✓ ', C.fg), seg('everything recorded is where it should be', C.mu)]]),
       ...(d?.fixed.length ? d.fixed.map(f => [seg('✓ ', C.fg), seg(f, C.mu)]) : []),
       [],
       [seg('Kinds', C.fg, true)],
@@ -137,9 +215,14 @@ function detailLines(v: PackagesView, s: PackageStatus | null, r: Row | undefine
     ];
   }
   if (!r) return [];
-  const p = r.status, e = r.entry;
-  const facts = [r.with ? `comes with ${r.with}` : '', p?.license ?? e?.license ?? '', [p?.publisher ?? e?.publisher, e?.signed ? 'signed' : ''].filter(Boolean).join(', '),
-    r.update && !r.with ? `→ ${r.update}` : ''].filter(Boolean);
+  const p = r.status,
+    e = r.entry;
+  const facts = [
+    r.with ? `comes with ${r.with}` : '',
+    p?.license ?? e?.license ?? '',
+    [p?.publisher ?? e?.publisher, e?.signed ? 'signed' : ''].filter(Boolean).join(', '),
+    r.update && !r.with ? `→ ${r.update}` : '',
+  ].filter(Boolean);
   const addons = p ? p.addons.map(a => [goesTo(a), a.name, a.version]) : (e?.addons ?? []).map(a => [kindWords(a.kind), a.name, '']);
   const examples = addons.filter((_, i) => (p ? p.addons[i].kind : e?.addons?.[i].kind) === 'example');
   const out: Line[] = [
@@ -147,14 +230,35 @@ function detailLines(v: PackagesView, s: PackageStatus | null, r: Row | undefine
     [seg(r.description, C.mu)],
     [],
   ];
-  if (r.with) out.push([seg(`${r.with} brings it and keeps it at the version it needs.`)], [seg(`It updates when ${r.with} updates and goes when ${r.with} goes,`, C.mu)],
-    [seg("so it can't be removed or updated on its own.", C.mu)], []);
+  if (r.with)
+    out.push(
+      [seg(`${r.with} brings it and keeps it at the version it needs.`)],
+      [seg(`It updates when ${r.with} updates and goes when ${r.with} goes,`, C.mu)],
+      [seg("so it can't be removed or updated on its own.", C.mu)],
+      [],
+    );
   // each column as wide as its widest cell, up to its cap, two spaces between (pb#325)
-  out.push([seg(p ? 'Add-ons' : 'It adds', C.fg, true)], ...table(addons.map(([g, n, ver]) => [[seg(g, C.mu)], [seg(n, C.fg)], [seg(ver, C.mu)]]), [40, 28, 16]), []);
-  if (examples.length) out.push([seg('Examples', C.fg, true), seg(p ? '  open read-only' : '  not installed yet: o installs and opens', C.mu)], ...examples.map(([, n]) => [seg(n, C.fg)]), []);
+  out.push(
+    [seg(p ? 'Add-ons' : 'It adds', C.fg, true)],
+    ...table(
+      addons.map(([g, n, ver]) => [[seg(g, C.mu)], [seg(n, C.fg)], [seg(ver, C.mu)]]),
+      [40, 28, 16],
+    ),
+    [],
+  );
+  if (examples.length)
+    out.push(
+      [seg('Examples', C.fg, true), seg(p ? '  open read-only' : '  not installed yet: o installs and opens', C.mu)],
+      ...examples.map(([, n]) => [seg(n, C.fg)]),
+      [],
+    );
   const deps = Object.entries(p?.dependencies ?? e?.dependencies ?? {});
   const have = (n: string) => s?.packages.find(x => x.name === n)?.version;
-  if (deps.length) out.push([seg('Needs  ', C.mu), seg(deps.map(([n, range]) => `${n} ${range}${have(n) ? ` ✓ ${have(n)}` : ' (not installed)'}`).join(', '))]);
+  if (deps.length)
+    out.push([
+      seg('Needs  ', C.mu),
+      seg(deps.map(([n, range]) => `${n} ${range}${have(n) ? ` ✓ ${have(n)}` : ' (not installed)'}`).join(', ')),
+    ]);
   if (p?.pinned_by) out.push([seg('Pinned by  ', C.mu), seg(`${p.pinned_by.label} ${p.pinned_by.version} · ${r.name} = ${r.version}`)]);
   if (p?.used_by?.length) out.push([seg('Used by    ', C.mu), seg(p.used_by.map(u => u.label).join(', '))]);
   return out;
@@ -188,30 +292,53 @@ export function packagesLines(v: PackagesView, s: PackageStatus | null, w: numbe
   const rows = rowsOf(v, s);
   const pick = Math.min(v.pick, rows.length - 1);
   const r = rows[pick];
-  const count = (t: PackagesTab) => t === 'installed' ? installed.length : t === 'updates' ? installed.filter(x => x.update && !x.with).length
-    : t === 'waiting' ? (s?.waiting.length ?? 0) : 0;
+  const count = (t: PackagesTab) =>
+    t === 'installed'
+      ? installed.length
+      : t === 'updates'
+        ? installed.filter(x => x.update && !x.with).length
+        : t === 'waiting'
+          ? (s?.waiting.length ?? 0)
+          : 0;
   const tabs: Line = TABS.flatMap(t => {
-    const n = count(t), label = t[0].toUpperCase() + t.slice(1);
+    const n = count(t),
+      label = t[0].toUpperCase() + t.slice(1);
     return [seg(t === TABS[0] ? '  ' : '   '), seg(label, t === v.tab ? C.fg : C.mu, t === v.tab), ...(n ? [seg(` ${n}`, C.mu)] : [])];
   });
-  const inner = w - 2, left = Math.min(40, Math.floor(inner * 0.36)), right = inner - left - 1;
+  const inner = w - 2,
+    left = Math.min(40, Math.floor(inner * 0.36)),
+    right = inner - left - 1;
   const foot: Line[] = [];
   if (v.working) foot.push([seg(` ${frame} `, C.p), seg(v.working, C.mu)]);
-  if (v.refusal) {  // the resolver's words, cut to leave room for "d details"; d: all that the command said
+  if (v.refusal) {
+    // the resolver's words, cut to leave room for "d details"; d: all that the command said
     const short = `${refusalReason(v.refusal) || v.refusal.split('\n')[0]} · nothing was changed`;
-    if (v.details) foot.push(...wrap(v.refusal, inner - 3, Math.max(1, Math.floor(h / 3))).map((t, i): Line => [seg(i ? '   ' : ' ✗ ', C.bad), seg(t, C.bad)]));
+    if (v.details)
+      foot.push(
+        ...wrap(v.refusal, inner - 3, Math.max(1, Math.floor(h / 3))).map((t, i): Line => [seg(i ? '   ' : ' ✗ ', C.bad), seg(t, C.bad)]),
+      );
     else foot.push([seg(' ✗ ', C.bad), ...fit([seg(short, C.bad)], inner - 3 - 11), seg('  d details', C.mu)]);
   }
   foot.push([seg(' ' + keysOf(v, r, Boolean(r && installed.some(x => x.name === r.name))), C.mu)]);
   const bodyH = Math.max(4, h - 5 - foot.length);
   const l = listLines(v, s, rows, pick, left - 1);
-  const d = v.help ? [[seg('Keys', C.fg, true), seg('  ? to close', C.mu)], [], ...PACKAGES_KEYS.map(([k, x]): Line => [seg(k.padEnd(16), C.fg, true), seg(x, C.mu)])]
+  const d = v.help
+    ? [
+        [seg('Keys', C.fg, true), seg('  ? to close', C.mu)],
+        [],
+        ...PACKAGES_KEYS.map(([k, x]): Line => [seg(k.padEnd(16), C.fg, true), seg(x, C.mu)]),
+      ]
     : detailLines(v, s, r);
   // the chosen row in sight
   const at = l.findIndex(x => x.some(sg => sg.bg === C.selbg));
   const from = at >= bodyH ? at - bodyH + 1 : 0;
   const body: Line[] = Array.from({length: bodyH}, (_, i) => [
-    seg('│', C.ln), ...fit(l[from + i] ?? [], left), seg('│', C.ln), seg(' '), ...fit(d[i] ?? [], right - 1), seg('│', C.ln),
+    seg('│', C.ln),
+    ...fit(l[from + i] ?? [], left),
+    seg('│', C.ln),
+    seg(' '),
+    ...fit(d[i] ?? [], right - 1),
+    seg('│', C.ln),
   ]);
   const title = ' Packages ';
   return [
@@ -226,8 +353,15 @@ export function packagesLines(v: PackagesView, s: PackageStatus | null, w: numbe
 }
 
 export const PACKAGES_KEYS: [string, string][] = [
-  ['↑ ↓', 'choose'], ['Tab  Shift+Tab', 'the next tab, the one before'], ['/', 'search the indexes (Available)'],
-  ['i', 'install the chosen package'], ['u', 'update it (not one that comes with an app)'], ['r', 'remove it (not one that comes with an app)'],
-  ['o', 'open its first example; not installed: install it and open'], ['c', 'copy its first example to this folder'],
-  ['f', 'repair (Developer: package doctor --fix)'], ['d', 'the last refusal in full'], ['Esc', 'back to the prompt'],
+  ['↑ ↓', 'choose'],
+  ['Tab  Shift+Tab', 'the next tab, the one before'],
+  ['/', 'search the indexes (Available)'],
+  ['i', 'install the chosen package'],
+  ['u', 'update it (not one that comes with an app)'],
+  ['r', 'remove it (not one that comes with an app)'],
+  ['o', 'open its first example; not installed: install it and open'],
+  ['c', 'copy its first example to this folder'],
+  ['f', 'repair (Developer: package doctor --fix)'],
+  ['d', 'the last refusal in full'],
+  ['Esc', 'back to the prompt'],
 ];

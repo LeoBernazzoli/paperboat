@@ -27,7 +27,8 @@ function readNumbers(s: string, i: number): {v: Version; end: number} | null {
       if (s[i] !== '.') return null;
       i++;
     }
-    let n = 0, x = 0;
+    let n = 0,
+      x = 0;
     while (digit(s[i + n])) {
       if (++n > 9) return null;
       x = x * 10 + (s.charCodeAt(i + n - 1) - 48);
@@ -112,7 +113,17 @@ export function fits(version: string | undefined, range: string | undefined): bo
   if (!parts) return false;
   return parts.every(({op, v}) => {
     const c = cmp(have, v);
-    return op === '*' ? true : op === '^' ? have[0] === v[0] && c >= 0 : op === '>=' ? c >= 0 : op === '<=' ? c <= 0 : op === '<' ? c < 0 : c === 0;
+    return op === '*'
+      ? true
+      : op === '^'
+        ? have[0] === v[0] && c >= 0
+        : op === '>='
+          ? c >= 0
+          : op === '<='
+            ? c <= 0
+            : op === '<'
+              ? c < 0
+              : c === 0;
   });
 }
 

@@ -4,14 +4,17 @@ import type {Command, CommandMenu} from '@paperboatlab/ui';
 import {screenshotCommands} from '@paperboatlab/ui/annotate';
 import {F1_DOES} from './docs.ts';
 
-export const MENUS: CommandMenu[] = [{id: 'launcher', label: 'Launcher'}, {id: 'pages', label: 'Pages'}];
+export const MENUS: CommandMenu[] = [
+  {id: 'launcher', label: 'Launcher'},
+  {id: 'pages', label: 'Pages'},
+];
 
 /** The keys, with the rail's pages as they are (`keys`: Alt+1…). */
 export const KEYS = (pages: {label: string; keys?: string}[]): Command[] => [
   {id: 'search', label: 'Commands', menu: 'launcher', group: 'k', shortcut: 'Ctrl K', run: () => {}},
   {id: 'settings', label: 'Settings', menu: 'launcher', group: 'k', shortcut: 'Ctrl ,', run: () => {}},
   {id: 'help', label: 'Documentation', menu: 'launcher', group: 'k', shortcut: 'F1', keyDoes: F1_DOES, run: () => {}},
-  ...screenshotCommands({menu: 'launcher', group: 's', onAnnotate: () => {}, onCopy: () => {}, onRetake: () => {}}),  // the kit's: App.tsx runs them
+  ...screenshotCommands({menu: 'launcher', group: 's', onAnnotate: () => {}, onCopy: () => {}, onRetake: () => {}}), // the kit's: App.tsx runs them
   ...pages.map(p => ({id: `go:${p.label}`, label: p.label, menu: 'pages', group: 'p', shortcut: p.keys?.replace('+', ' '), run: () => {}})),
 ];
 

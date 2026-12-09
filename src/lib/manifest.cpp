@@ -204,8 +204,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
       if (!kit) fail(source, key, "a table: { version, sources, needs }");
       for (const auto& [f, _] : *kit)
         if (f.str() != "version" && f.str() != "sources" && f.str() != "needs") fail(source, key + "." + std::string(f.str()), "unknown key (version, sources, needs)");
-      Manifest::Toolkit tk{.version = str(*kit, "version", source, true), .sources = str(*kit, "sources", source, true),
-                           .needs = strings(kit->get("needs"), source, key + ".needs")};
+      Manifest::Toolkit tk{.version = str(*kit, "version", source, true), .sources = str(*kit, "sources", source, true), .needs = strings(kit->get("needs"), source, key + ".needs")};
       if (!std::regex_match(tk.sources, hash_re)) fail(source, key + ".sources", "the sha256 of its sources: 64 lowercase hex");
       m.toolkits.emplace(std::string(k.str()), std::move(tk));
     }
@@ -231,8 +230,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
         pk.make = strings(&v, source, at);
         for (const auto& e : pk.make)
           if (e.size() < 2 || e[0] != '.') fail(source, at, "file name endings: \".jl\"");
-      }
-      else if (key == "writes_project") {
+      } else if (key == "writes_project") {
         if (!v.is_boolean()) fail(source, at, "true or false");
         pk.writes_project = v.value_or(false);
       } else if (key == "shelf") {
@@ -279,20 +277,19 @@ nlohmann::json to_json(const Manifest& m) {
           {"image", {{"ref", m.image_ref}, {"digest", m.image_digest}, {"arch", m.arch}, {"run", m.image()}, {"signer", m.image_signer}}},
           {"pinned", m.pinned()},
           {"native", {{"requires", m.native_requires}, {"modes", [&] {
-                        std::vector<std::string> modes;
-                        for (const auto& [k, v] : m.native_entry) modes.push_back(k);
-                        return modes;
-                      }()}}},
+                                                          std::vector<std::string> modes;
+                                                          for (const auto& [k, v] : m.native_entry) modes.push_back(k);
+                                                          return modes;
+                                                        }()}}},
           {"limits", {{"memory", m.limits.memory}, {"cpus", m.limits.cpus}, {"pids", m.limits.pids}}},
           {"transports", m.transports},
           {"granularities", m.granularities},
           // what a client shows of [packages] (the scripts are the CLI's)
-          {"packages", m.packages ? nlohmann::json{{"registry", m.packages->registry}, {"source", m.packages->source},
-                                                   {"search", !m.packages->search.empty()}, {"note", m.packages->note}, {"shelf", [&] {
-                                                     nlohmann::json shelf = nlohmann::json::array();
-                                                     for (const auto& [n, note] : m.packages->shelf) shelf.push_back({{"name", n}, {"note", note}});
-                                                     return shelf;
-                                                   }()}}
+          {"packages", m.packages ? nlohmann::json{{"registry", m.packages->registry}, {"source", m.packages->source}, {"search", !m.packages->search.empty()}, {"note", m.packages->note}, {"shelf", [&] {
+                                                                                                                                                                                               nlohmann::json shelf = nlohmann::json::array();
+                                                                                                                                                                                               for (const auto& [n, note] : m.packages->shelf) shelf.push_back({{"name", n}, {"note", note}});
+                                                                                                                                                                                               return shelf;
+                                                                                                                                                                                             }()}}
                                   : nullptr},
           {"source", m.source.string()}};
 }
@@ -326,8 +323,8 @@ std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packag
     // a URL at a commit (a package's git source, pb#260): add_url_rev, where the runtime has it
     if (url && !version.empty() && !has("add_url_rev")) throw std::runtime_error("this runtime doesn't install a repository at a commit (no [packages] add_url_rev)");
     if (url && !path) check_script_url(name, version);
-    const std::string part = path                ? "add_path"
-                             : url               ? (version.empty() ? "add_url" : "add_url_rev")
+    const std::string part = path                                       ? "add_path"
+                             : url                                      ? (version.empty() ? "add_url" : "add_url_rev")
                              : version.empty() || !has(op + "_version") ? op
                                                                         : op + "_version";
     script += expand({part_of(part)}, {{"name", name}, {"version", version}})[0];
@@ -345,7 +342,7 @@ std::optional<std::pair<std::vector<std::string>, nlohmann::json>> check_command
   std::string script = pk.scripts.at("user_start") + pk.scripts.at("user_check");
   for (const auto& a : adds) {
     if (a.url) check_script_url(a.name, a.version);
-    const std::string* part = a.url ? part_of(a.version.empty() ? "add_url" : "add_url_rev")
+    const std::string* part = a.url                                          ? part_of(a.version.empty() ? "add_url" : "add_url_rev")
                               : !a.version.empty() && part_of("add_version") ? part_of("add_version")
                                                                              : part_of("add");
     if (!part) part = part_of("add");
@@ -364,7 +361,8 @@ int compare_versions(std::string_view a, std::string_view b) {
   // the same numbers: what follows the - (semver's prerelease) orders them; none comes after any
   const auto pre = [](std::string_view v) { const auto at = v.find('-'); return at == v.npos ? std::string_view{} : v.substr(at + 1); };
   std::string_view p = pre(a), q = pre(b);
-  if (p.empty() || q.empty()) return p.empty() == q.empty() ? 0 : p.empty() ? 1 : -1;
+  if (p.empty() || q.empty()) return p.empty() == q.empty() ? 0 : p.empty() ? 1
+                                                                            : -1;
   // dot-separated: numbers numerically, before words; words as text; fewer parts first
   const auto num = [](std::string_view s) { return !s.empty() && std::ranges::all_of(s, [](char c) { return std::isdigit(static_cast<unsigned char>(c)); }); };
   while (!p.empty() || !q.empty()) {

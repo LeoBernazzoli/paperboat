@@ -104,7 +104,7 @@ ReadOnlyProject::ReadOnlyProject(const std::vector<fs::path>& readonly_in, const
   auto grant = [&](const fs::path& p) {
     const int fd = ::open(p.c_str(), O_PATH | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return;  // gone, or not ours to see: nothing to grant
-    struct stat st {};
+    struct stat st{};
     if (::fstat(fd, &st) == 0 && !S_ISLNK(st.st_mode)) {
       const PathBeneath rule{S_ISDIR(st.st_mode) ? handled : file_rights, fd};
       ::syscall(SYS_landlock_add_rule, ruleset_, kRulePathBeneath, &rule, 0);

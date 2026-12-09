@@ -152,7 +152,8 @@ TEST_CASE("a runtime is added by file alone", "[catalog]") {
   std::ofstream(dir / "tiny" / "runtime.toml") << kMinimal;
   std::ofstream(dir / "newer.runtime.toml") << std::string(kMinimal).replace(std::string(kMinimal).find("1.2.3"), 5, "1.10.0");
   std::ofstream(dir / "broken.runtime.toml") << "name = ";
-  std::ofstream(dir / "off.runtime.toml") << "enabled = false\n" << std::string(kMinimal).replace(std::string(kMinimal).find("tiny"), 4, "off");
+  std::ofstream(dir / "off.runtime.toml") << "enabled = false\n"
+                                          << std::string(kMinimal).replace(std::string(kMinimal).find("tiny"), 4, "off");
   Catalog c;
   c.add_dir(dir);
   REQUIRE(c.all().size() == 2);
@@ -215,8 +216,7 @@ TEST_CASE("build-module.sh: the web parts of the toolkits a module links, beside
   fs::permissions(bin / "cmake", fs::perms::owner_all, fs::perm_options::add);
   const auto build = [&](const std::string& kits) {
     return ProcessRunner::run_sync({"sh", (fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "wasm-build" / "lib" / "build-module.sh").string(), station.string(), out.string()}, {},
-                                   {{"PATH", bin.string() + ":/usr/bin:/bin"}, {"PAPERBOAT_SDK", sdk.string()}, {"WASI_SDK_PREFIX", (tmp / "wasi").string()},
-                                    {"STATION_TOOLKITS", kits}, {"TMPDIR", tmp.string()}});
+                                   {{"PATH", bin.string() + ":/usr/bin:/bin"}, {"PAPERBOAT_SDK", sdk.string()}, {"WASI_SDK_PREFIX", (tmp / "wasi").string()}, {"STATION_TOOLKITS", kits}, {"TMPDIR", tmp.string()}});
   };
   auto r = build("optimization;opencv");
   INFO(r.stderr_text);
@@ -443,7 +443,7 @@ TEST_CASE("omc: the user's libraries after the project's on its library path; na
   REQUIRE(m->packages->user());
   CHECK(m->packages->scripts.at("user_start") == m->packages->scripts.at("start"));  // HOME is the user volume there
   CHECK(std::ranges::find(m->env, std::pair<std::string, std::string>{"OPENMODELICALIBRARY",
-                                                                       "/work/deps/.openmodelica/libraries:/work/user/.openmodelica/libraries"}) != m->env.end());
+                                                                      "/work/deps/.openmodelica/libraries:/work/user/.openmodelica/libraries"}) != m->env.end());
   CHECK(std::ranges::find(m->native_host_env, "OPENMODELICALIBRARY") != m->native_host_env.end());
   // the last library removed: the list is empty, never a "*" (the glob that matched nothing)
   const fs::path home = fs::temp_directory_path() / ("pb-omc-list-" + std::to_string(::getpid()));
@@ -552,8 +552,7 @@ TEST_CASE("each shipped runtime's [packages] runs what the CLI ran before, byte 
     REQUIRE(m);
     REQUIRE(m->packages);
     for (const auto& [op, name, version, url] : std::vector<std::tuple<std::string, std::string, std::string, bool>>{
-             {"list", "", "", false}, {"add", "Pkg_1", "", false}, {"add", "Pkg_1", "1.2.3", false}, {"remove", "Pkg_1", "", false},
-             {"remove", "Pkg_1", "1.2.3", false}, {"add", "https://example.org/x/Tiny.jl.git", "", true}}) {
+             {"list", "", "", false}, {"add", "Pkg_1", "", false}, {"add", "Pkg_1", "1.2.3", false}, {"remove", "Pkg_1", "", false}, {"remove", "Pkg_1", "1.2.3", false}, {"add", "https://example.org/x/Tiny.jl.git", "", true}}) {
       if (url && std::string(lang) != "julia") continue;  // only Pkg adds from a URL
       INFO(lang << " " << op << " " << name << "@" << version);
       const auto [cmd, policy] = package_command(*m->packages, op, name, version, url);
@@ -571,8 +570,9 @@ TEST_CASE("each shipped runtime's [packages] runs what the CLI ran before, byte 
 // User scope (pb#257): user_start says a runtime has one, and how its scripts start there; user_add, user_remove and
 // user_list (and their _version, _url forms) replace the project's part where they are given.
 TEST_CASE("[packages] user_start: the user scope's scripts, the project's parts unless user_ ones replace them", "[manifest]") {
-  const std::string base = std::string(kMinimal) + "[packages]\nrun = ['sh', '-c', '{script}']\nwrites_project = true\nstart = 'P; '\n"
-                                                   "add = 'add {name}; '\nremove = 'rm {name}; '\nlist = 'ls'\n";
+  const std::string base = std::string(kMinimal) +
+                           "[packages]\nrun = ['sh', '-c', '{script}']\nwrites_project = true\nstart = 'P; '\n"
+                           "add = 'add {name}; '\nremove = 'rm {name}; '\nlist = 'ls'\n";
   const Manifest none = parse_manifest(base);
   CHECK_FALSE(none.packages->user());
   const Manifest m = parse_manifest(base + "user_start = 'U; '\nuser_list = 'ls-user'\n");
@@ -593,8 +593,9 @@ TEST_CASE("[packages] user_start: the user scope's scripts, the project's parts 
 // A made package (paperboat#259, P7.3): `make` names the file endings a runtime takes into its kind's add-ons, and
 // add_path installs one from a folder (a user-scope lease's read-only source, $PAPERBOAT_SOURCE), named {name} at {version}.
 TEST_CASE("[packages] make and add_path: the files a runtime takes, installed from a folder", "[manifest]") {
-  const std::string base = std::string(kMinimal) + "[packages]\nrun = ['sh', '-c', '{script}']\nstart = 'P; '\nuser_start = 'U; '\n"
-                                                   "add = 'add {name}; '\nremove = 'rm {name}; '\nlist = 'ls'\n";
+  const std::string base = std::string(kMinimal) +
+                           "[packages]\nrun = ['sh', '-c', '{script}']\nstart = 'P; '\nuser_start = 'U; '\n"
+                           "add = 'add {name}; '\nremove = 'rm {name}; '\nlist = 'ls'\n";
   CHECK(parse_manifest(base).packages->make.empty());
   const Manifest m = parse_manifest(base + "make = ['.x']\nadd_path = 'from {name} {version}; '\n");
   CHECK(m.packages->make == std::vector<std::string>{".x"});
@@ -616,8 +617,9 @@ TEST_CASE("[packages] make and add_path: the files a runtime takes, installed fr
 // The RFC's check (§7, the owner 2026-12-05): before anything goes into the user scope, the adds run on a scratch copy
 // (user_check switches to it), so a conflict changes nothing.
 TEST_CASE("[packages] user_check: the adds on a scratch copy first", "[manifest]") {
-  const std::string base = std::string(kMinimal) + "[packages]\nrun = ['sh', '-c', '{script}']\nstart = 'P; '\nuser_start = 'U; '\n"
-                                                   "add = 'add {name}; '\nadd_version = 'addv {name} {version}; '\nremove = 'rm {name}; '\nlist = 'ls'\n";
+  const std::string base = std::string(kMinimal) +
+                           "[packages]\nrun = ['sh', '-c', '{script}']\nstart = 'P; '\nuser_start = 'U; '\n"
+                           "add = 'add {name}; '\nadd_version = 'addv {name} {version}; '\nremove = 'rm {name}; '\nlist = 'ls'\n";
   const Manifest none = parse_manifest(base);
   CHECK_FALSE(check_command(*none.packages, {{"X", "", false}}));  // nothing to check with
   CHECK(package_command(*none.packages, "list", "", "", false).first.back() == "P; ls");

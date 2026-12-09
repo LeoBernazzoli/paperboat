@@ -47,8 +47,8 @@ std::map<std::string, std::string> parse_sums(std::string_view text);
 std::string expected_sha256(const Asset& a, const std::map<std::string, std::string>& sums);
 
 // FIPS 180-4 SHA-256, as lowercase hex (paperboat/sha256.hpp)
-using paperboat::sha256_hex;
 using paperboat::sha256_file;
+using paperboat::sha256_hex;
 
 // The command that installs `files` as root, asking for the password the system's way: pkexec (polkit's
 // dialog) for dnf and apt-get, the administrator authorization (osascript … with administrator privileges)
@@ -57,7 +57,10 @@ using paperboat::sha256_file;
 std::vector<std::string> install_argv(const System& sys, const std::vector<std::filesystem::path>& files, const std::vector<std::string>& sha256);
 
 // launcher_failed: macOS installed the pkg, but the Launcher's app from the dmg didn't replace the old one (kept)
-enum class Outcome { installed, cancelled, failed, launcher_failed };
+enum class Outcome { installed,
+                     cancelled,
+                     failed,
+                     launcher_failed };
 // pkexec exits 126 when the dialog is dismissed and 127 when the password is refused: nothing ran. osascript
 // says "User canceled. (-128)".
 Outcome outcome(const System& sys, int exit_code, std::string_view err);

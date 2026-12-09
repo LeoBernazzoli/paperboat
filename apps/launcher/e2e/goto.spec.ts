@@ -13,7 +13,13 @@ import {closeLauncher, tempHome} from './home.ts';
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
 const home = tempHome('pb-goto-');
-const env = {...process.env, PAPERBOAT_BIN: bin, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PAPERBOAT_BACKENDS: 'native'};
+const env = {
+  ...process.env,
+  PAPERBOAT_BIN: bin,
+  PAPERBOAT_HOME: home,
+  PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+  PAPERBOAT_BACKENDS: 'native',
+};
 const args = (...more: string[]) => [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), ...more];
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -21,7 +27,9 @@ let page: Page;
 
 // a second start, as `paperboat launcher` runs it: it hands its command line over and quits
 const again = (...more: string[]) =>
-  new Promise<number | null>(done => spawn(createRequire(import.meta.url)('electron') as string, args(...more), {env, stdio: 'ignore'}).on('exit', done));
+  new Promise<number | null>(done =>
+    spawn(createRequire(import.meta.url)('electron') as string, args(...more), {env, stdio: 'ignore'}).on('exit', done),
+  );
 const on = (label: string) => expect(page.getByRole('button', {name: label, exact: true})).toHaveAttribute('aria-current', 'page');
 
 test.beforeAll(async () => {
@@ -32,7 +40,10 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   // the Launcher first: until it is gone it can start paperboatd again (its pages ask), then what it started
   await closeLauncher(app);
-  for (const argv of [['session', 'stop', '--all'], ['daemon', 'stop']])
+  for (const argv of [
+    ['session', 'stop', '--all'],
+    ['daemon', 'stop'],
+  ])
     try {
       execFileSync(bin, argv, {env, timeout: 15_000});
     } catch {}
@@ -50,13 +61,15 @@ test('a second start takes the running Launcher to its page and runtime', async 
   expect(await again('--page', 'runtimes', '--runtime', 'julia')).toBe(0);
   await on('Runtimes');
   await expect(page.locator('.detail-name')).toContainText('julia');
-  expect(app.windows()).toHaveLength(1);  // the same window, focused
+  expect(app.windows()).toHaveLength(1); // the same window, focused
 });
 
 test('paperboat example open from a terminal: a window of the running Launcher, through its socket at its known path', async () => {
   // an app of the test's own (its server serves the folder), an example of it; a terminal's CLI has no
   // PAPERBOAT_LAUNCHER_SOCKET, and its Launcher can't start again (as on a runner): the socket is the only way in
-  const data = join(home, 'data'), checkout = join(home, 'demo-src'), ex = join(home, 'examples/demo/tank');
+  const data = join(home, 'data'),
+    checkout = join(home, 'demo-src'),
+    ex = join(home, 'examples/demo/tank');
   for (const d of [data, join(checkout, 'bin'), ex, join(home, 'stub')]) mkdirSync(d, {recursive: true});
   writeFileSync(join(data, 'apps.toml'), '[[apps]]\nname = "demo"\nlabel = "Demo"\nlaunch = "bin/serve"\nport = 47420\n');
   writeFileSync(join(checkout, 'bin/serve'), '#!/bin/sh\nexec python3 -m http.server "$3" --bind 127.0.0.1 --directory "$1"\n');
@@ -68,15 +81,20 @@ test('paperboat example open from a terminal: a window of the running Launcher, 
   await app.evaluate(({shell}) => {
     shell.openExternal = (async (u: string) => void ((globalThis as {browsed?: string}).browsed = u)) as typeof shell.openExternal;
   });
-  const cli = {...env, PAPERBOAT_DATA_DIR: data, PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'), PAPERBOAT_LAUNCHER: '/bin/false',
-    PATH: `${join(home, 'stub')}:${process.env.PATH}`};
+  const cli = {
+    ...env,
+    PAPERBOAT_DATA_DIR: data,
+    PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'),
+    PAPERBOAT_LAUNCHER: '/bin/false',
+    PATH: `${join(home, 'stub')}:${process.env.PATH}`,
+  };
   execFileSync(bin, ['app', 'install', 'demo', '--from', checkout], {env: cli});
   const opened = app.waitForEvent('window');
   execFileSync(bin, ['example', 'open', 'demo/tank'], {env: cli, timeout: 30_000});
   const w = await opened;
   await expect.poll(() => w.url()).toMatch(/^http:\/\/127\.0\.0\.1:47420\/\?example=demo\/tank&name=Tank/);
   await expect(w).toHaveTitle('tank example');
-  expect(app.windows()).toHaveLength(2);  // the Launcher's and the example's
+  expect(app.windows()).toHaveLength(2); // the Launcher's and the example's
   expect(await app.evaluate(() => (globalThis as {browsed?: string}).browsed)).toBeUndefined();
   expect(existsSync(join(home, 'browsed'))).toBe(false);
   await w.close();
@@ -87,10 +105,18 @@ test("an app's server, started by this Launcher, opens an example through its so
   // Launcher that can't start at all. The CLI the app's server runs has this Launcher's socket in its environment.
   const sock = await app.evaluate(() => process.env.PAPERBOAT_LAUNCHER_SOCKET);
   expect(sock).toBe(join(home, 'launcher', 'launcher.sock'));
-  const cli = {...env, PAPERBOAT_DATA_DIR: join(home, 'data'), PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'), PAPERBOAT_LAUNCHER: '/bin/false',
-    PAPERBOAT_LAUNCHER_SOCKET: sock!, PATH: `${join(home, 'stub')}:${process.env.PATH}`};
+  const cli = {
+    ...env,
+    PAPERBOAT_DATA_DIR: join(home, 'data'),
+    PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'),
+    PAPERBOAT_LAUNCHER: '/bin/false',
+    PAPERBOAT_LAUNCHER_SOCKET: sock!,
+    PATH: `${join(home, 'stub')}:${process.env.PATH}`,
+  };
   // the last window's session is stopped as it closed (detached): gone before the next opens (paperboat#99)
-  await expect.poll(() => JSON.parse(execFileSync(bin, ['session', 'list', '--json'], {env: cli, encoding: 'utf8'})).length, {timeout: 15_000}).toBe(0);
+  await expect
+    .poll(() => JSON.parse(execFileSync(bin, ['session', 'list', '--json'], {env: cli, encoding: 'utf8'})).length, {timeout: 15_000})
+    .toBe(0);
   const opened = app.waitForEvent('window');
   execFileSync(bin, ['example', 'open', 'demo/tank'], {env: cli, timeout: 30_000});
   const w = await opened;
@@ -104,14 +130,24 @@ test("an app's server, started by this Launcher, opens an example through its so
 
 test('a malformed request on the socket gets an error, never a throw in the main process (its modal dialog blocks it)', async () => {
   const sock = (await app.evaluate(() => process.env.PAPERBOAT_LAUNCHER_SOCKET))!;
-  const lines = ['null', '[]', '"open"', '{"op":"open","args":null}', '{"op":"open"}', '{"op":"open","args":{"url":"file:///etc/passwd"}}', 'not json'];
+  const lines = [
+    'null',
+    '[]',
+    '"open"',
+    '{"op":"open","args":null}',
+    '{"op":"open"}',
+    '{"op":"open","args":{"url":"file:///etc/passwd"}}',
+    'not json',
+  ];
   const replies = await new Promise<string[]>((done, fail) => {
     let got = '';
     const c = createConnection(sock, () => c.write(lines.join('\n') + '\n'));
-    c.setEncoding('utf8').on('data', (d: string) => {
-      got += d;
-      if (got.split('\n').length > lines.length) (c.end(), done(got.trim().split('\n')));
-    }).on('error', fail);
+    c.setEncoding('utf8')
+      .on('data', (d: string) => {
+        got += d;
+        if (got.split('\n').length > lines.length) c.end(), done(got.trim().split('\n'));
+      })
+      .on('error', fail);
   });
   expect(replies.map(r => JSON.parse(r).ok)).toEqual(lines.map(() => false));
   // a line that never ends: the connection is closed, past 64 KiB
@@ -119,6 +155,6 @@ test('a malformed request on the socket gets an error, never a throw in the main
     const c = createConnection(sock, () => c.write('x'.repeat(70_000)));
     c.on('close', () => done()).on('error', () => {});
   });
-  expect(await app.evaluate(() => 1 + 1)).toBe(2);  // the main process answers: no dialog holds it
+  expect(await app.evaluate(() => 1 + 1)).toBe(2); // the main process answers: no dialog holds it
   expect(app.windows()).toHaveLength(1);
 });

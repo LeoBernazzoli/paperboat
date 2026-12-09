@@ -34,8 +34,7 @@ struct Copy final : paperboat::NumericBlock {
 
 void add_blocks(paperboat::Registry& registry) {
   registry.add(paperboat::define_block<Copy>(
-      "files", {.type = "copy", .label = "Copy", .kind = paperboat::Kind::Source, .outputs = {{"y"}},
-                .params = {{.id = "from", .type = "file", .default_text = "data/in.txt"}, {.id = "to", .type = "file", .default_text = "output/out.txt"}}}));
+      "files", {.type = "copy", .label = "Copy", .kind = paperboat::Kind::Source, .outputs = {{"y"}}, .params = {{.id = "from", .type = "file", .default_text = "data/in.txt"}, {.id = "to", .type = "file", .default_text = "output/out.txt"}}}));
 }
 
 }  // namespace files

@@ -9,16 +9,27 @@ import type {ElectronApplication, Page} from '@playwright/test';
 /** The example each app opens, and how a user would try to change it. */
 const EXAMPLE: Record<App, {name: string; id: string; edit: (page: Page) => Promise<void>}> = {
   julix: {name: '01 Numerics', id: 'julix/01-numerics', edit: p => p.getByRole('treeitem', {name: 'main.jl'}).click()},
-  malachite: {name: 'Tank Lab', id: 'malachite/tank-lab', edit: p => p.getByRole('treeitem', {name: /start-here/}).first().click()},
+  malachite: {
+    name: 'Tank Lab',
+    id: 'malachite/tank-lab',
+    edit: p =>
+      p
+        .getByRole('treeitem', {name: /start-here/})
+        .first()
+        .click(),
+  },
   articula: {name: '01 First-order decay', id: 'modelica/01-decay', edit: p => p.getByRole('treeitem', {name: /Decay/}).first().click()},
   simplicial: {name: '01 Smart Thermostat', id: 'simplicial/01-smart-thermostat-python', edit: async () => {}},
 };
 
 const app = () => test.info().project.metadata.app as App;
 // Simplicial's stations are found on the machine's station ports: never next to a desktop's own (lib.ts)
-test.beforeEach(() => { if (app() === 'simplicial') needsMachineToItself(); });
+test.beforeEach(() => {
+  if (app() === 'simplicial') needsMachineToItself();
+});
 /** Simplicial up to beta.13: its windows wait on "Connecting to the station" and never draw (simplicial#88). */
-const noStationPage = () => app() === 'simplicial' &&
+const noStationPage = () =>
+  app() === 'simplicial' &&
   knownBug('simplicial#88', 'every Simplicial window waits on "Connecting to the station"', {simplicial: '0.1.0-beta.13'});
 const example = /[?&]example=/;
 
@@ -71,7 +82,7 @@ test('an example is read-only: the banner says so, an edit is refused, Copy give
   await expect(banner).toContainText('read-only');
 
   await EXAMPLE[app()].edit(ex);
-  if (app() === 'malachite') await ex.locator('.pm-doc, .note .cm-content').first().waitFor();   // the note drawn
+  if (app() === 'malachite') await ex.locator('.pm-doc, .note .cm-content').first().waitFor(); // the note drawn
   // one mode's note (malachite#141): nothing to type in, and typing changes nothing
   const doc = ex.locator('.pm-doc').first();
   if (await doc.count()) {
@@ -95,7 +106,8 @@ test('an example is read-only: the banner says so, an edit is refused, Copy give
   const to = join(root, 'work', 'copies', app());
   mkdirSync(to, {recursive: true});
   await pick(launcher, to);
-  const before = new Set(launcher.windows()), since = browserLog().length;
+  const before = new Set(launcher.windows()),
+    since = browserLog().length;
   await banner.getByRole('button', {name: /^Copy/}).click();
   const copy = join(to, id.split('/').pop()!);
   await expect.poll(() => existsSync(copy), {message: `no copy at ${copy}`, timeout: 90_000}).toBe(true);
@@ -115,15 +127,15 @@ test('Settings: every dropdown shows a chevron and opens a menu', async ({open},
   await expect(settings).toBeVisible();
   const pages = settings.getByRole('navigation').getByRole('button');
   let seen = 0;
-  for (let i = 0; i < await pages.count(); i++) {
+  for (let i = 0; i < (await pages.count()); i++) {
     await pages.nth(i).click();
     // the kit's Select, and any native <select> left in a pane
     const selects = settings.locator('button.select, select');
-    for (let j = 0; j < await selects.count(); j++) {
+    for (let j = 0; j < (await selects.count()); j++) {
       const s = selects.nth(j);
-      if (!await s.isVisible() || await s.isDisabled() || await s.getAttribute('aria-readonly') === 'true') continue;
+      if (!(await s.isVisible()) || (await s.isDisabled()) || (await s.getAttribute('aria-readonly')) === 'true') continue;
       seen++;
-      const name = `${await pages.nth(i).innerText()} › ${await s.getAttribute('aria-label') ?? await s.innerText()}`;
+      const name = `${await pages.nth(i).innerText()} › ${(await s.getAttribute('aria-label')) ?? (await s.innerText())}`;
       if (await s.evaluate(e => e.tagName === 'SELECT')) {
         // a native one: its chevron is the well's background image; the system draws its menu
         expect(await s.evaluate(e => getComputedStyle(e).backgroundImage), `${name}: no chevron`).not.toBe('none');
@@ -131,7 +143,7 @@ test('Settings: every dropdown shows a chevron and opens a menu', async ({open},
       }
       await expect(s.locator('.chev'), `${name}: no chevron`).toBeVisible();
       await s.click();
-      await expect(page.getByRole('menu', {name: await s.getAttribute('aria-label') ?? undefined}), `${name}: no menu`).toBeVisible();
+      await expect(page.getByRole('menu', {name: (await s.getAttribute('aria-label')) ?? undefined}), `${name}: no menu`).toBeVisible();
       if (seen === 1) await shot(page, info, 'menu');
       await page.keyboard.press('Escape');
       await expect(page.getByRole('menu')).toHaveCount(0);

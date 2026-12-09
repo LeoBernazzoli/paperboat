@@ -7,7 +7,7 @@ import {appDocs, helpUrl} from '@paperboatlab/ui';
 import type {HelpEntry} from '@paperboatlab/ui/export';
 import {MESSAGES} from './messages.ts';
 
-declare const __DOCS__: string;   // scripts/build.ts: a release's version, else "next"
+declare const __DOCS__: string; // scripts/build.ts: a release's version, else "next"
 
 /** The Launcher's name in the docs' URLs. */
 export const APP = 'launcher';

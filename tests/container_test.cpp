@@ -153,8 +153,7 @@ TEST_CASE("omc says a write into a read-only project is refused and why", "[podm
   const fs::path project = d.root / "project";
   fs::create_directories(project);
   auto c = d.client();
-  const json lease = c->call("acquire", {{"runtime", "omc"}, {"mode", "session"}, {"owner", "test"}, {"project", project.string()},
-                                         {"readonly", true}});
+  const json lease = c->call("acquire", {{"runtime", "omc"}, {"mode", "session"}, {"owner", "test"}, {"project", project.string()}, {"readonly", true}});
   RuntimeClient rt(lease["ipc"].get<std::string>(), 5min);
   const auto eval = [&](const std::string& code) { return rt.request("eval", {{"code", code}})["data"]["text/plain"].get<std::string>(); };
   CHECK(eval("writeFile(getEnvironmentVar(\"PAPERBOAT_PROJECT\") + \"/x.txt\", \"a\")") == "false");
@@ -218,8 +217,7 @@ TEST_CASE("a user-scope lease writes the user volume; every folder reads it, non
   for (const char* folder : {"a", "b"}) {
     const fs::path project = d.root / folder;
     fs::create_directories(project);
-    const auto [code, out] = exec(*c, {{"runtime", m->name}, {"project", project.string()},
-                                       {"command", {"sh", "-c", "echo \"read $(cat /work/user/mine)\"; (: > /work/user/new) 2>/dev/null && echo written || echo refused"}}});
+    const auto [code, out] = exec(*c, {{"runtime", m->name}, {"project", project.string()}, {"command", {"sh", "-c", "echo \"read $(cat /work/user/mine)\"; (: > /work/user/new) 2>/dev/null && echo written || echo refused"}}});
     INFO(out);
     CHECK(code == 0);
     CHECK_THAT(out, ContainsSubstring("read 7"));
@@ -250,8 +248,7 @@ echo added
   for (const char* folder : {"a", "b"}) {
     const fs::path project = d.root / folder;
     fs::create_directories(project);
-    const auto [uc, uout] = exec(*c, {{"runtime", "julia@1.11"}, {"project", project.string()},
-                                      {"command", {"julia", "--startup-file=no", "--project=/work/project", "-e", "using PbHello; println(PbHello.greet())"}}});
+    const auto [uc, uout] = exec(*c, {{"runtime", "julia@1.11"}, {"project", project.string()}, {"command", {"julia", "--startup-file=no", "--project=/work/project", "-e", "using PbHello; println(PbHello.greet())"}}});
     INFO(uout);
     CHECK(uc == 0);
     CHECK_THAT(uout, ContainsSubstring("hello from every folder"));
@@ -377,15 +374,13 @@ TEST_CASE("julia: a made package installs from its folder and `using` it works",
   CHECK_FALSE(fs::exists(made / "Project.toml"));  // the folder is read-only: the package is made in the depot
   const fs::path folder = d.root / "any-folder";  // every folder has it: a lease of one, as a session is
   fs::create_directories(folder);
-  const auto [code2, out2] = exec(*c, {{"runtime", "julia"}, {"project", folder.string()}, {"command", {"julia", "--startup-file=no", "-e",
-                                     "using MyTools; println(twice(3), \" \", half(3), \" \", normsq([1, 2]), \" \", isdefined(Main, :K))"}}});
+  const auto [code2, out2] = exec(*c, {{"runtime", "julia"}, {"project", folder.string()}, {"command", {"julia", "--startup-file=no", "-e", "using MyTools; println(twice(3), \" \", half(3), \" \", normsq([1, 2]), \" \", isdefined(Main, :K))"}}});
   INFO(out2);
   CHECK(code2 == 0);
   CHECK_THAT(out2, ContainsSubstring("6 1.5 5 false"));  // its functions exported, nothing else
   // a read-only lease (an example's) has the shared depot at /work/shared-deps, not /work/deps: @paperboat's Manifest
   // records the package relative to itself, so it is found there too (paperboat#386)
-  const auto [code_ro, out_ro] = exec(*c, {{"runtime", "julia"}, {"project", folder.string()}, {"readonly", true}, {"command", {"julia", "--startup-file=no", "-e",
-                                     "using MyTools; println(twice(4))"}}});
+  const auto [code_ro, out_ro] = exec(*c, {{"runtime", "julia"}, {"project", folder.string()}, {"readonly", true}, {"command", {"julia", "--startup-file=no", "-e", "using MyTools; println(twice(4))"}}});
   INFO(out_ro);
   CHECK(code_ro == 0);
   CHECK_THAT(out_ro, ContainsSubstring("8"));
@@ -394,8 +389,7 @@ TEST_CASE("julia: a made package installs from its folder and `using` it works",
   // with it installed, a registry package still adds: first the check (on a scratch copy of @paperboat, as every add
   // and its --dry-run run it), then the add. The copy sits beside @paperboat, so the relative path resolves (paperboat#402)
   // a check killed before Julia's exit left its copy there (paperboat#410): the next check removes it
-  REQUIRE(exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"command", {"sh", "-c",
-                    "mkdir /work/deps/environments/jl_K1lLed && cp /work/deps/environments/paperboat/*.toml /work/deps/environments/jl_K1lLed/"}}}).first == 0);
+  REQUIRE(exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"command", {"sh", "-c", "mkdir /work/deps/environments/jl_K1lLed && cp /work/deps/environments/paperboat/*.toml /work/deps/environments/jl_K1lLed/"}}}).first == 0);
   const auto check = check_command(*julia->packages, {{"Crayons", "", false}});
   REQUIRE(check);
   const auto [code_ck, out_ck] = exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"command", check->first}, {"policy", check->second}});
@@ -487,8 +481,7 @@ TEST_CASE("julia: a package's folder (Project.toml, src/) installs through add_p
   for (const char* folder : {"a", "b"}) {
     const fs::path project = d.root / folder;
     fs::create_directories(project);
-    const auto [uc, uout] = exec(*c, {{"runtime", "julia"}, {"project", project.string()},
-                                      {"command", {"julia", "--startup-file=no", "-e", "using PatioROS; println(topic(:cmd))"}}});
+    const auto [uc, uout] = exec(*c, {{"runtime", "julia"}, {"project", project.string()}, {"command", {"julia", "--startup-file=no", "-e", "using PatioROS; println(topic(:cmd))"}}});
     INFO(uout);
     CHECK(uc == 0);
     CHECK_THAT(uout, ContainsSubstring("/patio/cmd"));
@@ -580,8 +573,9 @@ TEST_CASE("a runtime added by file alone runs, with no daemon change", "[podman]
   Daemon d;
   // A shipped runtime's image, a new name, a station mode with its own entry.
   std::ofstream(d.extra / "echo.runtime.toml") << "name = \"echo\"\nversion = \"0.1\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"station\"]\n"
-                                                   "[image]\nref = \"" << any_runtime().image_ref << "\"\ndigest = \"" << any_runtime().image_digest << "\"\n"
-                                                   "[entry]\nstation = [\"sh\", \"-c\", \"printf %s {lease} > {ipc}/hello; exec sleep 300\"]\n";
+                                                  "[image]\nref = \""
+                                               << any_runtime().image_ref << "\"\ndigest = \"" << any_runtime().image_digest << "\"\n"
+                                                                                                                                "[entry]\nstation = [\"sh\", \"-c\", \"printf %s {lease} > {ipc}/hello; exec sleep 300\"]\n";
   d.start();
   auto c = d.client();
   const json l = c->call("acquire", {{"runtime", "echo"}});
@@ -653,7 +647,7 @@ TEST_CASE("a subscriber that stops reading holds up no one", "[podman]") {
   Daemon d;
   d.env = {{"PAPERBOAT_BACKENDS", "native"}};
   std::ofstream(d.extra / "shell.runtime.toml") << "name = \"shell\"\nversion = \"1.0\"\nprotocol = \"paperboat-runtime/0\"\n"
-                                                    "modes = [\"exec\"]\n[native]\nrequires = \"sh\"\n";
+                                                   "modes = [\"exec\"]\n[native]\nrequires = \"sh\"\n";
   d.start();
   auto stalled = d.client();
   stalled->call("subscribe");  // and never reads again
@@ -739,8 +733,8 @@ ProcessResult module_build(const Daemon& d, const std::vector<std::string>& args
   std::vector<std::string> argv = {std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "module", "build"};
   argv.insert(argv.end(), args.begin(), args.end());
   return ProcessRunner::run_sync(argv, {}, {{"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()}, {"PAPERBOAT_HOME", (d.root / "home").string()},
-                                  // the catalog the daemon reads, which the CLI reads too for what a station links
-                                  {"PAPERBOAT_RUNTIMES_PATH", d.extra.string()}},
+                                            // the catalog the daemon reads, which the CLI reads too for what a station links
+                                            {"PAPERBOAT_RUNTIMES_PATH", d.extra.string()}},
                                  300s);
 }
 
@@ -780,8 +774,7 @@ TEST_CASE("module build's lease: the project read-only and the work folder, no o
   fs::create_directories(project);
   fs::create_directories(work);
   auto c = d.client();
-  const json l = c->call("acquire", {{"runtime", "wasm-build"}, {"mode", "exec"}, {"project", project.string()}, {"readonly", true},
-                                     {"work", work.string()}, {"command", {"sleep", "30"}}, {"owner", "test"}});
+  const json l = c->call("acquire", {{"runtime", "wasm-build"}, {"mode", "exec"}, {"project", project.string()}, {"readonly", true}, {"work", work.string()}, {"command", {"sleep", "30"}}, {"owner", "test"}});
   json listed;
   for (const auto& x : c->call("ps"))
     if (x["id"] == l["id"]) listed = x;
@@ -896,8 +889,7 @@ TEST_CASE("module build: the pinned build image, simplicial's test station, no c
   const auto build = [&] {
     std::vector<std::string> argv = {std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "module", "build", station.string(), "--json"};
     return ProcessRunner::run_sync(argv, {},
-                                   {{"PATH", tools.string()}, {"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()},
-                                    {"PAPERBOAT_HOME", (d.root / "home").string()}},
+                                   {{"PATH", tools.string()}, {"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()}, {"PAPERBOAT_HOME", (d.root / "home").string()}},
                                    1200s);  // the first pulls the image
   };
   const auto first = build();

@@ -45,9 +45,14 @@ TEST_CASE("Landlock: the project can be read, not written; the rest stays writab
       "mkdir sub && echo made-dir; "
       "echo x > ../../link/via-link && echo wrote-via-link; "
       "echo ok > out/result.txt && echo wrote-work; "
-      "echo ok > " + (beside / "f").string() + " && echo wrote-beside; "
-      "mv " + (beside / "f").string() + " " + (root / "examples" / "moved").string() + " ; "
-      "echo ok > " + (root / "examples" / "beside-file").string() + " ; true";
+      "echo ok > " +
+      (beside / "f").string() +
+      " && echo wrote-beside; "
+      "mv " +
+      (beside / "f").string() + " " + (root / "examples" / "moved").string() +
+      " ; "
+      "echo ok > " +
+      (root / "examples" / "beside-file").string() + " ; true";
   int pid = -1;
   {
     ReadOnlyProject sandbox({project}, {work});
@@ -82,10 +87,16 @@ TEST_CASE("Landlock: a shared package volume is read-only too; the lease's own b
   const fs::path project = root / "example", shared = root / "deps" / "shared", own = root / "deps" / "abc-ro", log = root / "log.txt";
   for (const auto& d : {project, shared / "packages", own}) fs::create_directories(d);
   std::ofstream(shared / "packages" / "P.jl") << "p\n";
-  const std::string script = "cat " + (shared / "packages" / "P.jl").string() + "; "
-                             "echo x > " + (shared / "from-readonly").string() + " && echo wrote-shared; "
-                             "rm -f " + (shared / "packages" / "P.jl").string() + " && echo removed-shared; "
-                             "echo x > " + (own / "f").string() + " && echo wrote-own; true";
+  const std::string script = "cat " + (shared / "packages" / "P.jl").string() +
+                             "; "
+                             "echo x > " +
+                             (shared / "from-readonly").string() +
+                             " && echo wrote-shared; "
+                             "rm -f " +
+                             (shared / "packages" / "P.jl").string() +
+                             " && echo removed-shared; "
+                             "echo x > " +
+                             (own / "f").string() + " && echo wrote-own; true";
   int pid = -1;
   {
     ReadOnlyProject sandbox({project, shared}, {own});

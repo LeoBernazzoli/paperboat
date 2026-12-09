@@ -151,9 +151,7 @@ class OciBackend final : public Backend {
     if (!spec.deps.empty()) a.insert(a.end(), {"-e", "PAPERBOAT_DEPS=" + m.mounts.at("deps")});
     if (!spec.source.empty()) a.insert(a.end(), {"-e", "PAPERBOAT_SOURCE=" + m.mounts.at("source")});
     a.push_back(m.image());
-    const std::map<std::string, std::string> vars = {{"ipc", m.mounts.at("ipc")}, {"project", m.mounts.at("project")},
-                                                     {"deps", m.mounts.at("deps")}, {"work", m.mounts.at("work")},
-                                                     {"lib", m.mounts.at("lib")}, {"lease", spec.name}};
+    const std::map<std::string, std::string> vars = {{"ipc", m.mounts.at("ipc")}, {"project", m.mounts.at("project")}, {"deps", m.mounts.at("deps")}, {"work", m.mounts.at("work")}, {"lib", m.mounts.at("lib")}, {"lease", spec.name}};
     const auto argv = spec.mode == "exec" ? spec.command : expand(m.entry.at(spec.mode), vars);
     a.insert(a.end(), argv.begin(), argv.end());
     return a;
@@ -205,7 +203,8 @@ class OciBackend final : public Backend {
       Instance i;
       i.backend = engine_;
       const auto& names = row["Names"];
-      i.name = names.is_array() && !names.empty() ? names[0].get<std::string>() : names.is_string() ? names.get<std::string>() : "";
+      i.name = names.is_array() && !names.empty() ? names[0].get<std::string>() : names.is_string() ? names.get<std::string>()
+                                                                                                    : "";
       std::string state = row.value("State", std::string("unknown"));
       std::ranges::transform(state, state.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
       i.state = state;
@@ -354,8 +353,7 @@ std::string which(const std::string& program) {
 }
 
 nlohmann::json to_json(const Instance& i) {
-  return {{"backend", i.backend}, {"name", i.name}, {"state", i.state}, {"exit_code", i.exit_code}, {"pid", i.pid},
-          {"labels", i.labels}};
+  return {{"backend", i.backend}, {"name", i.name}, {"state", i.state}, {"exit_code", i.exit_code}, {"pid", i.pid}, {"labels", i.labels}};
 }
 
 nlohmann::json to_json(const Stats& s) {

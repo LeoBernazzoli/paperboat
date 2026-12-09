@@ -24,7 +24,8 @@ bool has_part(const System& sys, std::string_view p) {
   return false;
 }
 
-std::string deb_arch(const std::string& arch) { return arch == "x86_64" ? "amd64" : arch == "aarch64" ? "arm64" : arch; }
+std::string deb_arch(const std::string& arch) { return arch == "x86_64" ? "amd64" : arch == "aarch64" ? "arm64"
+                                                                                                      : arch; }
 
 // The release's package of `part` for this system, or nullptr.
 const Asset* package_of(const std::vector<Asset>& files, const System& sys, const std::string& part) {
@@ -181,9 +182,9 @@ std::vector<std::string> install_argv(const System& sys, const std::vector<std::
 Outcome outcome(const System& sys, int exit_code, std::string_view err) {
   if (exit_code == 0) return Outcome::installed;
   if (sys.kind == "pkg")
-    return err.find("-128") != std::string_view::npos ? Outcome::cancelled
+    return err.find("-128") != std::string_view::npos                                 ? Outcome::cancelled
            : err.find("the Launcher's app was not updated") != std::string_view::npos ? Outcome::launcher_failed
-                                                                                        : Outcome::failed;
+                                                                                      : Outcome::failed;
   return exit_code == 126 || exit_code == 127 ? Outcome::cancelled : Outcome::failed;
 }
 

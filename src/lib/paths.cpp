@@ -47,7 +47,7 @@ fs::path runtime_dir() {
   // closed now), or refused (pb#176).
   const fs::path d = fs::temp_directory_path() / ("paperboat-" + std::to_string(getuid()));
   ::mkdir(d.c_str(), 0700);  // fails when it is there: checked as any
-  struct stat st {};
+  struct stat st{};
   if (::lstat(d.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid() ||
       ((st.st_mode & 077) != 0 && ::chmod(d.c_str(), 0700) != 0))
     throw std::runtime_error(d.string() + " is not a folder of this user's: remove it, or set XDG_RUNTIME_DIR");

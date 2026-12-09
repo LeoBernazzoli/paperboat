@@ -68,8 +68,7 @@ class NativeBackend final : public Backend {
 #else
     std::string why;
     const std::string ro = ReadOnlyProject::mechanism(&why);
-    return {true, "processes on this host (environment cleaned, no sandbox; read-only projects: " +
-                      (ro.empty() ? "no, " + why : ro) + ")", false, false};
+    return {true, "processes on this host (environment cleaned, no sandbox; read-only projects: " + (ro.empty() ? "no, " + why : ro) + ")", false, false};
 #endif
   }
 
@@ -91,21 +90,20 @@ class NativeBackend final : public Backend {
 #endif
     a.push_back("env");
     for (const auto& k : kScrubbed) a.insert(a.end(), {"-u", k});
-    const std::map<std::string, std::string> vars = {{"ipc", spec.ipc.string()}, {"project", spec.project.string()},
-                                                     {"deps", spec.deps.string()}, {"work", spec.work.string()},
-                                                     {"lease", spec.name}, {"runtime", m.source.parent_path().string()},
-                                                     {"lib", spec.lib.string()}};
+    const std::map<std::string, std::string> vars = {{"ipc", spec.ipc.string()}, {"project", spec.project.string()}, {"deps", spec.deps.string()}, {"work", spec.work.string()}, {"lease", spec.name}, {"runtime", m.source.parent_path().string()}, {"lib", spec.lib.string()}};
     // The image's env names container paths; natively the same variables point at host folders.
     for (const auto& [k, v] : m.env) {
       // The image's identity variables describe the container, not this host: a native runtime keeps
       // the user's (HOME=/tmp would send juliaup and pip to the wrong place).
       if (k == "HOME" || k == "USER" || k == "PATH" || std::ranges::find(m.native_host_env, k) != m.native_host_env.end()) continue;
       const auto host_of = [&](const std::string& mount) {
-        return mount == "ipc" ? spec.ipc.string() : mount == "project" ? spec.project.string()
-               : mount == "deps" ? spec.deps.string() : mount == "lib" ? spec.lib.string()
-               : mount == "shared_deps" ? spec.shared_deps.string() : mount == "user" ? spec.user.string()
-               : mount == "source" ? spec.source.string()
-               : spec.work.string();
+        return mount == "ipc" ? spec.ipc.string() : mount == "project"   ? spec.project.string()
+                                                : mount == "deps"        ? spec.deps.string()
+                                                : mount == "lib"         ? spec.lib.string()
+                                                : mount == "shared_deps" ? spec.shared_deps.string()
+                                                : mount == "user"        ? spec.user.string()
+                                                : mount == "source"      ? spec.source.string()
+                                                                         : spec.work.string();
       };
       // a folder this lease hasn't (the shared volume, when its own is the shared one; the user volume of a shared
       // runtime): each path-list entry in it is dropped whole, never left as a path at the host's root
