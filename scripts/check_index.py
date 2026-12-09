@@ -13,8 +13,10 @@ Each example add-on (a kind paperboat's kinds.toml installs `via = "example"`, p
 An app's package (an `app` add-on, P9, pb#261) is named after its app, its app add-on is its release's archive (a url
 source with its sha256), which downloads and matches, holds one folder <app>-<version> (the package's version), and
 its app.toml is byte for byte packages/<name>/<version>.app.toml, which must be there: what paperboat reads before
-install. Of each app's newest version, the home port is in 30471-30499 and one app's only, and a file type it opens
-and a command word it adds are one app's only: the index is the referee for its apps (the owner, 2026-12-08).
+install. Of each app's newest version, the home port is in 30471-30499 and one app's only, and a file type it opens,
+a command word it adds and an add-on kind it hosts are each one app's only: the index is the referee for its apps (the
+owner, 2026-12-08). A word of paperboat's own is an app's to add to only for a kind it hosts, which is never one
+paperboat installs itself, as `app check` says.
 A runtime add-on (a kind installed `via = "runtime"`) has its runtime.toml's image pinned by digest, with a signer,
 and that digest signed by it: scripts/check_runtime_signers.py (cosign) checks it.
 PAPERBOAT_TEST_HTTPS=<file:// folder> stands in for the web in the tests (https://host/path is <folder>/host/path).
@@ -64,6 +66,9 @@ HANDLES = tomllib.loads((Path(__file__).resolve().parent.parent / "kinds.toml").
 EXAMPLE_KINDS = {h["kind"] for h in HANDLES if h.get("via") == "example"}
 APP_KINDS = {h["kind"] for h in HANDLES if h.get("via") == "app"}
 RUNTIME_KINDS = {h["kind"] for h in HANDLES if h.get("via") == "runtime"}
+# paperboat's own first words (src/cli/commands.toml): an app adds to one only for a kind it hosts, as app check says
+COMMANDS = tomllib.loads((Path(__file__).resolve().parent.parent / "src" / "cli" / "commands.toml").read_text())
+PLATFORM_WORDS = {c["name"].split()[0] for c in COMMANDS.get("command", [])}
 
 
 def example_toml(git: str, commit: str, subdir: str = "") -> dict | None:
@@ -211,7 +216,7 @@ def apps(root: Path) -> list[str]:
                     newest[pkg] = ver, tomllib.loads(beside.read_text())
                 except tomllib.TOMLDecodeError as err:
                     bad.append(f"{shown} doesn't read: {err}")
-    ports, opens, words = {}, {}, {}
+    ports, opens, words, hosts = {}, {}, {}, {}
     for pkg in sorted(newest):
         ver, t = newest[pkg]
         app, at = t.get("name", pkg), f"packages/{pkg}/{ver}.app.toml"
@@ -226,10 +231,19 @@ def apps(root: Path) -> list[str]:
             if ext in opens:
                 bad.append(f"{at}: .{ext} is opened by both {opens[ext]} and {app}: one app opens a type")
             opens.setdefault(ext, app)
+        for k in t.get("hosts", []):
+            if k in {h["kind"] for h in HANDLES}:
+                bad.append(f"{at}: hosts has {k}, a kind paperboat installs itself")
         for w in t.get("commands", []):
+            if w in PLATFORM_WORDS and w not in t.get("hosts", []):
+                bad.append(f"{at}: the command word {w} is paperboat's own: an app adds to it only for a kind it hosts")
             if w in words:
                 bad.append(f"{at}: the command word {w} is both {words[w]}'s and {app}'s: one app adds a word")
             words.setdefault(w, app)
+        for k in t.get("hosts", []):
+            if k in hosts:
+                bad.append(f"{at}: the add-on kind {k} is hosted by both {hosts[k]} and {app}: one app hosts a kind")
+            hosts.setdefault(k, app)
     return bad
 
 
