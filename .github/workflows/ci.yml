@@ -10,6 +10,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # `npm run check`, as run before a commit: format (Biome, clang-format), lint (Biome) and the TypeScript type check.
+  # Lint warnings are a baseline to work down and don't fail it; errors do.
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1  # the type check needs Electron's types, not Electron
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
   toolkits:  # toolkits.toml's blocks are what each toolkit ships, less Simplicial's built-ins
     runs-on: ubuntu-24.04
     timeout-minutes: 5

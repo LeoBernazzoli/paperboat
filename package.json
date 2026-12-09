@@ -1,5 +1,20 @@
 {
   "name": "paperboat-workspace",
   "private": true,
-  "workspaces": ["packages/*", "apps/*"]
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "format": "biome format --write && scripts/check.sh --write",
+    "format:check": "biome format && scripts/check.sh",
+    "lint": "biome lint",
+    "lint:fix": "biome lint --write",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "check": "biome check && scripts/check.sh && npm run typecheck --silent"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@wasm-fmt/clang-format": "23.1.6"
+  }
 }

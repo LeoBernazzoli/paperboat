@@ -1,0 +1,17 @@
+# C++ style: Google's, bent to the code as it was written, so the formatter changes as little as it can.
+BasedOnStyle: Google
+# No line limit: lines run long here (a fifth are over 120), and any limit would rewrap thousands of them.
+ColumnLimit: 0
+# Short ifs, loops, blocks, lambdas and functions stay on one line, as they are written.
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Always
+AllowShortLambdasOnASingleLine: All
+AllowShortFunctionsOnASingleLine: All
+AllowShortCaseLabelsOnASingleLine: true
+# Includes keep their order and groups: some are ordered on purpose (platform headers under #ifdef).
+SortIncludes: Never
+IncludeBlocks: Preserve
+# Comments are written by hand: not rewrapped, and a trailing one stays where it is.
+ReflowComments: false
+AlignTrailingComments: {Kind: Leave}
