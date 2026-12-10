@@ -4,7 +4,9 @@
 # detached at low priority (nice; not taskpolicy -b: on the efficiency cores alone the CLI tests' timeouts fail) with its log in
 # build/macos-test.log, and says when it ends in a notification; the Launcher's e2e runs with no Dock icon and windows
 # that never take the focus (PAPERBOAT_E2E_BACKGROUND), so the Mac stays usable. --wait: in this terminal instead.
-# No container tests: podman on macOS is a VM the sandbox can't use yet (paperboat#418); runtimes there: #1.
+# CI's check, version, toolkits, pbr and linux jobs, in that order. Not here: the container tests (podman on macOS is a VM
+# the sandbox can't use yet, paperboat#418; runtimes there: #1), the steps that need the network or a GitHub token (the
+# index comparisons) and station-host-macos (it needs the Linux job's wasm modules).
 set -eEuo pipefail
 cd "$(dirname "$0")/.."
 [ "$(uname)" = Darwin ] || { echo "macos-test.sh: for macOS; elsewhere run the scripts CI runs (scripts/README.md)" >&2; exit 2; }
@@ -35,13 +37,23 @@ if ! printf '#include <algorithm>\n' | c++ -std=c++20 -isysroot "$sdk" -x c++ -f
   cxx="-isystem $sdk/usr/include/c++/v1"
 fi
 
-run "build" scripts/build.sh -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_CXX_FLAGS="$cxx"
+venv=${BUILD_DIR:-build}/macos-test-venv
+run "npm ci" npm ci --no-audit --no-fund
+run "check (CI: check)" npm run check
+run "version (CI: version)" scripts/check_version.py
+run "toolkits (CI: toolkits)" scripts/check_toolkits.py
+run "pbr fixtures (CI: pbr)" sh -c "python3 -m venv '$venv' && '$venv/bin/pip' install --quiet jsonschema==4.23.0 pandas==2.2.3 &&
+  '$venv/bin/python' scripts/pbr-fixtures.py check && find docs/pbr/conformance -name '*.pbr' -print0 | xargs -0 -n1 unzip -tq &&
+  scripts/pbr-fixtures.py pin-check tests/pbr && '$venv/bin/python' -W error::ResourceWarning -m unittest discover -s tests/python"
+run "workflows (CI: linux)" scripts/lint-workflows.sh
+# CI's linux job builds with Wasmtime's C API (the precompile cache's module host, pb#300)
+run "build (CI: linux)" sh -c 'scripts/build.sh -DCMAKE_OSX_SYSROOT="$1" -DCMAKE_CXX_FLAGS="$2" -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$3")"' _ "$sdk" "$cxx" "${BUILD_DIR:-build}/wasmtime"
 run "unit and CLI tests" scripts/test.sh
 echo "macos-test.sh: no container tests on macOS yet (#418)"
-run "npm ci" npm ci --no-audit --no-fund
 run "client" sh -c 'npm run typecheck -w @paperboat/client && npm test -w @paperboat/client'
 run "terminal UI" sh -c 'npm run typecheck -w @paperboat/cli && npm test -w @paperboat/cli && npm run build -w @paperboat/cli'
-run "launcher" sh -c 'npm run typecheck -w @paperboat/launcher && npm run build -w @paperboat/launcher'
+run "launcher" sh -c 'npm run typecheck -w @paperboat/launcher && npm run build -w @paperboat/launcher &&
+  npm test -w @paperboat/launcher && npm run docs:export -w @paperboat/launcher -- --check'
 if [ -n "$e2e" ]; then run "launcher e2e" env PAPERBOAT_E2E_BACKGROUND=1 npm run e2e -w @paperboat/launcher; fi
 step=done
 echo; echo "== all passed"
